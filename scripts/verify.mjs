@@ -310,7 +310,8 @@ await guard('L1-S8 honest-tour', () => {
 
 await guard('L1-S9 data-driven', () => {
   const files = readdirSync(join(ROOT, 'src')).filter((f) => f.endsWith('.js'));
-  const strs = [...allCaseStrings(), ...story.hook.captions.map((c) => c.text || ''), ...THESIS_TPL, story.ui.prompt, story.ui.hint].filter((s) => s.length >= 4);
+  // 以數字 token 為界拆成片段，每個 ≥6 字的片段都不得出現在程式碼裡
+  const strs = [...allCaseStrings(), ...story.hook.captions.map((c) => c.text || ''), ...THESIS_TPL, story.ui.prompt, story.ui.hint].flatMap((t) => t.split(/{[^}]+}/)).map((t) => t.trim()).filter((t) => Array.from(t).length >= 6);
   const hits = [];
   for (const f of files) { const src = read(`src/${f}`); for (const s of strs) if (src.includes(s)) hits.push(`${f}:「${s.slice(0, 10)}」`); }
   add('L1-S9 data-driven', hits.length === 0, hits.length ? `場景或敘事程式碼內有寫死的案件文字：${hits.slice(0, 4).join('、')}` : `掃描 ${files.length} 個 src 檔，沒有任何案件、字幕或論點文字寫死在程式碼裡`);
