@@ -14,7 +14,8 @@ function el(tag, attrs = {}, text) {
 export function mountLabels(container, labels) {
   container.textContent = '';
   for (const l of labels) {
-    const s = el('span', { class: `lbl ${l.kind}` }, l.text);
+    const s = el('span', { class: `lbl ${l.kind}${l.group ? ` g-${l.group}` : ''}` }, l.text);
+    s.style.setProperty('--k', String(l.k || 1));
     s.style.setProperty('--x', String(l.x));
     s.style.setProperty('--y', String(l.y));
     s.style.color = PALETTE[l.c];

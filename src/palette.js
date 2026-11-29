@@ -12,7 +12,7 @@ export const RGB = PALETTE.map((h) => [
   parseInt(h.slice(5, 7), 16),
 ]);
 
-// 角色表（顧問建議：琥珀只給數字；1F 樓層色改橘；B2 統一用紫）
+// 角色表（顧問建議：琥珀只給「實測」數字；1F 樓層色改橘；B2 統一用紫）
 export const ROLE = {
   ink: 0,          // 外框、最深陰影
   wallDark: 1,     // 牆面暗部
@@ -21,7 +21,10 @@ export const ROLE = {
   white: 7,
   soil: [8, 9, 10],
   skin: 11,
-  numberAmber: 12, // 只用於數字（實心與空心）
+  numberAmber: 12, // 只用於「實測」（solid）的實心七段數字；框線、長條、燈號、燈光一律不用（verify 逐像素檢查）
+  numberHollow: 6, // 「日誌記載」（hollow）數字的描邊
+  barOrange: 13,   // 計分板 1F 長條（同 floor1F）；B1 長條用 ok(19)；其餘用 steel(4)
+  lamp: 14,        // 燈號、燈光、頂燈（高光黃）
   floor1F: 13,     // 1F 樓層色（橘）
   highlight: 14,   // 高光、游標
   ngDark: 15,
