@@ -30,6 +30,15 @@ export function camRect(cam, scales) {
     const cy = Math.round((f.t + f.f) / 2) - 8;
     return { x: clamp(Math.round((cam.cx === undefined ? W / 2 : cam.cx) - w / 2), 0, W - w), y: clamp(cy - Math.round(h / 2), 0, H - h), w, h, s };
   }
+  if (k === 'stack') {
+    // 縱向雙層鏡：上半是 1F（轉盤），下半是 B3（機器人），各自整數倍放大，同框看見因果
+    const s = scales.stack;
+    const w = W / s; const h = H / s;
+    const x = clamp(Math.round((cam.cx === undefined ? W / 2 : cam.cx) - w / 2), 0, W - w);
+    const h1 = Math.ceil(h / 2); const h2 = h - h1;
+    const parts = [{ x, y: clamp(cam.y1, 0, H - h1), w, h: h1, dy: 0 }, { x, y: clamp(cam.y2, 0, H - h2), w, h: h2, dy: h1 * s }];
+    return { x, y: parts[0].y, w, h: h1, s, parts };
+  }
   const s = scales.verdict;
   const w = W / s; const h = H / s;
   return { x: clamp(ROBOT_POS.x + 6 - Math.round(w / 2), 0, W - w), y: clamp(ROBOT_POS.y - 36, 0, H - h), w, h, s };

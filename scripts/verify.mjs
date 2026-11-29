@@ -130,7 +130,7 @@ await guard('L1-3a tier-source', () => {
   add('L1-3a tier-source', bad.length + badEv.length === 0, bad.length + badEv.length ? `不符：${[...bad, ...badEv].join('、')}` : `numbers ${Object.keys(numbers).length} 筆，tier 與出處皆相符（solid 僅對應 screenshot）`);
 });
 await guard('L1-3b scene-bare-digits', async () => {
-  const files = readdirSync(join(ROOT, 'src')).filter((f) => f.endsWith('.js') && f !== 'glyphs.js');
+  const files = readdirSync(join(ROOT, 'src')).filter((f) => f.endsWith('.js'));
   const offenders = [];
   // 數字字面量被轉成字串的寫法：String(<數字>)、${<數字>}、<數字> + ''、textContent = <數字>、<數字>.toString 等
   const CONVERSIONS = [
@@ -162,57 +162,123 @@ const evOf = (id) => events.find((e) => e.id === id);
 await guard('V-1 world-schema', () => {
   const probs = [...validate(schema.world, worldDoc), ...validate(schema.scripts, scriptsDoc)];
   const sc = worldDoc.camera.scales;
-  for (const k of ['full', 'floor', 'verdict']) if (![1, 2, 3].includes(sc[k])) probs.push(`鏡頭倍率 ${k}＝${sc[k]}，只能是 1、2、3`);
-  if (sc.full !== 1 || sc.floor !== 2 || sc.verdict !== 3) probs.push('三級鏡頭倍率應為 全景 1／樓層 2／判決 3');
+  for (const k of ['full', 'floor', 'stack', 'verdict']) if (![1, 2, 3].includes(sc[k])) probs.push(`鏡頭倍率 ${k}＝${sc[k]}，只能是 1、2、3`);
+  if (sc.full !== 1 || sc.floor !== 2 || sc.stack !== 2 || sc.verdict !== 3) probs.push('三級鏡頭倍率應為 全景 1／樓層 2（含雙層鏡 2）／判決 3');
+  // 判決鏡的取景範圍內不得出現警示燈或掃光（光敏安全；日後改座標也不能破壞）
+  { const vr = geo.camRect({ k: 'verdict' }, sc); const hit = (x0, y0, x1, y1) => x0 < vr.x + vr.w && x1 > vr.x && y0 < vr.y + vr.h && y1 > vr.y;
+    for (let f = 0; f < 4; f += 1) { if (hit(geo.BEACON_X, geo.BEACON_Y[f], geo.BEACON_X + 7, geo.BEACON_Y[f] + 5)) probs.push(`判決鏡取景範圍內有樓層 ${f} 的警示燈`); if (hit(geo.BEACON_X - 45, geo.BEACON_Y[f] + 5, geo.BEACON_X + 52, geo.FL[f].f)) probs.push(`判決鏡取景範圍內有樓層 ${f} 的掃光範圍`); }
+    if (hit(geo.ROOF_BEACON.x, geo.ROOF_BEACON.y, geo.ROOF_BEACON.x + 7, geo.ROOF_BEACON.y + 5)) probs.push('判決鏡取景範圍內有機房燈'); }
   const sch = worldDoc.schedule;
   for (const id of sch.events) if (!scriptsDoc.scripts.some((s) => s.id === id)) probs.push(`排程的事件 ${id} 沒有劇本`);
   add('V-1 world-schema', probs.length === 0, probs.length ? probs.slice(0, 5).join('；') : `world.json 與 event-scripts.json 符合 schema；鏡頭倍率 ${sc.full}／${sc.floor}／${sc.verdict}；排程事件 ${sch.events.join('、')}`);
 });
 
-// 誠實：懷疑與查找只演日誌記載的內容。泡泡的實線／虛線由資料欄位 basis 決定；實線的「懷疑 AI」只准出現在 events.json 有 suspected 的事件。
+// 誠實：懷疑與查找只演日誌記載的內容。劇本的樓層、燈、泡泡、出處逐拍對照 events.json；
+// 實線泡泡分兩種：logged（日誌記載）與 routine（合理動作、不宣稱日誌）；任何與「懷疑 AI」有關的泡泡，非虛線就必須對應到 events.json 的 suspected。
 await guard('V-2 honest-scripts', () => {
   const probs = [];
-  let nBeats = 0; let nBubbles = 0; let nDashed = 0; let nSolid = 0;
+  let nBeats = 0; let nBubbles = 0; let nDashed = 0; let nLogged = 0; let nRoutine = 0; let nIllu = 0;
+  const FLOOR_OF = { '1F': 0, B1: 1, B2: 2, B3: 3 };
+  const SYMPTOM_FLOOR = { speed: 0, jam: 0, mechanical: 0, drift: 1, hardware: 1, software: 1, misjudge: 3, network: 3, stats: 3 }; // 症狀出現在哪個元件所在的樓層
+  const SRC_OK = ['symptom', 'suspected:none', 'rootCause', 'fix', 'fix:jig', 'fix:valve', 'fix:selfmade-jig', 'fix:frequency'];
+  const OUTCOME = /沒有變|沒變|不變|仍|無效|沒用|沒效|有效|改善|變密|回升|回到(正常|常態)/;
+  const hasTurn = (b) => JSON.stringify(b.robot).includes('headTurn');
+  const isDisc = (b) => b.bubbles.some((q) => q.kind === 'discover');
+  const beaconKey = (b) => JSON.stringify(b.beacons.map((q) => [q.floor, q.state]).sort());
   for (const sc of scriptsDoc.scripts) {
     const ev = evOf(sc.eventId);
     if (!ev) { probs.push(`${sc.id}：事件 ${sc.eventId} 不在 events.json`); continue; }
     if (sc.suspect === null && ev.suspected) probs.push(`${sc.id}：events.json 記載了懷疑（${ev.suspected}），劇本卻寫 suspect:null`);
     if (sc.suspect === 'model' && !(ev.suspected && ev.suspectedFloor === 'B3')) probs.push(`${sc.id}：劇本寫「日誌記載懷疑 AI 模型」，但 events.json 沒有對應的 suspected（B3）`);
+    const wantRoot = ev.floor in FLOOR_OF ? FLOOR_OF[ev.floor] : null;
+    if (sc.rootFloor !== wantRoot) probs.push(`${sc.id}：rootFloor＝${sc.rootFloor}，events.json 的樓層 ${ev.floor} 應對應 ${wantRoot}`);
+    if (sc.symptomFloor !== SYMPTOM_FLOOR[ev.symptomClass]) probs.push(`${sc.id}：symptomFloor＝${sc.symptomFloor}，症狀類別 ${ev.symptomClass} 應對應 ${SYMPTOM_FLOOR[ev.symptomClass]}`);
     const names = new Set();
-    let discoverAt = -1; let prevSpin = null;
+    const discoverAt = sc.beats.findIndex(isDisc);
+    const allowedLamp = [sc.symptomFloor, sc.rootFloor].filter((x) => x !== null);
+    let prevSpin = null;
     sc.beats.forEach((b, i) => {
       nBeats += 1;
       if (names.has(b.id)) probs.push(`${sc.id}：拍 id 重複 ${b.id}`);
       names.add(b.id);
-      if (!b.source.startsWith(`${sc.eventId}.`)) probs.push(`${sc.id}.${b.id}：出處 ${b.source} 不是 ${sc.eventId} 開頭`);
+      const src = b.source.startsWith(`${sc.eventId}.`) ? b.source.slice(sc.eventId.length + 1) : null;
+      if (src === null || !SRC_OK.includes(src)) probs.push(`${sc.id}.${b.id}：出處 ${b.source} 不在白名單（${sc.eventId}.${SRC_OK.join('／')}）`);
+      if (b.illustrative) {
+        nIllu += 1;
+        if (b.illustrative.eventId !== sc.eventId) probs.push(`${sc.id}.${b.id}：illustrative 的 eventId 必須是 ${sc.eventId}`);
+        if (b.illustrative.from !== 'rootCause' || !ev.rootCause) probs.push(`${sc.id}.${b.id}：機制示意必須從日誌記載的根因推得`);
+      }
+      if (b.speed === 'low' && !isDisc(b) && OUTCOME.test(b.sr) && i > 0) probs.push(`${sc.id}.${b.id}：sr 宣稱了日誌沒有的結果「${b.sr}」`);
       const spins = b.beacons.filter((q) => q.state === 'spin');
       if (spins.length > 1) probs.push(`${sc.id}.${b.id}：同一拍有 ${spins.length} 盞燈在轉`);
       for (const q of b.beacons) {
         if (!['spin', 'steady', 'green'].includes(q.state)) probs.push(`${sc.id}.${b.id}：燈狀態 ${q.state} 不合法`);
         if (!(q.floor === 'roof' || [0, 1, 2, 3].includes(q.floor))) probs.push(`${sc.id}.${b.id}：燈位置 ${q.floor} 不合法`);
+        else if (q.floor !== 'roof' && !allowedLamp.includes(q.floor)) probs.push(`${sc.id}.${b.id}：燈亮在樓層 ${q.floor}，只能是症狀層或根因層（${allowedLamp.join('、')}）`);
       }
+      // 燈只在「出事、發現、修好」改變：懷疑與查找拍的燈必須與前一拍相同
+      if (i > 0 && beaconKey(b) !== beaconKey(sc.beats[i - 1]) && !(isDisc(b) || isDisc(sc.beats[i - 1]))) probs.push(`${sc.id}.${b.id}：燈的狀態在非出事、發現、修好的拍改變`);
       for (const q of b.bubbles) {
         nBubbles += 1;
-        if (!['logged', 'bystander'].includes(q.basis)) probs.push(`${sc.id}.${b.id}：泡泡 basis ${q.basis} 不合法`);
+        const ai = q.ids.includes('brain') || q.ids.includes('q');
+        if (!['logged', 'routine', 'bystander'].includes(q.basis)) probs.push(`${sc.id}.${b.id}：泡泡 basis ${q.basis} 不合法`);
         if (q.ids.length < 1 || q.ids.length > 3) probs.push(`${sc.id}.${b.id}：泡泡格數 ${q.ids.length}（1 到 3）`);
-        if (q.basis === 'bystander') { nDashed += 1; if (q.kind !== 'suspect') probs.push(`${sc.id}.${b.id}：虛線泡泡只能是旁觀者的懷疑`); } else nSolid += 1;
-        const aiSuspicion = q.ids.includes('brain') && q.ids.includes('q');
-        if (aiSuspicion && q.basis === 'logged' && sc.suspect !== 'model') probs.push(`${sc.id}.${b.id}：實線的「懷疑 AI」只能用在 events.json 有 suspected 的事件`);
-        if (q.kind === 'discover') discoverAt = i;
+        if (q.basis === 'bystander') { nDashed += 1; if (q.kind !== 'suspect' || !q.ids.includes('brain')) probs.push(`${sc.id}.${b.id}：虛線泡泡只能是旁觀者對 AI 的懷疑`); }
+        if (q.basis === 'routine') { nRoutine += 1; if (q.kind !== 'action' || ai) probs.push(`${sc.id}.${b.id}：routine 泡泡只能是動作，不能含 AI 或問號`); }
+        if (q.basis === 'logged') {
+          nLogged += 1;
+          if (q.kind === 'suspect' && !(sc.suspect === 'model' && ev.suspected)) probs.push(`${sc.id}.${b.id}：實線的懷疑只能用在 events.json 有 suspected 的事件`);
+          if (ai && !(sc.suspect === 'model' && ev.suspected)) probs.push(`${sc.id}.${b.id}：實線泡泡含 AI 或問號，但 events.json 沒有記載懷疑`);
+          if (q.kind === 'action' && !/^[^.]+\.fix:/.test(b.source)) probs.push(`${sc.id}.${b.id}：日誌記載的動作泡泡必須掛在對策拍（fix:*）`);
+          if (q.kind === 'discover' && !/\.(rootCause|fix:frequency)$/.test(b.source)) probs.push(`${sc.id}.${b.id}：發現泡泡的出處必須是根因或最後的對策`);
+        }
+        if (q.kind === 'suspect' && q.basis !== 'bystander' && q.basis !== 'logged') probs.push(`${sc.id}.${b.id}：懷疑泡泡的 basis 只能是 logged 或 bystander`);
+        if (q.at === 'robot' && b.cam.k !== 'stack') probs.push(`${sc.id}.${b.id}：機器人的泡泡必須用雙層鏡，讓 1F 的空隙與機器人同框`);
       }
-      // 燈只在「出事、發現、修好」改變；換位（旋轉的樓層改變）必須發生在發現那一拍，且根因樓層已知
+      // 換位（旋轉的樓層改變）必須發生在發現那一拍，且根因樓層已知
       const spinF = spins.length ? spins[0].floor : null;
+      if (spinF !== null && prevSpin === null && spinF !== sc.symptomFloor) probs.push(`${sc.id}.${b.id}：出事時亮的燈必須在症狀層 ${sc.symptomFloor}，實際 ${spinF}`);
       if (spinF !== null && prevSpin !== null && spinF !== prevSpin) {
-        if (!b.bubbles.some((q) => q.kind === 'discover')) probs.push(`${sc.id}.${b.id}：燈換位不在發現拍`);
+        if (!isDisc(b)) probs.push(`${sc.id}.${b.id}：燈換位不在發現拍`);
         if (sc.rootFloor === null) probs.push(`${sc.id}.${b.id}：根因樓層未知（null）卻有換位`);
       }
       if (spinF !== null) prevSpin = spinF;
-      if (b.cam.k === 'verdict' && !sc.beats[i - 1].bubbles.some((q) => q.kind === 'discover')) probs.push(`${sc.id}.${b.id}：判決鏡的前一拍必須是發現拍`);
+      if (b.cam.k === 'verdict' && !(i > 0 && isDisc(sc.beats[i - 1]))) probs.push(`${sc.id}.${b.id}：判決鏡的前一拍必須是發現拍`);
+      if (hasTurn(b)) {
+        if (!(discoverAt >= 0 && i > discoverAt)) probs.push(`${sc.id}.${b.id}：搖頭必須晚於發現拍`);
+        if (!(i > 0 && isDisc(sc.beats[i - 1]))) probs.push(`${sc.id}.${b.id}：搖頭的前一拍必須是發現拍`);
+        if ([2, 3].includes(sc.rootFloor)) probs.push(`${sc.id}.${b.id}：根因在 B2／B3 時不搖頭`);
+        if (!JSON.stringify(b.robot).includes('lookUp')) probs.push(`${sc.id}.${b.id}：搖頭之後必須抬頭看向送料機構`);
+      }
+      // 播報句要和這一拍的畫面特徵一致（句子互換、亂寫都抓得到）
+      const kw = [];
+      if (b.bubbles.some((q) => q.basis === 'bystander')) kw.push(/直覺/);
+      if (hasTurn(b)) kw.push(/搖頭/);
+      if (i === discoverAt) kw.push(/發現/);
+      if (b.speed === 'dots') kw.push(/速度/);
+      if (i === 0) kw.push(/速度/, /警示燈/);
+      for (const re of kw) if (!re.test(b.sr)) probs.push(`${sc.id}.${b.id}：播報句缺少這一拍的特徵詞 ${re}（句子與畫面不一致）`);
     });
-    sc.beats.forEach((b, i) => {
-      if (b.robot === 'shake' && !(i > discoverAt && discoverAt >= 0)) probs.push(`${sc.id}.${b.id}：搖頭必須晚於發現拍`);
-      if (b.robot === 'shake' && [2, 3].includes(sc.rootFloor)) probs.push(`${sc.id}.${b.id}：根因在 B2／B3 時不搖頭`);
-    });
+    if ([0, 1, null].includes(sc.rootFloor) && !sc.beats.some(hasTurn)) probs.push(`${sc.id}：根因不在 B2／B3，發現之後必須有搖頭拍`);
+    if (new Set(sc.beats.map((b) => b.sr)).size !== sc.beats.length) probs.push(`${sc.id}：有兩拍的播報句完全相同`);
+    // 修好：發現泡泡必須先於數字開始回升至少 0.5 秒；回升後不再掉回卡住；事件結束時速度為常態
+    if (discoverAt >= 0) {
+      const start = (idx) => sc.beats.slice(0, idx).reduce((a, x) => a + x.dur, 0);
+      const rec = sc.beats.findIndex((b, i) => i > 0 && b.speed !== 'low');
+      if (rec < 0) probs.push(`${sc.id}：速度從沒有回升`);
+      else {
+        if (start(rec) - start(discoverAt) < 0.5 - 1e-9) probs.push(`${sc.id}：發現泡泡只比速度回升早 ${(start(rec) - start(discoverAt)).toFixed(2)} 秒（至少 0.5）`);
+        if (rec < discoverAt) probs.push(`${sc.id}：速度在發現拍之前就開始回升`);
+        if (sc.beats.slice(rec).some((b) => b.speed === 'low')) probs.push(`${sc.id}：速度回升後又掉回卡住`);
+      }
+      if (sc.beats[sc.beats.length - 1].speed !== 'normal') probs.push(`${sc.id}：事件結束時速度不是常態`);
+    }
+    // 對策步驟數必須等於 events.json 的對策項目數
+    const nFix = new Set(sc.beats.map((b) => b.source).filter((s) => s.startsWith(`${sc.eventId}.fix:`))).size;
+    const nFixBeats = sc.beats.filter((b) => b.source.startsWith(`${sc.eventId}.fix:`) && b.bubbles.every((q) => q.kind !== 'discover') && /^(fix\d|fix_)/.test(b.id)).length;
+    if (nFix && nFixBeats && nFixBeats !== nFix) probs.push(`${sc.id}：修理拍 ${nFixBeats} 個、對策出處 ${nFix} 種，不一致`);
+    const wantFix = ev.fix.split(/、|與/).filter((x) => x.trim()).length;
+    if (nFix && nFix !== wantFix) probs.push(`${sc.id}：對策拍 ${nFix} 個，events.json 的對策有 ${wantFix} 項（不得刪減或多編）`);
     const dashedHere = sc.beats.flatMap((b) => b.bubbles).filter((q) => q.basis === 'bystander').length;
     if (dashedHere > 1) probs.push(`${sc.id}：虛線泡泡每個事件最多 1 次，實際 ${dashedHere}`);
     if (sc.symptomFloor === sc.rootFloor) {
@@ -220,7 +286,10 @@ await guard('V-2 honest-scripts', () => {
       if (floors.size > 1) probs.push(`${sc.id}：症狀層與根因層相同，燈不該換位（${[...floors].join('、')}）`);
     }
   }
-  add('V-2 honest-scripts', probs.length === 0, probs.length ? probs.slice(0, 6).join('；') : `${scriptsDoc.scripts.length} 個劇本、${nBeats} 拍都有 events.json 出處；${nBubbles} 個泡泡（實線 ${nSolid}、虛線 ${nDashed}）；實線「懷疑 AI」只在 events.json 有 suspected 的事件；燈換位只在發現拍；搖頭晚於發現拍、判決鏡前一拍是發現拍`);
+  // 日常巡檢泡泡：實線、動作、出處 routine，不得冒用日誌
+  if (worldDoc.routine.basis !== 'routine' || worldDoc.routine.source !== 'routine') probs.push('日常巡檢的泡泡 basis／source 必須是 routine，不得冒用日誌出處');
+  for (const st of worldDoc.routine.stations) if (st.sym === 'q') probs.push('日常巡檢站不得用問號');
+  add('V-2 honest-scripts', probs.length === 0, probs.length ? [...new Set(probs)].slice(0, 6).join('；') : `${scriptsDoc.scripts.length} 個劇本、${nBeats} 拍：rootFloor／symptomFloor 對照 events.json、出處在白名單、對策拍數＝events.json 項數；${nBubbles} 個泡泡（日誌 ${nLogged}、routine ${nRoutine}、虛線 ${nDashed}）；與「懷疑 AI」有關的實線泡泡 0；機制示意 ${nIllu} 拍皆標 illustrative 並附 eventId；燈只在出事、發現、修好改變；搖頭晚於發現且之後抬頭；發現泡泡先於回升至少 0.5 秒、事件結束速度為常態；播報句含該拍特徵詞`);
 });
 
 // 排程、日常巡檢與浮動數字的性質（純函式，Node 直接算）
@@ -317,6 +386,30 @@ await guard('V-4 floating-numbers-data', () => {
   add('V-4 floating-numbers-data', probs.length === 0, probs.length ? [...new Set(probs)].slice(0, 5).join('；') : `逐格 ${Math.round(T1 / FRAME)} 格：常態 ${nNormal} 格落在 ${minN}–${maxN}（限 ${FIXED.normal.join('–')}）、卡住 ${nLow} 格落在 ${minLow}–${maxLow}（錨點 ${NV('speed.before')}）；單次變化 ≤${stepMax}（上限 ${NV('speed.stepMax')}）；所有顯示數字都在資料範圍內且錨點為日誌`);
 });
 
+// 因果同框：懷疑拍的雙層鏡必須同時框到「1F 轉盤」與「B3 機器人」，且那一拍畫的是轉盤沒有零件、機器人在等
+await guard('V-6 causal-frame', () => {
+  const probs = [];
+  const sc0 = scriptsDoc.scripts[0];
+  let n = 0;
+  for (const sc of scriptsDoc.scripts) for (const b of sc.beats) {
+    if (b.cam.k !== 'stack') continue;
+    n += 1;
+    const r = geo.camRect(b.cam, worldDoc.camera.scales);
+    const inside = (p, x, y, w, h) => x >= p.x && x + w <= p.x + p.w && y >= p.y && y + h <= p.y + p.h;
+    if (!inside(r.parts[0], 208, 38, 60, 36)) probs.push(`${sc.id}.${b.id}：上半沒有完整框到 1F 的玻璃轉盤`);
+    if (!inside(r.parts[1], geo.ROBOT_POS.x - 2, geo.ROBOT_POS.y - 17, 16, 36)) probs.push(`${sc.id}.${b.id}：下半沒有完整框到 B3 機器人與它的泡泡`);
+    if (b.turnParts !== 0 || b.flow !== 'sparse') probs.push(`${sc.id}.${b.id}：同框的那一拍轉盤應是空的、零件流稀疏`);
+    if (!/^(wait|lookL)$/.test(JSON.stringify(b.robot).replace(/.*"wait".*/, 'wait'))) probs.push(`${sc.id}.${b.id}：同框的那一拍機器人應在等待`);
+    if (b.dur < 2) probs.push(`${sc.id}.${b.id}：同框至少 2 秒，實際 ${b.dur}`);
+  }
+  if (!n) probs.push('沒有任何雙層鏡的拍（因果同框檢查失效）');
+  const w = makeWorld();
+  const f = w.at(worldDoc.schedule.firstAt + 3 + 1.5);
+  if (f.cam.k !== 'stack' || f.turnParts !== 0 || f.robot.pose !== 'wait' && f.robot.pose !== 'lookL') probs.push('懷疑拍中段的世界狀態不是「轉盤空、機器人等」');
+  void sc0;
+  add('V-6 causal-frame', probs.length === 0, probs.length ? probs.join('；') : `${n} 個雙層鏡的拍：上半框到 1F 玻璃轉盤、下半框到 B3 機器人與泡泡，倍率 ${worldDoc.camera.scales.stack}（整數）；那一拍轉盤無零件、零件流稀疏、機器人等待；至少 2 秒`);
+});
+
 // 世界是純函式：同一個時間在任何存取順序、任何執行個體下結果都一樣（沒有任何執行期亂數）
 await guard('V-5 world-pure', () => {
   const probs = [];
@@ -374,6 +467,8 @@ await guard('L1-S19 terms', () => {
     if (/(?<!送料)機構/.test(t)) probs.push(`單獨的「機構」：${t.slice(0, 16)}`);
   }
   for (const t of strs.slice(0, dataTexts)) if (/\d/.test(t.replace(TOKENS, '').replace(/\{[^}]+\}/g, ''))) probs.push(`資料檔文字含阿拉伯數字：${t.slice(0, 14)}`);
+  for (const t of strs.slice(0, dataTexts)) if (/主因/.test(t)) probs.push(`出現「主因」（日誌沒寫明原因時不得宣稱）：${t.slice(0, 14)}`);
+  if (/600/.test(JSON.stringify([worldDoc, scriptsDoc, numbers]))) probs.push('資料含 600（稽核找不到出處）');
   add('L1-S19 terms', probs.length === 0, probs.length ? [...new Set(probs)].slice(0, 5).join('；') : `掃描 ${strs.length} 個字串：沒有單獨的「資料」或「機構」；world.json 與劇本的 ${dataTexts} 個文字沒有阿拉伯數字`);
 });
 
@@ -553,6 +648,16 @@ try {
         }
         return bad;
       },
+      findEng() {
+        const d = g().getImageData(0, 0, 480, 270).data; const Wd = 480;
+        const run = (y, x, c) => { let n = 0; while (x + n < Wd && col(d, (y * Wd + x + n) * 4) === PAL[c]) n++; return n; };
+        for (let y = 0; y < 269; y++) for (let x = 0; x < Wd; x++) {
+          if (col(d, (y * Wd + x) * 4) !== PAL[14] || (x > 0 && col(d, (y * Wd + x - 1) * 4) === PAL[14])) continue;
+          if (run(y, x, 14) < 4) continue;
+          for (let xx = Math.max(0, x - 2); xx < x + 8; xx++) if (col(d, ((y + 1) * Wd + xx) * 4) === PAL[13] && run(y + 1, xx, 13) >= 7) return { x: xx, y };
+        }
+        return null;
+      },
       bubblePx(b) { const d = g().getImageData(b.X + 2, b.Y + 1, 1, 1).data; const c = col(d, 0); return c === PAL[7] ? 'solid' : c === PAL[3] ? 'dashed' : 'other'; },
     };
     return true;
@@ -563,7 +668,7 @@ try {
   await guard('L1-5 viewport', async () => {
     const probs = [];
     const detail = [];
-    for (const [w, h, want] of [[1920, 1080, 4], [1280, 720, 2], [1366, 768, 2]]) {
+    for (const [w, h, want] of [[1920, 1080, 3], [1280, 720, 2], [1366, 768, 2]]) { // 標題在畫布上方，要留出一行的高度
       await withPage('?static', { width: w, height: h }, async (pg) => {
         const m = await pg.eval(`(() => { const c = document.getElementById('c'); const r = c.getBoundingClientRect(); return { cw: c.width, ch: c.height, rw: r.width, rh: r.height, sw: document.documentElement.scrollWidth, iw: innerWidth }; })()`);
         const scale = m.rw / 480;
@@ -573,7 +678,7 @@ try {
         if (m.sw > m.iw) probs.push(`${w}×${h} 有水平捲軸（${m.sw}>${m.iw}）`);
       });
     }
-    const SIZES = [[2560, 1440, false], [960, 540, false], [959, 540, false], [844, 390, true], [768, 1024, false], [767, 1024, true], [390, 844, true], [360, 640, true]];
+    const SIZES = [[2560, 1440, false], [960, 540, false], [959, 540, false], [844, 390, true], [667, 375, true], [768, 1024, false], [767, 1024, true], [390, 844, true], [360, 640, true]];
     for (const [w, h, mobile] of SIZES) {
       await withPage('?static', { width: w, height: h, mobile }, async (pg) => {
         const m = await pg.eval(`(() => {
@@ -584,8 +689,11 @@ try {
             if (!vis(n) || ![...n.childNodes].some((x) => x.nodeType === 3 && x.textContent.trim())) return;
             seen += 1; const fs = parseFloat(getComputedStyle(n).fontSize); if (fs < 14) small.push(n.tagName + ':' + fs);
           });
-          return { rw: r.width, sw: document.documentElement.scrollWidth, iw: innerWidth, compact: document.body.classList.contains('compact'), small, seen };
+          const tr = document.getElementById('title').getBoundingClientRect();
+          return { rw: r.width, rb: r.bottom, rt: r.top, tb: tr.bottom, tt: tr.top, ih: innerHeight, sw: document.documentElement.scrollWidth, iw: innerWidth, compact: document.body.classList.contains('compact'), small, seen };
         })()`);
+        if (m.tb > m.rt + 0.5) probs.push(`${w}×${h} 標題壓在畫布上（標題底 ${Math.round(m.tb)}＞畫布頂 ${Math.round(m.rt)}）`);
+        if (w > h && (m.rb > m.ih + 0.5 || m.tt < -0.5)) probs.push(`${w}×${h} 橫向時畫布或標題超出視窗（畫布底 ${Math.round(m.rb)}／視窗高 ${m.ih}）`);
         detail.push(`${w}×${h}＝${m.compact ? '手機版面' : '整數倍'}（畫布 ${Math.round(m.rw)}px）`);
         if (m.sw > m.iw) probs.push(`${w}×${h} 有水平捲軸（${m.sw}>${m.iw}）`);
         if (m.rw > w) probs.push(`${w}×${h} 畫布過寬`);
@@ -669,22 +777,29 @@ try {
     }
     add('L1-8a static-deterministic', hashes[0] === hashes[1], `兩次 ?static 畫面雜湊${hashes[0] === hashes[1] ? '相同' : '不同'}：${hashes[0].slice(0, 12)} / ${hashes[1].slice(0, 12)}`);
   });
+  // L1-8b kiosk 長跑：加速時鐘 1 小時，每 15 分鐘量一次記憶體；總成長 ≤1MB，且最後 15 分鐘的成長（斜率）≤0.1MB，抓得到緩慢洩漏
   await guard('L1-8b kiosk-soak', () => withPage('?kiosk', { width: 1280, height: 720 }, async (pg) => {
     await pg.send('HeapProfiler.collectGarbage');
     const before = (await pg.send('Runtime.getHeapUsage')).usedSize;
     const t0 = await pg.eval('__pf.ticks()');
-    const hours = 0.5;
-    await pg.eval(`__pf.advance(${hours * 3600})`);
+    const chunks = [];
+    let prev = before;
+    for (let i = 0; i < 4; i += 1) {
+      await pg.eval(`__pf.advance(${15 * 60})`);
+      await pg.send('HeapProfiler.collectGarbage');
+      const now = (await pg.send('Runtime.getHeapUsage')).usedSize;
+      chunks.push((now - prev) / 1048576);
+      prev = now;
+    }
     const t1 = await pg.eval('__pf.ticks()');
-    await pg.send('HeapProfiler.collectGarbage');
-    const after = (await pg.send('Runtime.getHeapUsage')).usedSize;
-    const growthMB = (after - before) / 1048576;
-    const stepsExpected = Math.floor((hours * 3600) / (1 / 12));
+    const growthMB = (prev - before) / 1048576;
+    const stepsExpected = Math.floor((3600) / (1 / 12));
     const probs = [];
     if (pg.errors.length) probs.push(`主控台錯誤 ${pg.errors.length}：${pg.errors[0]}`);
     if (growthMB > 1) probs.push(`記憶體成長 ${growthMB.toFixed(2)}MB 超過 1MB`);
+    if (chunks[3] > 0.1) probs.push(`最後 15 分鐘仍成長 ${chunks[3].toFixed(2)}MB（斜率超過 0.1MB，疑似洩漏）`);
     if (t1 - t0 < stepsExpected) probs.push(`時鐘只走了 ${t1 - t0} 步（應 ${stepsExpected}）`);
-    add('L1-8b kiosk-soak', probs.length === 0, probs.length ? probs.join('；') : `加速時鐘 30 分鐘（${t1 - t0} 步），主控台錯誤 0，記憶體成長 ${growthMB.toFixed(2)}MB（逐幀渲染，門檻 1MB）`);
+    add('L1-8b kiosk-soak', probs.length === 0, probs.length ? probs.join('；') : `加速時鐘 1 小時（${t1 - t0} 步），主控台錯誤 0，記憶體總成長 ${growthMB.toFixed(2)}MB（門檻 1MB），每 15 分鐘 ${chunks.map((c) => c.toFixed(2)).join('／')}MB（最後一段門檻 0.1MB）`);
   }));
 
 
@@ -757,12 +872,16 @@ try {
         const ids = [];
         for (const nodeId of nodeIds) { const { object } = await pg.send('DOM.resolveNode', { nodeId }); ids.push(object.objectId); }
         for (const expr of ['window', 'document']) { const r = await pg.send('Runtime.evaluate', { expression: expr }); ids.push(r.result.objectId); }
-        const INTERACTIVE = /^(click|dblclick|auxclick|contextmenu|mousedown|mouseup|pointerdown|pointerup|touchstart|touchend|keydown|keyup|keypress|wheel|focus|focusin|dragstart|submit|input|change)$/;
+        // 白名單：只有這幾種與互動無關的監聽可以存在，其餘（含 mousemove、mouseover、pointerenter 等 hover 類）一律失敗
+        const ALLOWED = new Set(['resize', 'visibilitychange', 'load', 'DOMContentLoaded', 'error', 'unhandledrejection', 'pageshow', 'pagehide']);
         for (const objectId of ids) {
           const { listeners } = await pg.send('DOMDebugger.getEventListeners', { objectId });
-          for (const l of listeners) if (INTERACTIVE.test(l.type)) probs.push(`${q || '預設'}：有 ${l.type} 事件處理器`);
+          for (const l of listeners) if (!ALLOWED.has(l.type)) probs.push(`${q || '預設'}：有 ${l.type} 事件處理器（只允許 ${[...ALLOWED].join('、')}）`);
         }
         nTargets += ids.length;
+        // CSS：不得有 :hover／:focus／:active／:focus-within／:focus-visible 規則（沒有 hover 依賴）
+        const css = await pg.eval(`(() => { const bad = []; for (const sh of document.styleSheets) { let rules = []; try { rules = [...sh.cssRules]; } catch (e) { continue; } const walk = (rs) => { for (const r of rs) { if (r.selectorText && /:(hover|focus|active|focus-within|focus-visible)/.test(r.selectorText)) bad.push(r.selectorText); if (r.cssRules) walk([...r.cssRules]); } }; walk(rules); } return bad; })()`);
+        if (css.length) probs.push(`${q || '預設'}：CSS 有互動偽類規則 ${css.slice(0, 2).join('、')}`);
       });
     }
     // 真實輸入（滑鼠點擊、Tab、空白鍵、Enter、Esc、方向鍵、數字鍵）不改變任何東西
@@ -797,13 +916,16 @@ try {
         const p = n.parentElement; if (['SCRIPT', 'STYLE', 'NOSCRIPT'].includes(p.tagName)) continue;
         (hidden(p) ? hid : vis).push(t);
       }
-      return { vis, hid, title: document.getElementById('title').textContent, live: { role: document.getElementById('live').getAttribute('role'), al: document.getElementById('live').getAttribute('aria-live') } };
+      const pseudo = [];
+      for (const e of document.querySelectorAll('*')) for (const ps of ['::before', '::after']) { const c = getComputedStyle(e, ps).content; if (c && c !== 'none' && c !== 'normal') pseudo.push(e.tagName + ps + ':' + c); }
+      return { pseudo, vis, hid, title: document.getElementById('title').textContent, live: { role: document.getElementById('live').getAttribute('role'), al: document.getElementById('live').getAttribute('aria-live') } };
     })()`;
     for (const [q, opts, label] of [['?static&t=8', { width: 1280, height: 720 }, '桌面事件中'], ['?static&t=40', { width: 1280, height: 720 }, '桌面日常'], ['?static&t=8', { width: 390, height: 844, mobile: true }, '手機'], ['?static&kiosk&t=8', { width: 1920, height: 1080 }, 'kiosk'], ['', { width: 1280, height: 720, reducedMotion: true }, '減少動態']]) {
       await withPage(q, opts, async (pg) => {
         const r = await pg.eval(SCAN);
         if (r.vis.length !== 1 || r.vis[0] !== r.title) probs.push(`${label}：可見文字應只有標題「${r.title}」，實際 ${r.vis.length} 段：${r.vis.slice(0, 3).join('｜')}`);
         if (/\d/.test(r.vis.join(''))) probs.push(`${label}：可見文字含阿拉伯數字`);
+        if (r.pseudo.length) probs.push(`${label}：有 ::before／::after 生成的文字 ${r.pseudo.slice(0, 2).join('、')}`);
         if (r.hid.length < 1) probs.push(`${label}：找不到視覺隱藏的描述（檢查失效）`);
         if (r.live.role !== 'status' || r.live.al !== 'polite') probs.push(`${label}：aria-live 區域不是 role=status／polite`);
         detail.push(`${label}：可見 1 段、隱藏 ${r.hid.length} 段`);
@@ -878,20 +1000,28 @@ try {
     if (info.sweepMax > 0.25) probs.push(`紅色掃光占該層 ${(info.sweepMax * 100).toFixed(1)}% > 25%`);
     if (!info.sweepFrames || info.sweepMax <= 0) probs.push('沒有量到任何掃光像素（檢查失效）');
     // 閃爍頻率：以像素亮度量測（燈罩、速度數字、警示符號各自的亮度時間序列），上升緣次數 ÷ 秒數
+    // 任意 1 秒滑動視窗內的上升緣次數取最大值（不被長時間視窗稀釋）；燈罩與速度數字看整個事件，警示符號看出事拍（沒有泡泡遮住）
+    const evLen = scriptsDoc.scripts[0].beats.reduce((a, b) => a + b.dur, 0);
+    const k0 = Math.round(worldDoc.schedule.firstAt * 12); const kInc = Math.round((worldDoc.schedule.firstAt + scriptsDoc.scripts[0].beats[0].dur) * 12);
     const series = await pg.eval(`(() => {
       const L = []; const S = []; const Wn = [];
-      for (let k = ${Math.round((worldDoc.schedule.firstAt + 1) * 12)}; k < ${Math.round((worldDoc.schedule.firstAt + 16) * 12)}; k++) {
-        __v.at(k); L.push(__v.lamp(0).lum); S.push(__v.lum(${geo.SPEED_AT.x}, ${geo.SPEED_AT.y}, 36, 15)); Wn.push(__v.lum(188, 34, 8, 8));
+      for (let k = ${k0}; k < ${Math.round((worldDoc.schedule.firstAt + evLen + 3) * 12)}; k++) {
+        __v.at(k); L.push(__v.lamp(0).lum); S.push(__v.lum(${geo.SPEED_AT.x}, ${geo.SPEED_AT.y}, 36, 15)); if (k < ${kInc}) Wn.push(__v.lum(188, 34, 8, 8));
       }
       return { L, S, Wn };
     })()`);
-    const rising = (a) => { const mn = Math.min(...a); const mx = Math.max(...a); if (mx - mn < 1e-6) return { n: 0, amp: 0 }; const hi = mn + (mx - mn) * 0.6; const lo = mn + (mx - mn) * 0.4; let up = false; let n = 0; for (const v of a) { if (!up && v > hi) { up = true; n += 1; } else if (up && v < lo) up = false; } return { n, amp: mx - mn }; };
-    const secs = series.L.length / 12;
+    const maxPerSec = (a) => {
+      const mn = Math.min(...a); const mx = Math.max(...a); if (mx - mn < 1e-6) return 0;
+      const hi = mn + (mx - mn) * 0.6; const lo = mn + (mx - mn) * 0.4; let up = false; const edges = [];
+      a.forEach((v, i) => { if (!up && v > hi) { up = true; edges.push(i); } else if (up && v < lo) up = false; });
+      return edges.reduce((best, e) => Math.max(best, edges.filter((x) => x >= e && x < e + 12).length), 0);
+    };
     const fr = {};
-    for (const [name, a] of [['燈罩', series.L], ['速度數字', series.S], ['警示符號', series.Wn]]) { const r = rising(a); fr[name] = r.n / secs; if (fr[name] >= 3) probs.push(`${name}閃爍 ${fr[name].toFixed(2)}Hz ≥ 3Hz`); }
-    if (fr['燈罩'] < 0.5) probs.push(`燈罩亮度變化 ${fr['燈罩'].toFixed(2)}Hz，沒有量到旋轉（檢查失效）`);
-    if (!(fr['速度數字'] > 0)) probs.push('速度數字沒有量到閃動（檢查失效）');
-    add('V-D beacon', probs.length === 0, probs.length ? probs.slice(0, 5).join('；') : `取樣 ${info.framesSeen} 格：同時旋轉的燈最多 ${info.maxSpin} 盞（旋轉出現在 ${info.spinFrames} 格）；平常 ${info.normalFrames} 格五盞燈全部熄滅、牆面無暗紅；掃光最大占該層 ${(info.sweepMax * 100).toFixed(1)}%（上限 25%，${info.sweepFrames} 格量測）；亮度閃爍頻率 燈罩 ${fr['燈罩'].toFixed(2)}Hz、速度數字 ${fr['速度數字'].toFixed(2)}Hz、警示符號 ${fr['警示符號'].toFixed(2)}Hz（皆 <3Hz）`);
+    for (const [name, a] of [['燈罩', series.L], ['速度數字', series.S], ['警示符號', series.Wn]]) { fr[name] = maxPerSec(a); if (fr[name] >= 3) probs.push(`${name}在任意 1 秒內閃了 ${fr[name]} 次（≥3Hz）`); }
+    if (fr['燈罩'] < 1) probs.push('燈罩亮度沒有量到旋轉（檢查失效）');
+    if (fr['速度數字'] < 1) probs.push('速度數字沒有量到閃動（檢查失效）');
+    if (fr['警示符號'] < 1) probs.push('警示符號沒有量到閃動（檢查失效）');
+    add('V-D beacon', probs.length === 0, probs.length ? probs.slice(0, 5).join('；') : `取樣 ${info.framesSeen} 格：同時旋轉的燈最多 ${info.maxSpin} 盞（旋轉出現在 ${info.spinFrames} 格）；平常 ${info.normalFrames} 格五盞燈全部熄滅、牆面無暗紅；掃光最大占該層 ${(info.sweepMax * 100).toFixed(1)}%（上限 25%，${info.sweepFrames} 格量測）；任意 1 秒滑動視窗內的閃爍次數最大值 燈罩 ${fr['燈罩']}、速度數字 ${fr['速度數字']}、警示符號 ${fr['警示符號']}（皆 <3，涵蓋整個事件）`);
   }));
 
   // ---------- V-E 鏡頭：倍率只能是 1、2、3（整數）；畫面逐格驗證是整數倍放大 ----------
@@ -911,7 +1041,9 @@ try {
             const F = __v.at(k); const r = F.camRect; const s = r.s;
             o.n += 1; o.scales[s] = (o.scales[s] || 0) + 1;
             if (![1, 2, 3].includes(s) || !Number.isInteger(s)) o.nonInt += 1;
-            if (r.w * s !== 480 || r.h * s !== 270 || r.x !== Math.round(r.x) || r.y !== Math.round(r.y)) o.nonInt += 1;
+            const geoOk = r.parts ? (r.parts.every((p) => p.w * s === 480 && Number.isInteger(p.x) && Number.isInteger(p.y) && Number.isInteger(p.dy)) && r.parts.reduce((a, p) => a + p.h * s, 0) === 270) : (r.w * s === 480 && r.h * s === 270 && r.x === Math.round(r.x) && r.y === Math.round(r.y));
+            if (!geoOk) o.nonInt += 1;
+            if (r.parts) o.stack = (o.stack || 0) + 1;
             if (s > 1) o.bad += __v.blocksUniform(s);
           }
           return o;
@@ -943,7 +1075,7 @@ try {
       for (let k = ${Math.round(worldDoc.schedule.firstAt * 12)}; k < ${Math.round((worldDoc.schedule.firstAt + 40) * 12)}; k++) {
         const F = __v.at(k); o.frames += 1;
         for (const b of F.bubbles) {
-          const px = __v.bubblePx(b); const want = b.basis === 'logged' ? 'solid' : 'dashed';
+          const px = __v.bubblePx(b); const want = b.basis === 'bystander' ? 'dashed' : 'solid';
           if (px !== want) o.mismatch.push('t=' + F.t.toFixed(2) + ' 資料 ' + b.basis + ' 畫面 ' + px);
           if (px === 'solid') { o.solid += 1; if (b.ids.includes('brain') && b.ids.includes('q')) o.solidAiQ += 1; } else if (px === 'dashed') o.dashed += 1;
           const key = b.ids.join('+') + ':' + px; if (!o.ids.includes(key)) o.ids.push(key);
@@ -988,9 +1120,14 @@ try {
       const anim = [...document.querySelectorAll('*')].filter((e) => { const s = getComputedStyle(e); return s.animationName !== 'none' || parseFloat(s.transitionDuration) > 0; }).length;
       return { n: cs.length, hashes: cs.map(hash), vis: cs.every((c) => c.getBoundingClientRect().width > 100), anims: document.getAnimations().length, animCss: anim, ticks: __pf.ticks(), mainHidden: getComputedStyle(document.getElementById('c')).display === 'none', desc: document.getElementById('desc').textContent.length };
     })()`);
+    // 不得有 JS 計時器造成的閃爍：註冊 MutationObserver，並每 100 毫秒取樣一次 #panels 與各分格的可見性、透明度
+    await pg.eval(`(() => { window.__muts = 0; new MutationObserver((l) => { window.__muts += l.length; }).observe(document.documentElement, { attributes: true, childList: true, subtree: true, characterData: true }); window.__vis = new Set(); const probe = () => { const p = document.getElementById('panels'); const c = getComputedStyle(p); window.__vis.add([c.visibility, c.opacity, c.display, ...[...p.children].map((x) => getComputedStyle(x).visibility + getComputedStyle(x).opacity + getComputedStyle(x).display)].join()); }; probe(); window.__probeT = setInterval(probe, 100); })()`);
     const a = await snap();
     await new Promise((r) => setTimeout(r, 900));
     const b = await snap();
+    const dyn = await pg.eval('(() => { clearInterval(window.__probeT); return { muts: window.__muts, vis: window.__vis.size }; })()');
+    if (dyn.muts) probs.push(`減少動態下 DOM 在 0.9 秒內被改了 ${dyn.muts} 次（有 JS 計時器在動）`);
+    if (dyn.vis !== 1) probs.push(`減少動態下分格的可見性或透明度隨時間變化（${dyn.vis} 種狀態）`);
     if (a.n !== want) probs.push(`靜態分格應有 ${want} 張（劇本標記 panel 的拍），實際 ${a.n}`);
     if (!a.vis) probs.push('靜態分格沒有顯示');
     if (JSON.stringify(a.hashes) !== JSON.stringify(b.hashes)) probs.push('靜態分格的畫面隨時間改變（有閃爍或動畫）');
@@ -1028,6 +1165,86 @@ try {
     });
     add('V-I aria', probs.length === 0, probs.length ? probs.slice(0, 4).join('；') : `序幕與 E21 的 ${first.beats.length} 拍，aria-live 逐一等於資料裡的那一句；日常巡檢播報多種句子；隱藏描述與 world.json 一致`);
   });
+
+
+
+  // ---------- V-J 論點的關鍵拍（畫面像素）：工程師全程可見、發現泡泡先於回升、速度回到常態、搖頭是頭部左右轉、判決鏡沒有紅光 ----------
+  await guard('V-J engineer-visible', () => withPage('?static&t=0', { width: 1280, height: 720 }, async (pg) => {
+    await pg.eval(HELPERS);
+    const probs = [];
+    const r = await pg.eval(`(() => {
+      const o = { n: 0, missing: [], inCar: 0 };
+      for (let k = 0; k < ${FRAMES_PER_CYCLE * 2}; k += 6) {
+        const F = __v.at(k); o.n += 1;
+        const hit = __v.findEng();
+        if (!hit) o.missing.push(F.t.toFixed(2) + '(' + F.phase + ')'); else if (hit.x < 40) o.inCar += 1;
+      }
+      return o;
+    })()`);
+    if (r.missing.length) probs.push(`${r.missing.length} 個取樣點找不到工程師的像素：${r.missing.slice(0, 4).join('、')}`);
+    if (!r.inCar) probs.push('沒有任何一個取樣點工程師在電梯內（檢查失效）');
+    add('V-J engineer-visible', probs.length === 0, probs.length ? probs.join('；') : `序幕、事件、日常共 ${r.n} 個取樣點（每 0.5 秒）都能在畫面上找到工程師的像素（含 ${r.inCar} 點在電梯廂內）`);
+  }));
+
+  await guard('V-J recovery-order', () => withPage('?static&t=0', { width: 1280, height: 720 }, async (pg) => {
+    await pg.eval(HELPERS);
+    const probs = [];
+    const t0 = worldDoc.schedule.firstAt; const len = scriptsDoc.scripts[0].beats.reduce((a, b) => a + b.dur, 0);
+    const r = await pg.eval(`(() => {
+      const o = { bubble: null, recover: null, lowAfter: [], endSpeed: null, tail: [] };
+      for (let k = ${Math.round(t0 * 12)}; k < ${Math.round((t0 + len) * 12)}; k++) {
+        const F = __v.at(k); const d = __v.decodeSpeed();
+        const bub = F.bubbles.some((b) => b.kind === 'discover' && __v.bubblePx(b) === 'solid');
+        if (bub && o.bubble === null) o.bubble = F.t;
+        const num = Number(d.s);
+        const rising = d.s === 'dots' || (d.s !== '' && num >= 805);
+        if (rising && o.recover === null) o.recover = F.t;
+        if (o.recover !== null && d.s !== '' && d.s !== 'dots' && num < 805 && !F.bubbles.some((b) => b.X < 181 && b.X + b.w > 145 && b.Y < 40 && b.Y + 18 > 25)) o.lowAfter.push(F.t.toFixed(2));
+      }
+      const E = __v.at(${Math.round((t0 + len + 0.5) * 12)}); const d = __v.decodeSpeed(); o.endSpeed = { text: d.s, mode: E.speedMode, phase: E.phase };
+      for (let k = ${Math.round((t0 + len + 1) * 12)}; k < ${Math.round((t0 + len + 20) * 12)}; k += 3) { const F = __v.at(k); if (F.bubbles.some((b) => b.X < 181 && b.X + b.w > 145 && b.Y < 40 && b.Y + 18 > 25)) continue; const x = Number(__v.decodeSpeed().s); o.tail.push(x); }
+      return o;
+    })()`);
+    if (r.bubble === null) probs.push('事件中沒有畫出「發現」泡泡');
+    if (r.recover === null) probs.push('速度從沒有開始回升');
+    if (r.bubble !== null && r.recover !== null && r.recover - r.bubble < 0.5 - 1e-6) probs.push(`發現泡泡（${r.bubble.toFixed(2)} 秒）比速度開始回升（${r.recover.toFixed(2)} 秒）只早 ${(r.recover - r.bubble).toFixed(2)} 秒（至少 0.5）`);
+    if (r.lowAfter.length) probs.push(`速度回升後又出現卡住的數字（${r.lowAfter.slice(0, 3).join('、')}）`);
+    if (!(r.endSpeed.mode === 'normal' && Number(r.endSpeed.text) >= 805 && Number(r.endSpeed.text) <= 850)) probs.push(`事件結束後速度沒有回到常態：${r.endSpeed.text}／${r.endSpeed.mode}`);
+    if (r.tail.some((x) => !(x >= 805 && x <= 850))) probs.push(`事件結束後的日常速度有不在 805–850 的值：${r.tail.filter((x) => !(x >= 805 && x <= 850)).slice(0, 3).join('、')}`);
+    add('V-J recovery-order', probs.length === 0, probs.length ? probs.join('；') : `「發現」泡泡在 ${r.bubble.toFixed(2)} 秒出現，速度在 ${r.recover.toFixed(2)} 秒開始回升（早 ${(r.recover - r.bubble).toFixed(2)} 秒，≥0.5）；回升後沒有再掉回卡住；事件結束速度 ${r.endSpeed.text} 在 805–850，之後日常 ${r.tail.length} 個取樣都在範圍內`);
+  }));
+
+  await guard('V-J verdict-headturn', () => withPage('?static&t=0', { width: 1280, height: 720 }, async (pg) => {
+    await pg.eval(HELPERS);
+    const probs = [];
+    const sc = scriptsDoc.scripts[0]; const t0 = worldDoc.schedule.firstAt;
+    const vi = sc.beats.findIndex((b) => b.cam.k === 'verdict');
+    const vs = t0 + sc.beats.slice(0, vi).reduce((a, b) => a + b.dur, 0); const ve = vs + sc.beats[vi].dur;
+    const r = await pg.eval(`(() => {
+      const o = { poses: [], hashes: new Set(), marks: 0, red: 0, scales: new Set(), frames: 0, camKinds: new Set() };
+      const RX = ${geo.ROBOT_POS.x}; const RY = ${geo.ROBOT_POS.y};
+      for (let k = ${Math.round(vs * 12)}; k < ${Math.round(ve * 12)}; k++) {
+        const F = __v.at(k); o.frames += 1; o.camKinds.add(F.cam.k); o.scales.add(F.camRect.s);
+        o.poses.push(F.robot.pose);
+        const g = __pf.sceneCanvas().getContext('2d');
+        const d = g.getImageData(RX - 8, RY - 4, 28, 28).data;
+        let h = 17; for (let i = 0; i < d.length; i++) h = (Math.imul(h, 31) + d[i]) >>> 0; o.hashes.add(h);
+        for (let y = 0; y < 28; y++) for (let x = 0; x < 28; x++) { const gx = RX - 8 + x; if (gx >= RX && gx < RX + 12) continue; const i = (y * 28 + x) * 4; if (d[i] === 0xc0 && d[i + 1] === 0xcb && d[i + 2] === 0xdc) o.marks += 1; }
+        const m = document.getElementById('c').getContext('2d').getImageData(0, 0, 480, 270).data;
+        for (let i = 0; i < m.length; i += 4) { const c = (m[i] << 16) | (m[i + 1] << 8) | m[i + 2]; if (c === ${PALINT[15]} || c === ${PALINT[16]}) o.red += 1; }
+      }
+      return { poses: o.poses, hashes: o.hashes.size, marks: o.marks, red: o.red, scales: [...o.scales], frames: o.frames, camKinds: [...o.camKinds] };
+    })()`);
+    const set = new Set(r.poses);
+    for (const need of ['turnL', 'turnR', 'lookUp']) if (!set.has(need)) probs.push(`判決拍沒有出現頭部姿勢 ${need}`);
+    if (r.hashes < 4) probs.push(`判決拍機器人只有 ${r.hashes} 種畫面（頭部左、右、正面、抬頭至少 4 種）`);
+    if (r.marks) probs.push(`機器人兩側有 ${r.marks} 個震動線像素（搖頭不准加震動線）`);
+    if (r.red) probs.push(`判決鏡畫面內出現紅色像素 ${r.red} 個（警示燈或掃光）`);
+    if (r.camKinds.join() !== 'verdict' || r.scales.join() !== String(worldDoc.camera.scales.verdict)) probs.push(`判決拍的鏡頭不是判決鏡 ×${worldDoc.camera.scales.verdict}：${r.camKinds}／${r.scales}`);
+    const iL = r.poses.indexOf('turnL'); const iR = r.poses.indexOf('turnR'); const iU = r.poses.indexOf('lookUp');
+    if (!(iL >= 0 && iR >= 0 && iU > iL && iU > iR)) probs.push('抬頭必須在左右轉之後');
+    add('V-J verdict-headturn', probs.length === 0, probs.length ? probs.join('；') : `判決拍 ${r.frames} 格：頭部依序出現 左轉、右轉、抬頭（姿勢 ${[...set].join('／')}），機器人區域 ${r.hashes} 種畫面；兩側沒有震動線；判決鏡 ×${r.scales[0]} 畫面內紅色像素 0`);
+  }));
 
 
   // ---------- 引擎行為：delta 夾住、reduced-motion、?static ----------

@@ -125,13 +125,14 @@ export function createWorld({ numbers, world, scripts }) {
     const walkPose = () => (Math.floor(t * 4) % 2 ? 'walkA' : 'walkB');
     if (leg.kind === 'close') {
       out.car = { y: CAR_Y[leg.floor], open: u < 0.34 ? 2 : u < 0.67 ? 1 : 0 };
-      if (out.car.open > 0) out.eng = inCar(leg.floor);
+      out.eng = inCar(leg.floor); // 電梯廂是透明的：門關著、移動中，工程師都看得到
     } else if (leg.kind === 'ride') {
       out.car = { y: Math.round(lerp(CAR_Y[leg.from], CAR_Y[leg.to], ease(u))), open: 0 };
+      out.eng = { ...inCar(leg.from), y: out.car.y + 11 };
       out.sr = R.sr.ride; out.srKey = 'routine:ride';
     } else if (leg.kind === 'open') {
       out.car = { y: CAR_Y[leg.floor], open: u < 0.34 ? 0 : u < 0.67 ? 1 : 2 };
-      if (out.car.open > 0) out.eng = inCar(leg.floor);
+      out.eng = inCar(leg.floor);
     } else if (leg.kind === 'walkOut' || leg.kind === 'walkBack') {
       const out2 = leg.kind === 'walkOut';
       const x = out2 ? lerp(CAR_X, leg.st.x, u) : lerp(leg.st.x, CAR_X, u);
@@ -175,7 +176,7 @@ export function createWorld({ numbers, world, scripts }) {
     }
     if (spec === 'busy') return Math.floor(t * 4) % 2 === 0 ? 'judge' : 'idle';
     if (spec === 'wait') return Math.floor(t * 0.7) % 3 === 2 ? 'lookL' : 'wait';
-    if (spec === 'shake') return ['shakeL', 'idle', 'shakeR', 'idle'][Math.floor(t * 4) % 4];
+    if (spec === 'headTurn') return ['turnL', 'idle', 'turnR', 'idle'][Math.floor(t * 4) % 4];
     return spec;
   };
 
@@ -194,7 +195,7 @@ export function createWorld({ numbers, world, scripts }) {
       const open = t < P.doorOpenAt ? 0 : t < P.doorOpenAt + P.doorHalf ? 1 : 2;
       F.car = { y: CAR_Y[0], open };
       const [w0, w1] = P.walk;
-      if (open > 0) {
+      {
         if (t < w0) F.eng = { x: P.from, y: FOOT_Y(0), pose: 'idle', view: 'front', flip: false, held: null, walking: false, floor: 0 };
         else if (t < w1) F.eng = { x: lerp(P.from, P.to, (t - w0) / (w1 - w0)), y: FOOT_Y(0), pose: Math.floor(t * 4) % 2 ? 'walkA' : 'walkB', view: 'side', flip: false, held: null, walking: true, floor: 0 };
         else F.eng = { x: P.to, y: FOOT_Y(0), pose: 'idle', view: 'front', flip: false, held: null, walking: false, floor: 0 };

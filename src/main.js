@@ -44,13 +44,19 @@ async function boot() {
 
   let compact = false;
   function fit() {
-    const s = Math.floor(Math.min(innerWidth / W, innerHeight / H));
-    compact = innerWidth < MOBILE_MAX || s < 2; // 倍率小於 2 時標題會小於 14px，改走手機版面
+    const titleH = document.getElementById('title').offsetHeight;
+    const availH = Math.max(1, innerHeight - titleH);
+    const s = Math.floor(Math.min(innerWidth / W, availH / H));
+    compact = innerWidth < MOBILE_MAX || s < 1; // 標題在畫布外，桌面版只要放得下 ×1 就用整數倍
     document.body.classList.toggle('compact', compact);
-    if (compact) { stage.style.width = ''; stage.style.height = ''; return; }
+    if (compact) {
+      // 橫向手機：以高度決定大小，畫布與標題都在視窗內；直向：寬度撐滿
+      stage.style.width = innerWidth > innerHeight ? `${Math.floor(Math.min(innerWidth, 960, (availH * W) / H))}px` : '';
+      stage.style.height = '';
+      return;
+    }
     stage.style.width = `${W * s}px`;
     stage.style.height = `${H * s}px`;
-    stage.style.setProperty('--u', `${s}px`);
   }
   addEventListener('resize', fit);
   fit();

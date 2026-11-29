@@ -198,35 +198,38 @@ export function pointer(P, X, Y) { P.spr(['kkkkkkk', 'kyyyyyk', '.kyyyk.', '..ky
 // ===== AI 機器人 =====
 const RB = {
   headF: ['.kkkkkkkkkk.', 'klllllllllek', 'klkkkkkkkklk', 'klkddddddklk', 'klkddddddklk', 'klkddddddklk', 'klkddddddklk', 'klkkkkkkkklk', 'kllllllllllk', '.kkkkkkkkkk.'],
+  headS: ['.kkkkkkkk.', 'klllllllek', 'kllllkkkkk', 'kllllkdddk', 'kllllkdddk', 'kllllkdddk', 'kllllkdddk', 'kllllkkkkk', 'kllllllllk', '.kkkkkkkk.'],
   bodyF: ['....kmmk....', '..kkmmmmkk..', '.kmmmmmmmmk.', '.kmmeLLemmk.', '.kmmmmmmmmk.', '..kkkkkkkk..', '..kwk..kwk..'],
 };
 const RMAP = { k: 0, l: 5, e: 6, m: 4, d: 1, L: 20, w: 3 };
 export const ROBOT_W = 12;
 export const ROBOT_H = 19;
-/** pose：idle／judge（眼燈白閃＝判一次）／wait（…）／lookL／shakeL／shakeR／nod／flinch。 */
+/** pose：idle／judge（眼燈白閃＝判一次）／wait（…）／lookL／turnL／turnR（頭部左右轉）／lookUp（抬頭）／nod／flinch。 */
 export function robot(P, pose, X, Y) {
   let hx = 0; let hy = 0;
-  if (pose === 'shakeL') hx = -1;
-  if (pose === 'shakeR') hx = 1;
   if (pose === 'nod') hy = 2;
   if (pose === 'flinch') hy = 3;
+  if (pose === 'lookUp') hy = -1;
   const by = Y + 12;
   P.spr(RB.bodyF, RMAP, X, by + (pose === 'flinch' ? 1 : 0));
+  if (pose === 'turnL' || pose === 'turnR') { // 頭部左右轉：側臉（身體不動）
+    const left = pose === 'turnL';
+    P.r(X + 5, Y, 2, 1, 20); P.r(X + 5, Y + 1, 2, 1, 0);
+    P.spr(RB.headS, RMAP, X + 1, Y + 2, left);
+    P.r(X + 1 + (left ? 2 : 7), Y + 6, 1, 2, 20);
+    return;
+  }
   const HX = X + hx; const HY = Y + 2 + hy;
   if (pose !== 'flinch') { P.r(HX + 5, Y + hy, 2, 1, pose === 'judge' ? 21 : 20); P.r(HX + 5, Y + 1 + hy, 2, 1, 0); }
   P.spr(RB.headF, RMAP, HX, HY);
   const eyeC = pose === 'judge' ? 7 : 20;
   const E = (ex, ey, w, h) => P.r(HX + ex, HY + ey, w, h, eyeC);
-  let e1 = 4; let e2 = 7;
-  if (pose === 'shakeL') { e1 = 3; e2 = 6; }
-  if (pose === 'shakeR') { e1 = 5; e2 = 8; }
-  if (pose === 'nod') { E(3, 5, 2, 1); E(7, 5, 2, 1); P.p(HX + 3, HY + 4, 1); }
+  const e1 = 4; const e2 = 7;
+  if (pose === 'lookUp') { E(4, 3, 1, 2); E(7, 3, 1, 2); }
+  else if (pose === 'nod') { E(3, 5, 2, 1); E(7, 5, 2, 1); P.p(HX + 3, HY + 4, 1); }
   else if (pose === 'flinch') { E(4, 5, 1, 1); E(7, 5, 1, 1); }
   else if (pose === 'wait') { E(3, 5, 1, 1); E(5, 5, 1, 1); E(7, 5, 1, 1); }
   else if (pose === 'lookL') { E(3, 4, 1, 2); E(6, 4, 1, 2); }
   else { E(e1, 4, 1, 2); E(e2, 4, 1, 2); }
   if (pose === 'flinch') { P.p(HX + 13, HY + 1, 22); P.r(HX + 12, HY + 2, 3, 2, 22); }
 }
-/** 靜態分格用的搖頭記號（動畫不畫）。 */
-export function shakeMarks(P, X, Y) { P.r(X - 4, Y + 4, 1, 4, 6); P.r(X - 6, Y + 5, 1, 2, 6); P.r(X + 15, Y + 4, 1, 4, 6); P.r(X + 17, Y + 5, 1, 2, 6); }
-export function nodMarks(P, X, Y) { P.r(X + 3, Y - 4, 1, 2, 6); P.r(X + 8, Y - 4, 1, 2, 6); P.r(X + 3, Y - 7, 1, 1, 6); P.r(X + 8, Y - 7, 1, 1, 6); }

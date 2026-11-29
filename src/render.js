@@ -1,5 +1,6 @@
 // 把世界的一個瞬間（world.at 的結果）畫出來：場景 → 人物 → 泡泡 → 聚光燈 → 鏡頭（整數倍裁切放大）。
-import { person, held, robot, bubble, pointer, shakeMarks, SYM, SM } from './pixel.js';
+import { person, held, robot, bubble, pointer, SYM, SM } from './pixel.js';
+import { PALETTE } from './palette.js';
 import { ANN_POS, ROBOT_POS } from './geometry.js';
 
 export function createRenderer({ scene }) {
@@ -14,7 +15,6 @@ export function createRenderer({ scene }) {
     person(P, 'ann', 'sit', 'side', ANN_POS.x, ANN_POS.y);
     if (F.annHeld) held(P, F.annHeld, ANN_POS.x, ANN_POS.y, false, 'sit');
     robot(P, F.robot.pose, ROBOT_POS.x, ROBOT_POS.y);
-    if (F.still && /^shake/.test(F.robot.pose)) shakeMarks(P, ROBOT_POS.x, ROBOT_POS.y + 2);
     if (F.eng) {
       const e = F.eng; const x = Math.round(e.x);
       person(P, 'eng', e.pose, e.view, x, e.y, e.flip);
@@ -33,6 +33,12 @@ export function createRenderer({ scene }) {
   function blit(F, ctx) {
     const r = F.camRect;
     ctx.imageSmoothingEnabled = false;
+    if (r.parts) {
+      for (const p of r.parts) ctx.drawImage(scene.canvas, p.x, p.y, p.w, p.h, 0, p.dy, p.w * r.s, p.h * r.s);
+      ctx.fillStyle = PALETTE[3]; // 上下兩層之間的分隔線（偶數列對齊，仍是整數倍區塊）
+      ctx.fillRect(0, r.parts[1].dy - 2, r.w * r.s, 2);
+      return;
+    }
     ctx.drawImage(scene.canvas, r.x, r.y, r.w, r.h, 0, 0, r.w * r.s, r.h * r.s);
   }
 
