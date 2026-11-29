@@ -1,6 +1,7 @@
 // 英雄場景：四層剖面工廠（1F 送料 → B1 成像 → B2 資料 → B3 模型）。
 // Canvas 只畫圖形；所有中文走 labels 交給 DOM 疊層。所有顯示的數字都來自資料並登記在 shown。
 import { createPen } from './draw.js';
+import { PALETTE } from './palette.js';
 import { computeScoreboard, computeMisjudge } from './stats.js';
 
 export const W = 480;
@@ -10,6 +11,10 @@ export const FOCUS = { x: 238, y: 47 };
 
 const FL = { F1: { t: 20, f: 73 }, B1: { t: 86, f: 131 }, B2: { t: 136, f: 181 }, B3: { t: 186, f: 231 } };
 const CAR_Y = [44, 102, 152, 202]; // 車廂高 30，停在樓層地板上
+const UNDER = { y: 80, x: 380 }; // 地下樓層（外牆蓋住的範圍）
+const METER = { x: 124, y: 22 }; // 1F 計速器位置（動態繪製）
+const FLOOR_BOX = [[44, 21, 436, 57], [44, 86, 436, 50], [44, 136, 436, 50], [44, 186, 436, 50]]; // 四層的範圍（聚光燈蓋點陣用）
+const PLATE_Y = [23, 88, 138, 188];
 const KIOSK_SCALE = 1.5; // kiosk：所有疊層文字的放大倍率（與 style.css 的 --k 由標籤帶入，單一來源）
 
 // ---------- 精靈：偵查員（主角）16 寬 × 24 高 ----------
@@ -42,7 +47,7 @@ const CYCLE = 6.4;
 // 待機唯一的動線（零件：震動盤 → 直振 → 玻璃轉盤 → 良品箱）所在範圍；範圍外的像素在待機時不得變動
 export const MAIN_LINE = { x: 76, y: 20, w: 270, h: 56 };
 
-export function createHeroScene({ events, numbers, mainCtx, kiosk = false }) {
+export function createHeroScene({ events, numbers, mainCtx, kiosk = false, plates }) {
   const bgC = document.createElement('canvas');
   bgC.width = W;
   bgC.height = H;
@@ -58,7 +63,8 @@ export function createHeroScene({ events, numbers, mainCtx, kiosk = false }) {
 
   const labels = [];
   const shown = [];
-  const lbl = (text, x, y, c = 7, kind = 'px', group = '') => labels.push({ text, x, y, c, kind, group, k: KS });
+  const lbl = (text, x, y, c = 7, kind = 'px', group = '', role = '') => labels.push({ text, x, y, c, kind, group, role, k: KS, underY: UNDER.y, underX: UNDER.x });
+  const numRegs = []; // 畫布上每個七段數字的範圍（聚光燈用）
   // 琥珀色只准畫在「實測」數字上：登記每一個實心七段字的範圍，verify 逐像素比對
   const amberRects = [];
   const segRect = (x, y, w, h = 15) => ({ x, y, w, h });
@@ -97,6 +103,7 @@ export function createHeroScene({ events, numbers, mainCtx, kiosk = false }) {
   const segNum = (item, x, y, small = false) => {
     const text = String(item.value) + item.suffix;
     const hh = small ? 9 : 15;
+    numRegs.push({ key: item.key, x, y, w: text.length * (small ? 8 : 12) - 3, h: hh });
     if (item.tier === 'mock') {
       const w = pen.segText(text, x, y, 'hollow', 4, null);
       dashed(x - 2, y - 2, w + 1, 19, 4);
@@ -119,12 +126,12 @@ export function createHeroScene({ events, numbers, mainCtx, kiosk = false }) {
     else dashed(x, y, 10, 15, 4);
   };
   // 樓層名牌：kiosk 只留樓層代號（大字），名稱在桌面版
-  const plate = (code, name, x, y, acc) => {
+  const plate = (code, name, x, y, acc, wide = '') => {
     const text = kiosk ? code : `${code} ${name}`;
-    const w = tw(text) + 6;
+    const w = Math.max(tw(text), wide ? tw(wide) : 0) + 6;
     const h = kiosk ? 19 : 15;
     r(x, y, w, h, 0); r(x, y, 2, h, acc); r(x + 2, y + h - 1, w - 2, 1, 3);
-    lbl(text, x + 5, y + (kiosk ? 1 : 2), 7, 'px');
+    lbl(text, x + 5, y + (kiosk ? 1 : 2), 7, 'px', '', code === 'B3' ? 'plateB3' : '');
   };
 
   // ============================================================
@@ -169,7 +176,9 @@ export function createHeroScene({ events, numbers, mainCtx, kiosk = false }) {
     for (let x = 286; x < 310; x += 4) { r(x, 74, 2, 1, 14); r(x + 2, 74, 2, 1, 0); }
     // 速度看板（日誌記載＝空心）
     r(122, 21, 90, 18, 0); r(123, 22, 88, 16, 1); r(122, 21, 90, 1, 3);
-    segNum(fromData('speed.after'), 124, 22);
+    fromData('speed.before');
+    fromData('speed.after');
+    { const mv = numbers['speed.after']; const mw = (String(mv.value) + (mv.suffix || '')).length * 12 - 3; inkRects.push({ x: METER.x, y: METER.y, w: mw, h: 15 }); numRegs.push({ key: 'speed.after', x: METER.x, y: METER.y, w: mw, h: 15 }); }
     tiny('PCS', 192, 24, 5); tiny('/MIN', 192, 30, 5);
     // 料倉
     r(90, 24, 21, 12, 0); r(91, 25, 19, 10, 4); r(91, 25, 1, 10, 5); r(108, 25, 2, 10, 3); dz(92, 26, 15, 2, 6, 2);
@@ -351,7 +360,7 @@ export function createHeroScene({ events, numbers, mainCtx, kiosk = false }) {
     plate('1F', '送料', 46, 23, 13);
     plate('B1', '成像', 46, 88, 20);
     plate('B2', '資料', 46, 138, 23);
-    plate('B3', '模型', 46, 188, 22);
+    plate('B3', plates.ai.slice(3), 46, 188, 22, plates.note);
 
     // ===== 計分板：窄、暗，待機低亮度（日誌歸類＝空心；琥珀色不用在框線與長條） =====
     const PAD = kiosk ? 4 : 5;
@@ -418,7 +427,7 @@ export function createHeroScene({ events, numbers, mainCtx, kiosk = false }) {
     let x = 8;
     const piece = (key, value, tail) => {
       x += segNum(computed(key, value), x, rowA) + 1;
-      lbl(tail, x, rowA + textDy, 7, 'px', 'bar');
+      lbl(tail, x, rowA + textDy, 7, 'px', 'thesis');
       x += tw(tail) + 2;
     };
     piece('thesis.misjudge', mj.total, '件誤判，');
@@ -451,7 +460,9 @@ export function createHeroScene({ events, numbers, mainCtx, kiosk = false }) {
     else { p(x, y, 6); p(x + 1, y, 7); p(x + 2, y, 6); r(x, y + 1, 3, 1, 4); }
   };
 
+  let narr = null; // 敘事層狀態（null＝舊的待機行為）
   function carPos(t) {
+    if (narr && narr.carY !== undefined) return { y: narr.carY, open: narr.carOpen, fl: -1 };
     if (standby) return { y: CAR_Y[1], open: true, fl: 1 }; // 待機：電梯停在中段，門開著，偵查員站在車廂裡
     const seq = [0, 1, 2, 3, 2, 1], dwell = 1.6, trav = 0.9, seg1 = dwell + trav, cyc = seq.length * seg1;
     const ph = (t + 3.8) % cyc, i = Math.floor(ph / seg1), q = ph - i * seg1;
@@ -465,7 +476,7 @@ export function createHeroScene({ events, numbers, mainCtx, kiosk = false }) {
     r(21, 19, 1, y - 21, 4); r(19, y - 3, 6, 3, 0); r(20, y - 2, 4, 1, 4);
     r(9, y, 26, 30, 0); r(10, y + 1, 24, 28, 9); dz(10, y + 1, 24, 12, 10, 2); r(10, y + 1, 24, 1, 3); r(17, y + 2, 10, 1, 14); dz(12, y + 3, 20, 4, 11, 4);
     r(10, y + 27, 24, 2, 4); r(10, y + 27, 24, 1, 5);
-    spr(15, y + 3, SCOUT, SCOUTP);
+    if (!narr || narr.scoutInCar) spr(15, y + 3 + (narr && narr.bob ? 1 : 0), SCOUT, SCOUTP);
     if (c.open) { r(10, y + 1, 3, 27, 0); for (let k = 0; k < 3; k += 1) r(10 + k, y + 1, 1, 27, k & 1 ? 4 : 5); }
     else { for (let x = 11; x < 34; x += 3) r(x, y + 1, 1, 27, 5); r(10, y + 14, 24, 1, 4); }
     [FL.F1, FL.B1, FL.B2, FL.B3].forEach((f, i) => { const lit = c.fl === i; r(40, f.t + 4, 4, 4, 0); r(41, f.t + 5, 2, 2, lit ? 14 : 3); });
@@ -592,7 +603,90 @@ export function createHeroScene({ events, numbers, mainCtx, kiosk = false }) {
     p(sbLive.x, sbLive.y, standby || on ? 20 : 18);
     // --- 計分板：待機低亮度（50% 墨色棋盤），鉤子結束後才點亮
     if (!sbLit) dz(sbRect.x, sbRect.y, sbRect.w, sbRect.h, 0, 2);
+    drawNarr(t);
   }
+
+  // ---------- 敘事層疊加：計速器、偵查員、剖開、聚光燈 ----------
+  function drawMeter(t) {
+    const mode = narr ? narr.meter : 'after';
+    r(METER.x, METER.y, 64, 16, 1);
+    if (mode === 'blank') return;
+    if (mode === 'mock') {
+      const fr = Math.floor(t * 12);
+      for (let k = 0; k < 3; k += 1) r(METER.x + 8 + k * 16, METER.y + 11, 5, 5, ((fr >> 1) + k) % 3 === 0 ? 6 : 4);
+      return;
+    }
+    const key = mode === 'before' ? 'speed.before' : mode === 'after' ? 'speed.after' : mode;
+    const n = numbers[key];
+    if (!n) return;
+    pen.segText(String(n.value) + (n.suffix || ''), METER.x, METER.y, 'hollow', 6, null);
+    if (narr && narr.meterFlash) r(122, 21, 90, 1, 14);
+  }
+  // 抖色遮罩：預先畫好整張（ink 點陣），之後只用 drawImage 蓋區塊，避免每格逐點 fillRect
+  const ovl = {};
+  const dither = (l, x, y, w, h) => {
+    if (!ovl[l]) {
+      const c = document.createElement('canvas'); c.width = W; c.height = H;
+      const cg = c.getContext('2d');
+      cg.fillStyle = PALETTE[0];
+      for (let j = 0; j < H; j += 1) for (let i = 0; i < W; i += 1) if (pen.pat(i, j, l)) cg.fillRect(i, j, 1, 1);
+      ovl[l] = c;
+    }
+    const x0 = Math.max(0, x), y0 = Math.max(0, y), x1 = Math.min(W, x + w), y1 = Math.min(H, y + h);
+    if (x1 > x0 && y1 > y0) pen.target.drawImage(ovl[l], x0, y0, x1 - x0, y1 - y0, x0, y0, x1 - x0, y1 - y0);
+  };
+  function drawNarr(t) {
+    drawMeter(t);
+    if (!narr) return;
+    const fr = Math.floor(t * 12);
+    // 直振入口堆料與警示點（index 14，2Hz 閃爍；紅色只代表 NG）
+    if (narr.alarm) {
+      part(121, 36); part(124, 36); part(122, 34);
+      if (Math.floor(t * 4) % 2 === 0) { p(113, 33, 14); p(114, 33, 14); p(113, 34, 14); p(114, 34, 14); }
+    }
+    // 偵查員走出電梯，在直振旁鎖螺絲（兩格動作）
+    if (narr.scout) {
+      const sx = Math.round(24 + (126 - 24) * narr.scout.walk);
+      const bob = narr.scout.working ? (fr >> 1) & 1 : fr & 1;
+      spr(sx, 49 - bob, SCOUT, SCOUTP);
+      if (narr.scout.working && bob) { p(sx + 17, 56, 14); p(sx + 18, 55, 7); }
+    }
+    // 剖開：外牆（左右兩片）、裂縫、塵土
+    const sp = narr.split;
+    if (sp) {
+      if (sp.closed) {
+        const off = Math.round(sp.offset * 218);
+        const mid = 262;
+        const lw = Math.max(0, mid - off - 44);
+        const rx = mid + off;
+        if (lw > 0) { r(44, 78, lw, 158, 0); r(44 + lw - 1, 78, 1, 158, 4); }
+        if (rx < W) { r(rx, 78, W - rx, 158, 0); r(rx, 78, 1, 158, 4); }
+        for (let k = 0; k < sp.cracks; k += 1) { r(mid - 1, 78 + k * 52, 1, 52, 14); r(mid, 78 + k * 52, 1, 52, 0); }
+      }
+      if (sp.dust >= 0) {
+        for (let i = 0; i < 26; i += 1) {
+          const dx = 60 + ((i * 97) % 400);
+          const dy = 78 - Math.round((8 + (i % 7) * 3) * Math.sin(sp.dust * Math.PI)) + Math.round(sp.dust * sp.dust * 12);
+          p(dx, dy, i % 2 ? 9 : 10);
+        }
+      }
+    }
+    // 聚光燈：非焦點樓層蓋 ink 點陣；非焦點七段數字蓋 75% 點陣
+    narr.floorsDim.forEach((lv, i) => {
+      const [bx, by, bw, bh] = FLOOR_BOX[i];
+      if (lv === 1) dither(2, bx, by, bw, bh);
+      else if (lv === 2) dither(3, bx, by, bw, bh);
+      if (narr.flash[i]) r(46, PLATE_Y[i], 2, 15, 14);
+    });
+    for (const g of numRegs) if (!isNumLit(g.key)) dither(3, g.x - 1, g.y - 1, g.w + 2, g.h + 2);
+    if (narr.coverBar) { r(0, kiosk ? 235 : 250, layoutInfo.legendStart - 2, H - (kiosk ? 235 : 250), 0); }
+  }
+  const isNumLit = (key) => {
+    if (!narr || narr.litNums === null) return true;
+    if (key.startsWith('score.')) return sbLit;
+    if (key.startsWith('thesis.')) return !narr.coverBar;
+    return narr.litNums.includes(key);
+  };
 
   drawBG();
   alarmPts = glowList(300, 30, 26, 1, [2, 1]);
@@ -603,9 +697,20 @@ export function createHeroScene({ events, numbers, mainCtx, kiosk = false }) {
     car: carPos(t).y,
   });
 
-  const setScoreboardLit = (on) => {
+  const setScoreboardLit = (on, silent = false) => {
     sbLit = !!on;
-    if (lastT !== null) frame(lastT);
+    if (!silent && lastT !== null) frame(lastT);
+  };
+  const setNarr = (n, silent = false) => { narr = n; if (!silent && lastT !== null) frame(lastT); };
+  const narrProbe = () => {
+    if (!narr) return null;
+    const keys = [...new Set(numRegs.map((g) => g.key))].filter(isNumLit);
+    const mode = narr.meter;
+    const key = mode === 'before' ? 'speed.before' : mode === 'after' ? 'speed.after' : mode;
+    const n = numbers[key];
+    const text = mode === 'blank' ? '' : mode === 'mock' ? '…' : n ? String(n.value) + (n.suffix || '') : '?';
+    const litFloors = narr.floorsDim.map((lv) => lv === 0);
+    return { litFloors, litFloorCount: litFloors.filter(Boolean).length, litNums: keys, meter: { mode, text, tier: n ? n.tier : 'mock' }, floorStates: narr.floorStates, b3: narr.b3, coverBar: !!narr.coverBar };
   };
   const setStandby = (on) => {
     standby = !!on;
@@ -614,10 +719,10 @@ export function createHeroScene({ events, numbers, mainCtx, kiosk = false }) {
 
   return {
     frame, probe, labels, shown, scoreboard: sb, misjudge: mj, dRange,
-    setScoreboardLit,
+    setScoreboardLit, setNarr, narrProbe,
     scoreboardLit: () => sbLit,
     setStandby,
     isStandby: () => standby,
-    layout: () => ({ ...layoutInfo, cabinets: cabinets.map((c) => ({ ...c })), scout: { w: SCOUT[0].length, h: SCOUT.length }, rowsOk: SCOUT.every((row) => row.length === SCOUT[0].length), scoreboard: { ...sbRect }, mainLine: { ...MAIN_LINE }, ink: inkRects.map((q) => ({ ...q })), amber: amberRects.map((q) => ({ ...q })) }),
+    layout: () => ({ ...layoutInfo, carY: CAR_Y.slice(), mid: Math.round((CAR_Y[1] + CAR_Y[2]) / 2), cabinets: cabinets.map((c) => ({ ...c })), scout: { w: SCOUT[0].length, h: SCOUT.length }, rowsOk: SCOUT.every((row) => row.length === SCOUT[0].length), scoreboard: { ...sbRect }, mainLine: { ...MAIN_LINE }, ink: inkRects.map((q) => ({ ...q })), amber: amberRects.map((q) => ({ ...q })) }),
   };
 }

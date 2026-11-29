@@ -15,6 +15,8 @@ export function mountLabels(container, labels) {
   container.textContent = '';
   for (const l of labels) {
     const s = el('span', { class: `lbl ${l.kind}${l.group ? ` g-${l.group}` : ''}` }, l.text);
+    if (l.role) s.dataset.role = l.role;
+    if (l.y >= l.underY && l.x < l.underX) s.dataset.under = 'yes'; // 剖開前被外牆蓋住的地下樓層標籤
     s.style.setProperty('--k', String(l.k || 1));
     s.style.setProperty('--x', String(l.x));
     s.style.setProperty('--y', String(l.y));
@@ -41,7 +43,7 @@ export function mountPanel(panel, scene, numbers) {
   const by = (key) => scene.shown.find((s) => s.key === key);
 
   panel.appendChild(el('h1', { class: 'px' }, 'CCD 剖面工廠'));
-  panel.appendChild(el('p', { class: 'lead' }, '四層剖面工廠：送料、成像、資料、模型。'));
+  panel.appendChild(el('p', { class: 'lead' }, '四層剖面工廠：送料、成像、資料、AI 模型。'));
 
   const thesis = el('p', { class: 'thesis' });
   const parts = [['thesis.misjudge', ' 件誤判，'], ['thesis.viaData', ' 件靠修補資料重訓，'], ['thesis.viaFeed', ' 件根因在送料']];

@@ -1,6 +1,7 @@
 import { createEngine, parseMode } from './engine.js';
 import { createHeroScene, W, H } from './scene-hero.js';
 import { mountLabels, mountPanel } from './overlay.js';
+import { createDirector } from './narrative.js';
 
 const MOBILE_MAX = 768;       // 寬度小於此值一律走文字面板
 const OVERLAY_MIN_SCALE = 2;  // 疊層標籤至少要有的整數倍率
@@ -17,13 +18,13 @@ async function boot() {
   document.body.classList.toggle('kiosk', mode.kiosk);
   document.body.classList.toggle('static', mode.static);
 
-  const [events, numbers] = await Promise.all([loadJson('data/events.json'), loadJson('data/numbers.json')]);
+  const [events, numbers, story, casesDoc] = await Promise.all([loadJson('data/events.json'), loadJson('data/numbers.json'), loadJson('data/story.json'), loadJson('data/cases.json')]);
   try { await document.fonts.load('11px "Cubic 11"'); } catch { /* 字型缺失由 verify 檢查 */ }
 
   const canvas = document.getElementById('c');
   const stage = document.getElementById('stage');
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  const scene = createHeroScene({ events, numbers, mainCtx: ctx, kiosk: mode.kiosk });
+  const scene = createHeroScene({ events, numbers, mainCtx: ctx, kiosk: mode.kiosk, plates: story.floors.plates });
   const labelsEl = document.getElementById('labels');
   mountLabels(labelsEl, scene.labels);
   mountPanel(document.getElementById('panel'), scene, numbers);
@@ -46,8 +47,24 @@ async function boot() {
   addEventListener('resize', fit);
   fit();
 
-  const engine = createEngine({ render: scene.frame, mode });
+  let director = null;
+  let curT = 0;
+  const render = (t) => {
+    curT = t;
+    if (director) director.update(t);
+    scene.frame(t);
+  };
+  const engine = createEngine({ render, mode });
+  if (mode.story) {
+    director = createDirector({ story, cases: casesDoc.cases, events, numbers, scene, mode, engine, rerender: () => render(curT), root: document.getElementById('narr') });
+  } else {
+    document.getElementById('narr').hidden = true;
+  }
   engine.start();
+  // 手機：畫面捲出視窗就暫停（不佔用 CPU）
+  if (director && !mode.static && 'IntersectionObserver' in window) {
+    new IntersectionObserver((es) => { if (!document.body.classList.contains('compact')) return; engine.setPaused(!es[es.length - 1].isIntersecting); }).observe(stage);
+  }
 
   // 測試掛鉤：不影響正常使用，verify 用它在不依賴牆上時間的情況下檢查行為
   window.__pf = {
@@ -57,6 +74,11 @@ async function boot() {
     shown: () => scene.shown.map((s) => ({ ...s })),
     probe: (t) => scene.probe(t),
     seek: (t) => engine.seek(t),
+    director: () => director,
+    narr: () => (scene.narrProbe ? scene.narrProbe() : null),
+    story: () => (director ? director.state() : null),
+    texts: () => (director ? director.texts() : null),
+    guess: (f) => (director ? director.guess(f) : false),
     advance: (sec) => engine.advance(sec),
     feed: (dt) => engine.feed(dt),
     ticks: () => engine.ticks,

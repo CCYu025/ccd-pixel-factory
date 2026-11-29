@@ -1,0 +1,95 @@
+{
+  "cases": [
+    {
+      "id": "speed",
+      "eventId": "E21",
+      "title": "速度卡在 {speed.before}",
+      "subtitle": "直振＝排整齊再送進檢測區的震動軌",
+      "symptom": "檢測速度過低，約 {speed.before} 件／分",
+      "body": "調直振治具、氣閥與頻率後達 {speed.after} 件／分。AI 模型沒動。",
+      "guess": false,
+      "focusNumber": "speed.after",
+      "tour": [{"floor": "1F", "eventId": "E21", "kind": "root"}],
+      "numbers": [
+        {"key": "speed.before", "tier": "hollow", "source": "log"},
+        {"key": "speed.after", "tier": "hollow", "source": "log"}
+      ]
+    },
+    {
+      "id": "misjudge",
+      "eventId": "E10",
+      "title": "良品被判 NG",
+      "subtitle": "誤判回補＝把冤枉的良品圖放回訓練重來",
+      "symptom": "兩路相機約 {case.misjudgePct} 良品被判 NG",
+      "body": "用資料集 {dataset.ok} 張良品圖重訓後大降；殘餘誤判是排料重疊，調送料才清。",
+      "guess": true,
+      "focusNumber": "dataset.ok",
+      "resolvedLabel": "✓ 重訓解決",
+      "followUp": "殘餘誤判 → 1F：排料重疊",
+      "whyNot": {
+        "1F": "1F 只管殘餘的那一小部分。",
+        "B1": "補圖重訓就大降，不是成像壞了。",
+        "out": "網路與設備連線都正常。"
+      },
+      "tour": [
+        {"floor": "B3", "eventId": "E10", "kind": "suspected"},
+        {"floor": "1F", "eventId": "E11", "kind": "root"}
+      ],
+      "numbers": [
+        {"key": "case.misjudgePct", "tier": "hollow", "source": "log"},
+        {"key": "dataset.ok", "tier": "solid", "source": "screenshot"}
+      ]
+    },
+    {
+      "id": "drift",
+      "eventId": "E08",
+      "title": "影像左右亂跑",
+      "subtitle": "傳感器＝偵測零件到位的眼睛",
+      "symptom": "影像整片左右偏移，剔除不全",
+      "body": "改偏移 ✗、調延遲 ✗、擦玻璃 ✗，調傳感器才穩。",
+      "guess": true,
+      "whyNot": {
+        "1F": "送料正常，影像是整片位移。",
+        "B2": "不用重訓，調傳感器就穩了。",
+        "B3": "AI 模型沒動，影像就恢復了。",
+        "out": "問題在機台內的傳感器。"
+      },
+      "tour": [{"floor": "B1", "eventId": "E08", "kind": "root"}],
+      "numbers": []
+    },
+    {
+      "id": "label",
+      "eventId": "E14",
+      "title": "標錯的不良品",
+      "subtitle": "標注＝人工框出缺陷當標準答案",
+      "symptom": "標為不良的圖，訓練後不合理",
+      "body": "逐張複查、移除不適合的樣本再重訓。錯在答案，不在機台。",
+      "guess": true,
+      "whyNot": {
+        "1F": "機台沒壞，錯在標的答案。",
+        "B1": "影像沒問題，錯在標的答案。",
+        "B3": "AI 模型照答案學，答案錯才學歪。",
+        "out": "網路正常，是資料被標錯。"
+      },
+      "tour": [{"floor": "B2", "eventId": "E14", "kind": "root"}],
+      "numbers": []
+    },
+    {
+      "id": "network",
+      "eventId": "E15",
+      "title": "所有通道一起 NG",
+      "subtitle": "下位機＝相機旁負責拍照與剔除的小控制器",
+      "symptom": "所有通道同時判為 NG",
+      "body": "不是 AI 模型、不是鏡頭：設備網路位址變更，連線衝突。",
+      "guess": true,
+      "whyNot": {
+        "1F": "不是單一機構的問題。",
+        "B1": "不是單一鏡頭，是全部通道。",
+        "B2": "資料沒變，是網路位址變了。",
+        "B3": "AI 模型沒動，是連線出問題。"
+      },
+      "tour": [{"floor": "other", "eventId": "E15", "kind": "root"}],
+      "numbers": []
+    }
+  ]
+}
