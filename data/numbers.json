@@ -1,6 +1,7 @@
 {
   "speed.before": {"value": 400, "tier": "hollow", "source": "log", "label": "送料調整前的單機速度（件／分）"},
   "speed.after": {"value": 800, "tier": "hollow", "source": "log", "suffix": "+", "label": "送料調整後的單機速度（件／分）"},
+  "case.misjudgePct": {"value": 90, "tier": "hollow", "source": "log", "suffix": "%", "label": "日誌文字「約 90% 誤判 NG」，沒有分母"},
   "dataset.ok": {"value": 56, "tier": "solid", "source": "screenshot", "label": "資料集內的良品圖張數"},
   "records.optimize": {"value": 28, "tier": "hollow", "source": "log", "label": "模型優化與驗證紀錄筆數（D1–D30）"},
   "cls.0": {"value": 2, "tier": "solid", "source": "screenshot", "label": "缺陷類別數（模型一）"},

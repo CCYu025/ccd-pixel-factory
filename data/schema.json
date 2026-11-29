@@ -16,7 +16,10 @@
         "rootCause": {"type": "string"},
         "fix": {"type": "string"},
         "sourceType": {"enum": ["log", "screenshot", "manual"]},
-        "symptomClass": {"enum": ["speed", "misjudge", "drift", "jam", "mechanical", "hardware", "software", "network", "stats"]}
+        "symptomClass": {"enum": ["speed", "misjudge", "drift", "jam", "mechanical", "hardware", "software", "network", "stats"]},
+        "suspected": {"type": "string"},
+        "suspectedFloor": {"enum": ["1F", "B1", "B2", "B3"]},
+        "triedSteps": {"type": "array", "items": {"type": "string"}, "minItems": 1}
       }
     }
   },
@@ -32,6 +35,66 @@
         "source": {"enum": ["screenshot", "log", "manual", "mock"]},
         "suffix": {"enum": ["+", "%"]},
         "label": {"type": "string"}
+      }
+    }
+  },
+  "cases": {
+    "type": "object",
+    "required": ["cases"],
+    "additionalProperties": false,
+    "properties": {
+      "cases": {
+        "type": "array",
+        "minItems": 5,
+        "items": {
+          "type": "object",
+          "required": ["id", "eventId", "title", "subtitle", "symptom", "body", "guess", "tour", "numbers"],
+          "additionalProperties": false,
+          "properties": {
+            "id": {"type": "string"},
+            "eventId": {"type": "string", "pattern": "^E[0-9]{2}$"},
+            "title": {"type": "string"},
+            "subtitle": {"type": "string"},
+            "symptom": {"type": "string"},
+            "body": {"type": "string"},
+            "guess": {"type": "boolean"},
+            "focusNumber": {"type": "string"},
+            "resolvedLabel": {"type": "string"},
+            "followUp": {"type": "string"},
+            "hunch": {"type": "string"},
+            "partialFloors": {"type": "array", "items": {"enum": ["1F", "B1", "B2", "B3", "out"]}},
+            "okFloors": {"type": "array", "items": {"enum": ["1F", "B1", "B2", "B3", "out"]}},
+            "neutral": {"type": "object"},
+            "whyNot": {"type": "object"},
+            "tour": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": ["floor", "eventId", "kind"],
+                "additionalProperties": false,
+                "properties": {
+                  "floor": {"enum": ["1F", "B1", "B2", "B3", "other"]},
+                  "eventId": {"type": "string", "pattern": "^E[0-9]{2}$"},
+                  "kind": {"enum": ["suspected", "root"]}
+                }
+              }
+            },
+            "numbers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["key", "tier", "source"],
+                "additionalProperties": false,
+                "properties": {
+                  "key": {"type": "string"},
+                  "tier": {"enum": ["solid", "hollow", "mock"]},
+                  "source": {"enum": ["screenshot", "log", "manual", "mock"]}
+                }
+              }
+            }
+          }
+        }
       }
     }
   },

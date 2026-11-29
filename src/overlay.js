@@ -15,6 +15,8 @@ export function mountLabels(container, labels) {
   container.textContent = '';
   for (const l of labels) {
     const s = el('span', { class: `lbl ${l.kind}${l.group ? ` g-${l.group}` : ''}` }, l.text);
+    if (l.role) s.dataset.role = l.role;
+    if (l.y >= l.underY && l.x < l.underX) s.dataset.under = 'yes'; // 剖開前被外牆蓋住的地下樓層標籤
     s.style.setProperty('--k', String(l.k || 1));
     s.style.setProperty('--x', String(l.x));
     s.style.setProperty('--y', String(l.y));
@@ -41,24 +43,24 @@ export function mountPanel(panel, scene, numbers) {
   const by = (key) => scene.shown.find((s) => s.key === key);
 
   panel.appendChild(el('h1', { class: 'px' }, 'CCD 剖面工廠'));
-  panel.appendChild(el('p', { class: 'lead' }, '四層剖面工廠：送料、成像、資料、模型。'));
+  panel.appendChild(el('p', { class: 'lead' }, '四層剖面工廠：送料機構、成像、訓練資料、AI 模型。'));
 
-  const thesis = el('p', { class: 'thesis' });
-  const parts = [['thesis.misjudge', ' 件誤判，'], ['thesis.viaData', ' 件靠修補資料重訓，'], ['thesis.viaFeed', ' 件根因在送料']];
+  const thesis = el('p', { class: 'thesis story-gated' });
+  const parts = [['thesis.misjudge', ' 件誤判，'], ['thesis.viaData', ' 件靠修補訓練資料重訓，'], ['thesis.viaFeed', ' 件根因在送料']];
   for (const [key, tail] of parts) {
     thesis.appendChild(numNode(by(key)));
     thesis.appendChild(document.createTextNode(tail));
   }
   panel.appendChild(thesis);
 
-  panel.appendChild(el('h2', { class: 'px' }, '根因計分板'));
-  const tag = el('p', { class: 'note' });
+  panel.appendChild(el('h2', { class: 'px story-gated' }, '根因計分板'));
+  const tag = el('p', { class: 'note story-gated' });
   tag.appendChild(document.createTextNode(`日誌歸類，範圍 ${scene.dRange}，共 `));
   tag.appendChild(numNode(by('score.total')));
   tag.appendChild(document.createTextNode(' 件異常'));
   panel.appendChild(tag);
-  const ul = el('ul', { class: 'board' });
-  [['1F 送料', 'score.1F'], ['B1 成像', 'score.B1'], ['B2+B3 資料與模型', 'score.dataModel'], ['其他', 'score.other'], ['不明', 'score.unknown']]
+  const ul = el('ul', { class: 'board story-gated' });
+  [['1F 送料機構', 'score.1F'], ['B1 成像', 'score.B1'], ['B2+B3 訓練資料與模型', 'score.dataModel'], ['其他', 'score.other'], ['不明', 'score.unknown']]
     .forEach(([name, key]) => {
       const li = el('li');
       li.appendChild(el('span', { class: 'name' }, name));
@@ -66,7 +68,7 @@ export function mountPanel(panel, scene, numbers) {
       ul.appendChild(li);
     });
   panel.appendChild(ul);
-  const share = el('p', { class: 'note' });
+  const share = el('p', { class: 'note story-gated' });
   share.appendChild(document.createTextNode('1F 加 B1 佔 '));
   share.appendChild(numNode(by('score.hardwarePct')));
   share.appendChild(document.createTextNode('（異常件數中）'));

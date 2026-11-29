@@ -9,7 +9,10 @@ export function parseMode(search, reducedMotion) {
   const q = new URLSearchParams(search);
   const kiosk = q.has('kiosk');
   const isStatic = q.has('static') || !!reducedMotion;
-  return { kiosk, static: isStatic, reducedMotion: !!reducedMotion };
+  // t：不對外的測試參數，?static&t=秒 把畫面固定在指定時間；nostory：關閉敘事層（只看待機場景）
+  const tRaw = q.get('t');
+  const t = tRaw !== null && tRaw !== '' && Number.isFinite(Number(tRaw)) ? Number(tRaw) : null;
+  return { kiosk, static: isStatic, reducedMotion: !!reducedMotion, t, story: !q.has('nostory') };
 }
 
 export function createEngine({ render, mode, step = STEP, maxDelta = MAX_DELTA }) {
@@ -18,11 +21,13 @@ export function createEngine({ render, mode, step = STEP, maxDelta = MAX_DELTA }
   let last = null;
   let raf = 0;
   let running = false;
+  let paused = false;
 
   const time = () => ticks * step;
 
   /** 餵入一段牆上時間（秒）；回傳實際走了幾步。delta 先被夾住。 */
   function feed(dt) {
+    if (paused) return 0;
     acc += Math.max(0, Math.min(dt, maxDelta));
     let n = 0;
     while (acc >= step) {
@@ -64,9 +69,11 @@ export function createEngine({ render, mode, step = STEP, maxDelta = MAX_DELTA }
     seek(t) {
       render(Math.floor(t / step) * step);
     },
+    get paused() { return paused; },
+    setPaused(p) { paused = !!p; last = null; },
     start() {
       if (mode.static) {
-        render(STATIC_T);
+        render(mode.t !== null && mode.t !== undefined ? mode.t : STATIC_T);
         return;
       }
       running = true;
