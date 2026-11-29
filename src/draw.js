@@ -76,9 +76,9 @@ export function createPen(W, H, bgCtx) {
     for (let j = 0; j < h; j += 1) if ((j >> 1) % 2 === 0) { p(x, y + j, c); p(x + w - 1, y + j, c); }
   };
 
-  // 七段字：solid＝實心琥珀＋高光、hollow＝琥珀描邊黑芯。固定 9×15、段厚 3。
-  const segText = (str, x, y, mode, col, ghost = null) => {
-    const Wd = 9, Hd = 15, T = 3;
+  // 七段字：solid＝實心琥珀＋高光、hollow＝描邊黑芯。標準 9×15、段厚 3；small 為 5×9、段厚 1（資料櫃門上的小數字，無高光）。
+  const segText = (str, x, y, mode, col, ghost = null, small = false) => {
+    const Wd = small ? 5 : 9, Hd = small ? 9 : 15, T = small ? 1 : 3;
     let cx = x;
     for (const ch of str) {
       if (ch === ' ') { cx += Wd + 3; continue; }
@@ -102,7 +102,7 @@ export function createPen(W, H, bgCtx) {
           if (mode === 'hollow') {
             const inner = at(i - 1, j) && at(i + 1, j) && at(i, j - 1) && at(i, j + 1);
             p(cx + i, y + j, inner ? 0 : col);
-          } else p(cx + i, y + j, !at(i, j - 1) || !at(i - 1, j) ? 14 : col);
+          } else p(cx + i, y + j, !small && (!at(i, j - 1) || !at(i - 1, j)) ? 14 : col);
         }
       }
       cx += Wd + 3;
