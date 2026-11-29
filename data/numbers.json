@@ -14,5 +14,15 @@
   "scope.dMax": {"value": 30, "tier": "hollow", "source": "manual", "label": "計分板範圍終點（D 序號）"},
   "grid.cams.cols": {"value": 4, "tier": "mock", "source": "mock", "label": "示意：監視牆欄數（不對應真實相機數）"},
   "grid.cams.rows": {"value": 3, "tier": "mock", "source": "mock", "label": "示意：監視牆列數（不對應真實相機數）"},
-  "grid.cells": {"value": 8, "tier": "mock", "source": "mock", "label": "示意：標注格每邊格數"}
+  "grid.cells": {"value": 8, "tier": "mock", "source": "mock", "label": "示意：標注格每邊格數"},
+  "speed.floatMin": {"value": 805, "tier": "mock", "source": "mock", "label": "示意：常態速度浮動下限（日誌只記載 800+，下限必須高於 800）"},
+  "speed.floatMax": {"value": 850, "tier": "mock", "source": "mock", "label": "示意：常態速度浮動上限（幅度無出處）"},
+  "speed.lowMin": {"value": 385, "tier": "mock", "source": "mock", "label": "示意：卡住期間速度浮動下限（錨點約 400 來自日誌）"},
+  "speed.lowMax": {"value": 415, "tier": "mock", "source": "mock", "label": "示意：卡住期間速度浮動上限（錨點約 400 來自日誌）"},
+  "speed.stepMax": {"value": 8, "tier": "mock", "source": "mock", "label": "示意：速度每次更新的最大變化量"},
+  "count.ok.min": {"value": 100, "tier": "mock", "source": "mock", "label": "示意：良品累計顯示下限（日誌沒有任何計數器數值）"},
+  "count.ok.max": {"value": 999, "tier": "mock", "source": "mock", "label": "示意：良品累計顯示上限（超過後從下限重新累計）"},
+  "count.ng.min": {"value": 0, "tier": "mock", "source": "mock", "label": "示意：不良累計顯示下限"},
+  "count.ng.max": {"value": 99, "tier": "mock", "source": "mock", "label": "示意：不良累計顯示上限（超過後從下限重新累計）"},
+  "count.ng.every": {"value": 20, "tier": "mock", "source": "mock", "label": "示意：約每幾顆良品出現一顆不良（日誌沒有基準）"}
 }

@@ -11,15 +11,12 @@
 <body>
 <main id="app">
   <div id="stage">
-    <canvas id="c" width="480" height="270" role="img" aria-label="四層剖面工廠像素英雄畫面"></canvas>
-    <div id="labels" aria-hidden="true"></div>
-    <div id="narr" data-phase="" data-focus-floor="">
-      <div id="ctl"></div>
-      <div id="cap" class="px" role="status" aria-live="polite" aria-atomic="true"></div>
-      <section id="card" class="card off" aria-live="polite" aria-atomic="true"></section>
-    </div>
+    <canvas id="c" width="480" height="270" role="img" aria-label="四層剖面工廠的像素動畫"></canvas>
+    <h1 id="title" class="px"></h1>
   </div>
-  <section id="panel" aria-label="文字版內容"></section>
+  <div id="panels" role="group" aria-label="故事分格"></div>
+  <div id="desc" class="sr"></div>
+  <div id="live" class="sr" role="status" aria-live="polite" aria-atomic="true"></div>
 </main>
 <script type="module" src="src/main.js"></script>
 </body>

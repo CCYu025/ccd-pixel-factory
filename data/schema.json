@@ -1,5 +1,5 @@
 {
-  "$comment": "events.json 與 numbers.json 的結構；由 scripts/verify.mjs 內建的小型驗證器讀取（支援 type、required、enum、minimum、items、additionalProperties、pattern、minItems）。",
+  "$comment": "events.json、numbers.json、world.json、event-scripts.json 的結構；由 scripts/verify.mjs 內建的小型驗證器讀取（支援 type、required、enum、minimum、items、additionalProperties、pattern、minItems）。",
   "events": {
     "type": "array",
     "minItems": 33,
@@ -38,58 +38,79 @@
       }
     }
   },
-  "cases": {
+  "world": {
     "type": "object",
-    "required": ["cases"],
+    "required": ["seed", "floorNames", "schedule", "camera", "prologue", "routine", "speed", "flow", "sr"],
     "additionalProperties": false,
     "properties": {
-      "cases": {
+      "$comment": {"type": "string"},
+      "seed": {"type": "integer", "minimum": 0},
+      "floorNames": {"type": "array", "minItems": 4, "items": {"type": "string"}},
+      "schedule": {
+        "type": "object",
+        "required": ["firstAt", "replayEvery", "events"],
+        "additionalProperties": false,
+        "properties": {"firstAt": {"type": "number", "minimum": 0}, "replayEvery": {"type": "number", "minimum": 1}, "events": {"type": "array", "minItems": 1, "items": {"type": "string"}}}
+      },
+      "camera": {"type": "object", "required": ["scales"], "additionalProperties": false, "properties": {"scales": {"type": "object", "required": ["full", "floor", "verdict"], "additionalProperties": false, "properties": {"full": {"type": "number"}, "floor": {"type": "number"}, "verdict": {"type": "number"}}}}},
+      "prologue": {"type": "object"},
+      "routine": {
+        "type": "object",
+        "required": ["carSecPerFloor", "door", "walkSpeed", "dwell", "settle", "bubbleFor", "stations", "basis", "source", "sr"],
+        "properties": {
+          "stations": {"type": "array", "minItems": 4, "items": {"type": "object", "required": ["floor", "x", "flip", "sym"]}},
+          "dwell": {"type": "array", "minItems": 2, "items": {"type": "number"}}
+        }
+      },
+      "speed": {"type": "object", "required": ["frames", "walkSeedOffset", "lowSeedOffset"]},
+      "flow": {"type": "object", "required": ["dense", "sparse"]},
+      "sr": {"type": "object", "required": ["title", "description"], "additionalProperties": false, "properties": {"title": {"type": "string"}, "description": {"type": "string"}}}
+    }
+  },
+  "scripts": {
+    "type": "object",
+    "required": ["scripts"],
+    "additionalProperties": false,
+    "properties": {
+      "$comment": {"type": "string"},
+      "scripts": {
         "type": "array",
-        "minItems": 5,
+        "minItems": 1,
         "items": {
           "type": "object",
-          "required": ["id", "eventId", "title", "subtitle", "symptom", "body", "guess", "tour", "numbers"],
+          "required": ["id", "eventId", "suspect", "symptomFloor", "rootFloor", "beats"],
           "additionalProperties": false,
           "properties": {
             "id": {"type": "string"},
             "eventId": {"type": "string", "pattern": "^E[0-9]{2}$"},
-            "title": {"type": "string"},
-            "subtitle": {"type": "string"},
-            "symptom": {"type": "string"},
-            "body": {"type": "string"},
-            "guess": {"type": "boolean"},
-            "focusNumber": {"type": "string"},
-            "resolvedLabel": {"type": "string"},
-            "followUp": {"type": "string"},
-            "hunch": {"type": "string"},
-            "partialFloors": {"type": "array", "items": {"enum": ["1F", "B1", "B2", "B3", "out"]}},
-            "okFloors": {"type": "array", "items": {"enum": ["1F", "B1", "B2", "B3", "out"]}},
-            "neutral": {"type": "object"},
-            "whyNot": {"type": "object"},
-            "tour": {
+            "suspect": {"enum": [null, "model"]},
+            "symptomFloor": {"enum": [0, 1, 2, 3]},
+            "rootFloor": {"enum": [0, 1, 2, 3, null]},
+            "beats": {
               "type": "array",
-              "minItems": 1,
+              "minItems": 4,
               "items": {
                 "type": "object",
-                "required": ["floor", "eventId", "kind"],
+                "required": ["id", "dur", "source", "cam", "speed", "flow", "turnParts", "beacons", "robot", "eng", "bubbles", "sr"],
                 "additionalProperties": false,
                 "properties": {
-                  "floor": {"enum": ["1F", "B1", "B2", "B3", "other"]},
-                  "eventId": {"type": "string", "pattern": "^E[0-9]{2}$"},
-                  "kind": {"enum": ["suspected", "root"]}
-                }
-              }
-            },
-            "numbers": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "required": ["key", "tier", "source"],
-                "additionalProperties": false,
-                "properties": {
-                  "key": {"type": "string"},
-                  "tier": {"enum": ["solid", "hollow", "mock"]},
-                  "source": {"enum": ["screenshot", "log", "manual", "mock"]}
+                  "id": {"type": "string"},
+                  "dur": {"type": "number", "minimum": 0.5},
+                  "source": {"type": "string", "pattern": "^E[0-9]{2}\\."},
+                  "panel": {"type": "number", "minimum": 0},
+                  "cam": {"type": "object", "required": ["k"]},
+                  "speed": {"enum": ["normal", "low", "dots"]},
+                  "flow": {"enum": ["dense", "sparse"]},
+                  "turnParts": {"type": "integer", "minimum": 0},
+                  "beacons": {"type": "array", "items": {"type": "object", "required": ["floor", "state"]}},
+                  "hi": {"enum": ["jig", "valve", "socket", "freq"]},
+                  "selfJig": {"type": "boolean"},
+                  "freq": {"type": "number", "minimum": 0},
+                  "warn": {"type": "boolean"},
+                  "robot": {},
+                  "eng": {},
+                  "bubbles": {"type": "array", "items": {"type": "object", "required": ["ids", "basis", "kind", "at"]}},
+                  "sr": {"type": "string"}
                 }
               }
             }

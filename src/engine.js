@@ -9,10 +9,10 @@ export function parseMode(search, reducedMotion) {
   const q = new URLSearchParams(search);
   const kiosk = q.has('kiosk');
   const isStatic = q.has('static') || !!reducedMotion;
-  // t：不對外的測試參數，?static&t=秒 把畫面固定在指定時間；nostory：關閉敘事層（只看待機場景）
+  // t：不對外的測試參數，?static&t=秒 把畫面固定在指定時間
   const tRaw = q.get('t');
   const t = tRaw !== null && tRaw !== '' && Number.isFinite(Number(tRaw)) ? Number(tRaw) : null;
-  return { kiosk, static: isStatic, reducedMotion: !!reducedMotion, t, story: !q.has('nostory') };
+  return { kiosk, static: isStatic, reducedMotion: !!reducedMotion, t };
 }
 
 export function createEngine({ render, mode, step = STEP, maxDelta = MAX_DELTA }) {
