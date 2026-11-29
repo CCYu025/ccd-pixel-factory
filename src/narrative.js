@@ -67,7 +67,7 @@ export function createDirector({ story, cases, events, numbers, scene, mode, eng
     };
     let sbLit = false;
     if (seg.kind === 'hook') {
-      const hs = hookState(story, loc.local);
+      const hs = hookState(story, loc.at);
       const spot = hs.spot;
       const all = spot.floors === 'all';
       ns.floorsDim = [0, 1, 2, 3].map((i) => {
@@ -89,7 +89,7 @@ export function createDirector({ story, cases, events, numbers, scene, mode, eng
       sbLit = hs.sbLit;
       view = { hs };
     } else {
-      const ss = segState(story, seg, loc.local);
+      const ss = segState(story, seg, loc.at);
       const c = seg.ci !== undefined ? cases[seg.ci] : null;
       const ev = c ? evOf(c) : null;
       let lit = ss.lit;
@@ -135,9 +135,9 @@ export function createDirector({ story, cases, events, numbers, scene, mode, eng
     const c = cases[seg.ci];
     const ev = evOf(c);
     const m = el('div', 'meta');
-    const a = el('span', 'm1');
+    const a = el('span', 'ma');
     fillTpl(a, story.ui.meta, numbers, extra);
-    const b = el('span', 'm2');
+    const b = el('span', 'mb');
     b.textContent = `D${ev.d}${ev.dEnd ? `–D${ev.dEnd}` : ''}`;
     m.append(a, b);
     return m;
@@ -251,7 +251,7 @@ export function createDirector({ story, cases, events, numbers, scene, mode, eng
 
     const capIdx = seg.kind === 'hook' ? story.hook.captions.indexOf(view.hs.cap) : 0;
     const pick = seg.ci === undefined ? '' : choices.get(`${loc.cycleIndex}:${loc.ri}:${seg.ci}`) || '';
-    const follow = seg.kind === 'tour' && (seg.si > 0 || loc.local >= story.guess.followDelay);
+    const follow = seg.kind === 'tour' && (seg.si > 0 || loc.at >= story.guess.followDelay);
     const nextSig = `${loc.cycleIndex}|${loc.ri}|${loc.si}|${capIdx}|${pick}`;
     if (nextSig !== sig) {
       sig = nextSig;
@@ -261,16 +261,16 @@ export function createDirector({ story, cases, events, numbers, scene, mode, eng
     if (seg.kind === 'tour') for (const f of cardEl.querySelectorAll('[data-follow]')) f.style.visibility = follow ? 'visible' : 'hidden';
     if (seg.kind === 'guess') {
       const i = cardEl.querySelector('.count i');
-      if (i) i.style.width = `${Math.max(0, 1 - loc.local / (seg.end - seg.start)) * 100}%`;
+      if (i) i.style.width = `${Math.max(0, 1 - loc.at / (seg.end - seg.start)) * 100}%`;
     }
-    state = { kind: seg.kind, ci: seg.ci, si: seg.si, local: loc.local, m: loc.m, cycleIndex: loc.cycleIndex };
+    state = { kind: seg.kind, ci: seg.ci, si: seg.si, at: loc.at, m: loc.m, cycleIndex: loc.cycleIndex };
   }
   let state = null;
 
   // ---------- 操作 ----------
   const jumpTo = (m) => {
     const loc = locate(plan, lastT - offset);
-    offset = lastT - (loc.cycleIndex * plan.cycle + m);
+    offset = lastT - (loc.cycleIndex * plan.cycle + m + 0.001); // 多走一點點，避開浮點誤差落回前一段
     rerender();
   };
   const segStarts = () => plan.rounds.flatMap((r) => r.segs.map((s) => r.offset + s.start));
@@ -291,7 +291,7 @@ export function createDirector({ story, cases, events, numbers, scene, mode, eng
     const loc = locate(plan, lastT - offset);
     if (loc.seg.kind !== 'guess' || !GUESS.includes(f)) return false;
     choices.set(`${loc.cycleIndex}:${loc.ri}:${loc.seg.ci}`, f);
-    jumpTo(loc.round.offset + loc.seg.end + 0.001);
+    jumpTo(loc.round.offset + loc.seg.end);
     return true;
   }
   const replay = () => jumpTo(0);

@@ -1,7 +1,13 @@
 # 交接文件（活文件，每次合併與每期完成都要更新）
 
 ## 現況
-- 第一期（P1）已合併（PR #1）。第二期前置修正（P2a，分支 `p2-polish`）完成，PR 開著等 CI 綠燈後由設計師合併：修顧問閘門審查的 3 個缺陷、第 8、9 項構圖與調色盤、補強掃描。敘事引擎（鉤子、案件輪播）尚未開始，要等鉤子與案件卡版面草圖送審後再做。
+- 第一期（P1，PR #1）與第二期 a（P2a，PR #2）已合併。**第二期 b（敘事層，分支 `p2-narrative`）已實作並開 PR，等 CI 綠燈與設計師審查後合併**：鉤子、案件輪播、電梯巡查、案件卡、猜樓層、結尾卡、手機版（點一下前進）、kiosk 輪替。
+
+### 第二期 b 摘要（給接手的人）
+- **資料驅動**：`data/story.json`（時間軸、字幕、聚光燈、公式、輪替）、`data/cases.json`（5 件案件：E21 速度、E10＋E11 九成誤判、E08 影像飄、E14 標錯、E15 網路；每件的數字都登記 tier／source）、`data/events.json` 新增 `suspected`／`suspectedFloor`／`triedSteps`（誠實巡查的出處）。場景與敘事程式碼沒有任何案件文字（L1-S9 掃描）。
+- **程式**：`src/story.js`（純函式：時間軸、狀態）、`src/narrative.js`（導演：DOM 與操作）、`src/scene-hero.js`（`setNarr` 聚光燈、計速器、偵查員、剖開動畫）。敘事時間 `T = t - offset`；點擊與跳段只改 offset，仍可決定性重現。
+- **測試參數（不對外）**：`?static&t=秒` 固定在指定時間；`?nostory` 關閉敘事層（只看待機場景，第一期的待機檢查改用它）。`__pf.seek(t)`、`__pf.narr()`、`__pf.story()`、`__pf.guess(floor)`。`VERIFY_ONLY=正規表示式 npm run verify` 只跑符合的檢查（突變測試用）。
+- **設計師裁決的落實**：計速器只出現 400／800+／mock 點點（無中間值）；字幕停留 ≥ max(0.8s, 字數×120ms)；B3 整層先亮 0.5 秒再變暗，無 ✗；「AI 模型」；揭曉用「✓ 重訓解決」；計分板整段鉤子保持暗、論點 1 停留後（7.5 秒）才點亮；網頁一輪約 92 秒、kiosk 三輪各約 46–49 秒（案件分三輪輪替）；✗ 只在 E08 卡。
 - Pages 網址：https://ccyu025.github.io/ccd-pixel-factory/
 - git 歷史已重寫為乾淨的兩段（main：docs、README、.gitignore；p1-engine：其餘），舊 commit 已清除。
 - `npm run verify` 共 24 條，本機全綠，`L1-4b` 實際有跑（在 CI 上因沒有本機名稱清單而 skipped）。CI 上瀏覽器偶爾起不來，啟動已加重試。

@@ -106,7 +106,7 @@ export function locate(plan, T) {
   let si = round.segs.findIndex((s) => rl < s.end);
   if (si < 0) si = round.segs.length - 1;
   const seg = round.segs[si];
-  return { m, ri: ri < 0 ? plan.rounds.length - 1 : ri, round, si, seg, local: rl - seg.start, rl, cycleIndex: Math.floor(T / plan.cycle) };
+  return { m, ri: ri < 0 ? plan.rounds.length - 1 : ri, round, si, seg, at: rl - seg.start, rl, cycleIndex: Math.floor(T / plan.cycle) };
 }
 
 const ease = (s) => (s < 0.5 ? 2 * s * s : 1 - 2 * (1 - s) * (1 - s));
