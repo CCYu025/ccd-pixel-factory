@@ -1,0 +1,57 @@
+@font-face {
+  font-family: "Cubic 11";
+  src: url("../assets/fonts/Cubic_11.woff2") format("woff2");
+  font-display: block;
+}
+
+:root { --u: 1px; --ink: #0b0b12; --amber: #feae34; --steel: #5a6988; }
+
+html, body { margin: 0; background: #05060a; color: #c0cbdc; }
+body { overflow: hidden; }
+.kiosk { cursor: none; }
+
+#app { display: flex; align-items: center; justify-content: center; min-height: 100vh; min-height: 100dvh; }
+#stage { position: relative; width: 480px; height: 270px; flex: none; }
+canvas#c { display: block; width: 100%; height: 100%; image-rendering: pixelated; image-rendering: crisp-edges; }
+
+#labels { position: absolute; inset: 0; pointer-events: none; }
+.lbl {
+  position: absolute;
+  left: calc(var(--x) * var(--u));
+  top: calc(var(--y) * var(--u));
+  font-family: "Cubic 11", sans-serif;
+  font-size: calc(11 * var(--u));
+  line-height: calc(12 * var(--u));
+  white-space: nowrap;
+  text-shadow: var(--u) var(--u) 0 var(--ink);
+  -webkit-font-smoothing: none;
+}
+
+/* 面板：桌面隱藏（文字已在畫面上），手機顯示 */
+#panel { display: none; }
+.px { font-family: "Cubic 11", sans-serif; }
+
+.num { font-weight: 700; letter-spacing: 0.02em; padding: 0 0.15em; }
+.tier-solid { background: var(--amber); color: var(--ink); }
+.tier-hollow { color: var(--amber); border: 2px solid var(--amber); border-radius: 2px; }
+.tier-mock { color: #8b9bb4; border: 2px dashed #5a6988; }
+
+  body.compact { overflow: auto; }
+  body.compact #app { display: block; min-height: 0; }
+  body.compact #stage { width: 100%; max-width: 960px; margin: 0 auto; height: auto; aspect-ratio: 480 / 270; }
+  body.compact #labels { display: none; }
+  body.compact #panel {
+    display: block;
+    padding: 16px;
+    font: 16px/1.7 system-ui, "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+    max-width: 640px;
+    margin: 0 auto;
+  }
+  body.compact #panel h1 { font-size: 22px; margin: 0 0 8px; color: #fff; }
+  body.compact #panel h2 { font-size: 18px; margin: 24px 0 8px; color: #fff; }
+  body.compact #panel .lead, body.compact #panel .note, body.compact #panel .thesis { font-size: 16px; margin: 6px 0; }
+  body.compact #panel .thesis { font-size: 18px; color: #fff; }
+  body.compact #panel ul { list-style: none; margin: 0; padding: 0; }
+  body.compact #panel .board li { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid #262b44; font-size: 16px; }
+  body.compact #panel .legend li { font-size: 16px; padding: 4px 0; display: flex; align-items: center; gap: 8px; }
+  body.compact .swatch { display: inline-block; min-width: 40px; height: 22px; line-height: 22px; text-align: center; font-size: 14px; }

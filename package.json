@@ -1,0 +1,10 @@
+{
+  "name": "ccd-pixel-factory",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "CCD 像素工廠：四層剖面工廠的純靜態像素網站",
+  "scripts": {
+    "verify": "node scripts/verify.mjs"
+  }
+}
