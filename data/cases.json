@@ -9,10 +9,24 @@
       "body": "調直振治具、氣閥與頻率後達 {speed.after} 件／分。AI 模型沒動。",
       "guess": false,
       "focusNumber": "speed.after",
-      "tour": [{"floor": "1F", "eventId": "E21", "kind": "root"}],
+      "tour": [
+        {
+          "floor": "1F",
+          "eventId": "E21",
+          "kind": "root"
+        }
+      ],
       "numbers": [
-        {"key": "speed.before", "tier": "hollow", "source": "log"},
-        {"key": "speed.after", "tier": "hollow", "source": "log"}
+        {
+          "key": "speed.before",
+          "tier": "hollow",
+          "source": "log"
+        },
+        {
+          "key": "speed.after",
+          "tier": "hollow",
+          "source": "log"
+        }
       ]
     },
     {
@@ -24,20 +38,41 @@
       "body": "用資料集 {dataset.ok} 張良品圖重訓後大降；殘餘誤判是排料重疊，調送料才清。",
       "guess": true,
       "focusNumber": "dataset.ok",
-      "resolvedLabel": "✓ 重訓解決",
-      "followUp": "殘餘誤判 → 1F：排料重疊",
+      "resolvedLabel": "✓ AI 模型沒換，換的是資料（補資料重訓）",
+      "followUp": "殘餘誤判 → 根因在 1F 送料（排料重疊）",
       "whyNot": {
-        "1F": "1F 只管殘餘的那一小部分。",
-        "B1": "補圖重訓就大降，不是成像壞了。",
-        "out": "網路與設備連線都正常。"
+        "1F": {
+          "text": "1F 只管殘餘誤判，見下一拍。",
+          "source": {
+            "eventId": "E11"
+          }
+        },
+        "B1": "noRecord",
+        "out": "noRecord"
       },
       "tour": [
-        {"floor": "B3", "eventId": "E10", "kind": "suspected"},
-        {"floor": "1F", "eventId": "E11", "kind": "root"}
+        {
+          "floor": "B2",
+          "eventId": "E10",
+          "kind": "root"
+        },
+        {
+          "floor": "1F",
+          "eventId": "E11",
+          "kind": "root"
+        }
       ],
       "numbers": [
-        {"key": "case.misjudgePct", "tier": "hollow", "source": "log"},
-        {"key": "dataset.ok", "tier": "solid", "source": "screenshot"}
+        {
+          "key": "case.misjudgePct",
+          "tier": "hollow",
+          "source": "log"
+        },
+        {
+          "key": "dataset.ok",
+          "tier": "solid",
+          "source": "screenshot"
+        }
       ]
     },
     {
@@ -49,12 +84,23 @@
       "body": "改偏移 ✗、調延遲 ✗、擦玻璃 ✗，調傳感器才穩。",
       "guess": true,
       "whyNot": {
-        "1F": "送料正常，影像是整片位移。",
-        "B2": "不用重訓，調傳感器就穩了。",
-        "B3": "AI 模型沒動，影像就恢復了。",
-        "out": "問題在機台內的傳感器。"
+        "1F": "noRecord",
+        "B2": {
+          "text": "日誌記載的解法是調傳感器，沒有重訓。",
+          "source": {
+            "eventId": "E08"
+          }
+        },
+        "B3": "noRecord",
+        "out": "noRecord"
       },
-      "tour": [{"floor": "B1", "eventId": "E08", "kind": "root"}],
+      "tour": [
+        {
+          "floor": "B1",
+          "eventId": "E08",
+          "kind": "root"
+        }
+      ],
       "numbers": []
     },
     {
@@ -66,12 +112,28 @@
       "body": "逐張複查、移除不適合的樣本再重訓。錯在答案，不在機台。",
       "guess": true,
       "whyNot": {
-        "1F": "機台沒壞，錯在標的答案。",
-        "B1": "影像沒問題，錯在標的答案。",
-        "B3": "AI 模型照答案學，答案錯才學歪。",
-        "out": "網路正常，是資料被標錯。"
+        "1F": {
+          "text": "日誌記載：錯在標的答案，不在機台。",
+          "source": {
+            "eventId": "E14"
+          }
+        },
+        "B1": "noRecord",
+        "B3": {
+          "text": "日誌記載的解法是移除樣本後重訓。",
+          "source": {
+            "eventId": "E14"
+          }
+        },
+        "out": "noRecord"
       },
-      "tour": [{"floor": "B2", "eventId": "E14", "kind": "root"}],
+      "tour": [
+        {
+          "floor": "B2",
+          "eventId": "E14",
+          "kind": "root"
+        }
+      ],
       "numbers": []
     },
     {
@@ -83,12 +145,28 @@
       "body": "不是 AI 模型、不是鏡頭：設備網路位址變更，連線衝突。",
       "guess": true,
       "whyNot": {
-        "1F": "不是單一機構的問題。",
-        "B1": "不是單一鏡頭，是全部通道。",
-        "B2": "資料沒變，是網路位址變了。",
-        "B3": "AI 模型沒動，是連線出問題。"
+        "1F": "noRecord",
+        "B1": {
+          "text": "日誌記載：不是鏡頭，是全通道一起。",
+          "source": {
+            "eventId": "E15"
+          }
+        },
+        "B2": "noRecord",
+        "B3": {
+          "text": "日誌記載：不是 AI 模型。",
+          "source": {
+            "eventId": "E15"
+          }
+        }
       },
-      "tour": [{"floor": "other", "eventId": "E15", "kind": "root"}],
+      "tour": [
+        {
+          "floor": "other",
+          "eventId": "E15",
+          "kind": "root"
+        }
+      ],
       "numbers": []
     }
   ]

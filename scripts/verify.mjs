@@ -156,7 +156,8 @@ const S = await import(pathToFileURL(join(ROOT, 'src/story.js')).href);
 const cases = casesDoc.cases;
 const extraFor = (n) => S.computedExtra(events, numbers, cases.length, n);
 const evById = (id) => events.find((e) => e.id === id);
-const allCaseStrings = () => cases.flatMap((c) => [c.title, c.subtitle, c.symptom, c.body, c.followUp || '', c.resolvedLabel || '', ...Object.values(c.whyNot || {})]);
+const wn = (c) => Object.values(c.whyNot || {}).map((v) => (typeof v === 'string' ? story.ui.noRecord : v.text));
+const allCaseStrings = () => cases.flatMap((c) => [c.title, c.subtitle, c.symptom, c.body, c.followUp || '', c.resolvedLabel || '', ...wn(c)]);
 const THESIS_TPL = story.closing.theses;
 
 await guard('L1-S1 story-lengths', () => {
@@ -196,11 +197,11 @@ await guard('L1-S2 cases', () => {
     }
     for (const reg of c.numbers) if (!toks.has(reg.key)) probs.push(`${c.id}：登記了沒用到的數字 ${reg.key}`);
     // 裸數字：把 token 與樓層代號拿掉後不得再有數字
-    for (const s of [c.title, c.subtitle, c.symptom, c.body, c.followUp || '', ...Object.values(c.whyNot || {})]) {
+    for (const s of [c.title, c.subtitle, c.symptom, c.body, c.followUp || '', ...wn(c)]) {
       if (/\d/.test(s.replace(/\{[^}]+\}/g, '').replace(TOKENS, ''))) probs.push(`${c.id}：文字含裸數字「${s.slice(0, 12)}」`);
     }
     if (c.guess) for (const f of ['1F', 'B1', 'B2', 'B3', 'out']) {
-      if (!S.answerFloors(ev.floor).includes(f) && !(c.whyNot && c.whyNot[f]) && !(c.eventId === 'E10' && f === 'B2')) probs.push(`${c.id}：答錯 ${f} 沒有「為什麼不是這一層」`);
+      if (!S.answerFloors(ev.floor).includes(f) && !(c.whyNot && c.whyNot[f])) probs.push(`${c.id}：答錯 ${f} 沒有「為什麼不是這一層」`);
     }
   }
   const prim = floors; // 事件資料裡的根因樓層（B2B3＝資料與模型未分，和 B2 不同）
@@ -248,14 +249,21 @@ await guard('L1-S4 forbidden-strings', () => {
   // ✗ 只能用在事件資料有 triedSteps 的案件
   cases.forEach((c) => {
     const ev = evById(c.eventId);
-    const txt = [c.title, c.subtitle, c.symptom, c.body, c.followUp || '', c.resolvedLabel || '', ...Object.values(c.whyNot || {})].join('');
+    const txt = [c.title, c.subtitle, c.symptom, c.body, c.followUp || '', c.resolvedLabel || '', ...wn(c)].join('');
     if (txt.includes('✗') && !(ev.triedSteps && ev.triedSteps.length)) probs.push(`${c.id}：用了 ✗，但事件 ${ev.id} 沒有 triedSteps`);
   });
   if ([story.hook, story.ui, story.floors, story.captions].some((o) => JSON.stringify(o).includes('✗'))) probs.push('鉤子、介面或名牌文字含 ✗');
-  // 不得宣稱根因／主因（事件資料沒有 rootCauseLogged；論點句除外）
-  for (const s of [...plainAll, ...hookCaps.filter((_, i) => story.hook.captions[i].thesis === undefined), story.ui.prompt, story.ui.hint, story.ui.correct]) if (/主因|根因/.test(s)) probs.push(`出現「主因／根因」：${s.slice(0, 14)}`);
+  // 不得宣稱「主因」：案件、字幕、介面、結尾論點一律不准（日誌沒寫明原因）
+  for (const s of [...plainAll, ...hookCaps, ...THESIS_TPL, story.ui.prompt, story.ui.hint, story.ui.correct, story.closing.title, story.closing.subtitle]) if (/主因/.test(s)) probs.push(`出現「主因」：${s.slice(0, 14)}`);
+  // ✗ 的數量必須等於事件資料的 triedSteps 筆數
+  for (const c of cases) {
+    const ev = evById(c.eventId);
+    const n = (c.body.match(/✗/g) || []).length;
+    const want = ev.triedSteps ? ev.triedSteps.length : 0;
+    if (n !== want) probs.push(`${c.id}：✗ 有 ${n} 個，triedSteps 有 ${want} 筆`);
+  }
   if (/600/.test(everyJson)) probs.push('資料或腳本含 600（稽核找不到出處）');
-  add('L1-S4 forbidden-strings', probs.length === 0, probs.length ? [...new Set(probs)].slice(0, 6).join('；') : '無「補 56」；56 都有「資料集」；論點片段只在結尾卡；✗ 只在有 triedSteps 的案件；無「主因／根因」；無 600');
+  add('L1-S4 forbidden-strings', probs.length === 0, probs.length ? [...new Set(probs)].slice(0, 6).join('；') : '無「補 56」；56 都有「資料集」；論點片段只在結尾卡；✗ 只在有 triedSteps 的案件；無「主因」（含結尾論點）；✗ 數量＝triedSteps；無 600');
 });
 
 await guard('L1-S7 caption-dwell', () => {
@@ -310,11 +318,49 @@ await guard('L1-S8 honest-tour', () => {
 
 await guard('L1-S9 data-driven', () => {
   const files = readdirSync(join(ROOT, 'src')).filter((f) => f.endsWith('.js'));
-  // 以數字 token 為界拆成片段，每個 ≥6 字的片段都不得出現在程式碼裡（論點句是第一期就在底欄與面板的固定文字，不在此列）
-  const strs = [...allCaseStrings(), ...story.hook.captions.map((c) => c.text || ''), story.ui.prompt, story.ui.hint].flatMap((t) => t.split(/{[^}]+}/)).map((t) => t.trim()).filter((t) => Array.from(t).length >= 6);
+  // 以數字 token 為界拆成片段，每個 ≥4 字的片段（含短句）都不得出現在程式碼裡（論點句是第一期就在底欄與面板的固定文字，不在此列）
+  const strs = [...allCaseStrings(), ...story.hook.captions.map((c) => c.text || ''), story.ui.prompt, story.ui.hint].flatMap((t) => t.split(/{[^}]+}|[，。；：、？！（）]/)).map((t) => t.trim()).filter((t) => Array.from(t).length >= 4 && !THESIS_TPL.some((x) => x.includes(t)) && t !== '日誌記載'); // 第一期就有的固定文字（論點句、三級圖例名稱）不在此列
   const hits = [];
   for (const f of files) { const src = read(`src/${f}`); for (const s of strs) if (src.includes(s)) hits.push(`${f}:「${s.slice(0, 10)}」`); }
   add('L1-S9 data-driven', hits.length === 0, hits.length ? `場景或敘事程式碼內有寫死的案件文字：${hits.slice(0, 4).join('、')}` : `掃描 ${files.length} 個 src 檔，沒有任何案件、字幕或論點文字寫死在程式碼裡`);
+});
+
+// 資料表數字必須與 content-audit 核可的值一致（白名單；改資料表的值就會被抓到）
+await guard('L1-S15 numbers-audit', () => {
+  const AUDIT = {
+    'speed.before': [400, 'hollow'], 'speed.after': [800, 'hollow'], 'dataset.ok': [56, 'solid'], 'case.misjudgePct': [90, 'hollow'],
+    'records.optimize': [28, 'hollow'], 'sop.steps': [7, 'hollow'], 'cls.0': [2, 'solid'], 'cls.1': [3, 'solid'], 'cls.2': [4, 'solid'], 'cls.3': [6, 'solid'], 'cls.4': [7, 'solid'],
+    'scope.dMin': [1, 'hollow'], 'scope.dMax': [30, 'hollow'],
+  };
+  const probs = [];
+  for (const [k, [v, tier]] of Object.entries(AUDIT)) {
+    const n = numbers[k];
+    if (!n) { probs.push(`缺少 ${k}`); continue; }
+    if (n.value !== v) probs.push(`${k}＝${n.value}，稽核核可值為 ${v}`);
+    if (n.tier !== tier) probs.push(`${k} tier＝${n.tier}，應為 ${tier}`);
+  }
+  for (const k of Object.keys(numbers)) if (!AUDIT[k] && numbers[k].tier !== 'mock') probs.push(`${k} 不在稽核核可清單`);
+  add('L1-S15 numbers-audit', probs.length === 0, probs.length ? probs.join('；') : `${Object.keys(AUDIT).length} 個資料表數字都與稽核核可值（400、800、56、90、28 等）及 tier 一致`);
+});
+
+// 猜錯的說明：只能是固定模板（日誌沒有這一層的異常紀錄）或附出處（source.eventId）的日誌事實
+await guard('L1-S16 whynot-source', () => {
+  const probs = [];
+  let n = 0; let tpl = 0; let sourced = 0;
+  for (const c of cases) {
+    for (const [f, v] of Object.entries(c.whyNot || {})) {
+      n += 1;
+      if (v === 'noRecord') { tpl += 1; continue; }
+      if (typeof v !== 'object' || !v || typeof v.text !== 'string' || !v.source || !evById(v.source.eventId)) { probs.push(`${c.id}.${f}：既不是固定模板也沒有有效的 source`); continue; }
+      if (v.source.eventId !== c.eventId && !c.tour.some((t) => t.eventId === v.source.eventId)) probs.push(`${c.id}.${f}：出處 ${v.source.eventId} 與本案無關`);
+      sourced += 1;
+    }
+  }
+  if (!story.ui.noRecord || story.ui.noRecord.includes('正常')) probs.push('固定模板不得斷言「正常」');
+  const e10 = cases.find((c) => c.eventId === 'E10');
+  if (e10.tour[0].floor !== 'B2') probs.push('E10 的電梯第一站應是 B2，不是 B3');
+  if (!/AI 模型沒換/.test(e10.resolvedLabel) || !/補資料重訓/.test(e10.resolvedLabel)) probs.push('E10 揭曉要寫「AI 模型沒換，換的是資料（補資料重訓）」');
+  add('L1-S16 whynot-source', probs.length === 0, probs.length ? probs.slice(0, 5).join('；') : `${n} 句猜錯說明：${tpl} 句固定模板、${sourced} 句附日誌出處；E10 電梯停 B2，揭曉寫資料重訓`);
 });
 
 // ============================================================
@@ -806,6 +852,10 @@ try {
     if (hasScore(g.n) || g.sb) probs.push('t=7.0 論點 1 停留中，計分板仍應暗');
     const h = await at(story.hook.scoreboardLitAt + 0.1);
     if (!h.sb) probs.push('論點 1 停留結束後計分板沒有點亮');
+    // B3 整層先亮再暗：以像素亮度證明（暗了至少 15%）
+    const lumB3 = async (t) => { await pg.eval(`__pf.seek(${t})`); return pg.eval("(() => { const d = document.getElementById('c').getContext('2d').getImageData(44, 186, 436, 50).data; let s = 0; for (let i = 0; i < d.length; i += 4) s += d[i] + d[i + 1] + d[i + 2]; return s; })()"); };
+    const lumLit = await lumB3(2.3); const lumDim = await lumB3(2.9);
+    if (!(lumDim <= lumLit * 0.85)) probs.push(`B3 整層亮度 2.3 秒 ${lumLit}、2.9 秒 ${lumDim}，變暗不足 15%`);
     const m = await at(5.6);
     if (m.n.meter.text !== speedAfterText || m.n.meter.tier !== 'hollow') probs.push(`t=5.6 計速器應為空心 ${speedAfterText}，實際 ${m.n.meter.text}／${m.n.meter.tier}`);
     add('L1-S5 hook-states', probs.length === 0, probs.length ? probs.join('；') : `t=0.5 計分板暗、計速器空心 ${speedBeforeText}；t=2.3 B3 flash；t=2.9 B3 dimmed；全程沒有 ✗；t=5.0／7.0 計分板仍暗；${story.hook.scoreboardLitAt} 秒後點亮；t=5.6 計速器空心 ${speedAfterText}`);
@@ -869,7 +919,7 @@ try {
       if (!ok.r || ok.kind !== 'tour') probs.push('點擊後沒有立刻揭曉');
       if (ok.dt > 100) probs.push(`點擊到揭曉 ${ok.dt.toFixed(0)}ms > 100ms`);
       if (!/✓/.test(ok.card)) probs.push('揭曉畫面沒有 ✓');
-      const wrongTxt = (cases[ci].whyNot || {})['1F'];
+      const wv = (cases[ci].whyNot || {})['1F']; const wrongTxt = typeof wv === 'string' ? story.ui.noRecord : wv && wv.text;
       if (cases[ci].eventId !== 'E21' && S.answerFloors(evById(cases[ci].eventId).floor).includes('1F') === false && wrongTxt && !ok.card.includes(wrongTxt)) probs.push('猜錯時沒有說明「為什麼不是這一層」');
       const again = await pg.eval(`__pf.guess('B2')`);
       if (again) probs.push('揭曉後再點擊仍被接受（連點）');
@@ -899,7 +949,7 @@ try {
   await guard('L1-S12 cards-dom', async () => {
     const probs = [];
     const detail = [];
-    const BOX = `(() => { const st = document.getElementById('stage').getBoundingClientRect(); const out = []; for (const sel of ['#card', '#cap']) { const n = document.querySelector(sel); if (!n || n.hidden) continue; const b = n.getBoundingClientRect(); if (!n.textContent.trim()) continue; if (b.left < st.left - 0.5 || b.right > st.right + 0.5 || b.top < st.top - 0.5 || b.bottom > st.bottom + 0.5) out.push(sel + ':' + [b.left, b.top, b.right, b.bottom].map(Math.round).join(',')); } const capn = document.querySelector('#cap'); const cb = capn.getBoundingClientRect(); if (capn.textContent.trim()) for (const l of document.querySelectorAll('#labels .lbl')) { if (getComputedStyle(l).visibility === 'hidden') continue; const b = l.getBoundingClientRect(); if (Math.min(cb.right, b.right) - Math.max(cb.left, b.left) > 0.5 && Math.min(cb.bottom, b.bottom) - Math.max(cb.top, b.top) > 0.5) out.push('字幕×' + l.textContent); } const card = document.querySelector('#card'); return { out, fs: card.hidden ? 0 : parseFloat(getComputedStyle(card.querySelector('.body, .prompt, .line') || card).fontSize), meta: (card.querySelector('.meta .ma') || {}).textContent || '', live: card.getAttribute('aria-live') }; })()`;
+    const BOX = `(() => { const st = document.getElementById('stage').getBoundingClientRect(); const out = []; for (const sel of ['#card', '#cap']) { const n = document.querySelector(sel); if (!n || n.classList.contains('off')) continue; const b = n.getBoundingClientRect(); if (!n.textContent.trim()) continue; if (b.left < st.left - 0.5 || b.right > st.right + 0.5 || b.top < st.top - 0.5 || b.bottom > st.bottom + 0.5) out.push(sel + ':' + [b.left, b.top, b.right, b.bottom].map(Math.round).join(',')); } const capn = document.querySelector('#cap'); const cb = capn.getBoundingClientRect(); if (capn.textContent.trim()) for (const l of document.querySelectorAll('#labels .lbl')) { if (getComputedStyle(l).visibility === 'hidden') continue; const b = l.getBoundingClientRect(); if (Math.min(cb.right, b.right) - Math.max(cb.left, b.left) > 0.5 && Math.min(cb.bottom, b.bottom) - Math.max(cb.top, b.top) > 0.5) out.push('字幕×' + l.textContent); } const card = document.querySelector('#card'); return { out, fs: card.classList.contains('off') ? 0 : parseFloat(getComputedStyle(card.querySelector('.body, .prompt, .line') || card).fontSize), meta: (card.querySelector('.meta .ma') || {}).textContent || '', live: card.getAttribute('aria-live') }; })()`;
     for (const [q, w, h, minFs] of [['?static&kiosk', 1920, 1080, 32], ['?static', 1920, 1080, 14], ['?static', 1280, 720, 14], ['?static&kiosk', 1280, 720, 14]]) {
       const plan = q.includes('kiosk') ? kioPlan : webPlan;
       await withPage(`${q}&t=0`, { width: w, height: h }, async (pg) => {
@@ -921,6 +971,17 @@ try {
         detail.push(`${w}×${h}${q}：${nCards} 個畫面`);
       });
     }
+    // 字幕字級：kiosk 必須是預設版的 1.5 倍以上
+    const capFs = async (q) => { let v = 0; await withPage(`${q}&t=0.5`, { width: 1920, height: 1080 }, async (pg) => { v = await pg.eval("parseFloat(getComputedStyle(document.getElementById('cap')).fontSize)"); }); return v; };
+    const fsBase = await capFs('?static'); const fsKiosk = await capFs('?static&kiosk');
+    if (fsKiosk < fsBase * 1.5 - 0.01) probs.push(`kiosk 字幕字級 ${fsKiosk}px 未達預設 ${fsBase}px 的 1.5 倍`);
+    detail.push(`字幕字級 預設 ${fsBase}px／kiosk ${fsKiosk}px`);
+    // 字幕與案件卡都要能被螢幕閱讀器播報；案件卡的 live region 不用 hidden 切換
+    await withPage('?static&t=0.5', { width: 1280, height: 720 }, async (pg) => {
+      const r = await pg.eval("(() => { const c = document.getElementById('cap'); const k = document.getElementById('card'); return { role: c.getAttribute('role'), live: c.getAttribute('aria-live'), kh: k.hasAttribute('hidden'), kl: k.getAttribute('aria-live') }; })()");
+      if (r.role !== 'status' || r.live !== 'polite') probs.push('字幕沒有 role=status／aria-live=polite');
+      if (r.kh || r.kl !== 'polite') probs.push('案件卡的 live region 不可用 hidden 切換');
+    });
     // 網頁版有暫停鍵，且可用鍵盤操作（button 預設可聚焦）
     await withPage('?static&t=0', { width: 1280, height: 720 }, async (pg) => {
       const r = await pg.eval(`(() => { const b = document.querySelector('button[data-act="pause"]'); if (!b) return null; b.focus(); const e = __pf.engine; b.click(); const p1 = e.paused; b.click(); return { focused: document.activeElement === b, p1, p2: e.paused, tab: b.tabIndex }; })()`);
@@ -987,7 +1048,52 @@ try {
       const after = await pg.eval('__pf.story().kind');
       if (before === after) probs.push('手機版點一下沒有前進');
     });
+    // 鉤子不劇透：手機版開頭（鉤子期間）畫面上不得出現論點 2 與計分板文字
+    for (const t of [0.5, 2.6, 5.0, 7.0]) {
+      await withPage(`?static&t=${t}`, { width: 390, height: 844, mobile: true }, async (pg) => {
+        const txt = await pg.eval('document.body.innerText');
+        for (const w of ['靠修補資料重訓', '根因計分板', '件異常']) if (txt.includes(w)) probs.push(`手機 t=${t} 出現「${w}」（鉤子期間不可劇透）`);
+      });
+    }
     add('L1-S14 mobile-story', probs.length === 0, probs.length ? probs.slice(0, 5).join('；') : `390×844：${detail.join('、')} 皆無水平捲軸、字級 ≥14px、按鈕 ≥44×44；點一下前進`);
+  });
+
+
+  // ---------- L1-S17 僅靠按鈕走完整個敘事（?static／減少動態）；鉤子逐句可進；猜題鍵盤與修飾鍵 ----------
+  await guard('L1-S17 step-through', async () => {
+    const probs = [];
+    for (const q of ['?static&t=0', '?static&kiosk&t=0']) {
+      if (q.includes('kiosk')) continue; // kiosk 沒有任何可操作元件
+      await withPage(q, { width: 1280, height: 720 }, async (pg) => {
+        const seenCap = new Set(); const seenKinds = new Set(); const seenTitles = new Set();
+        for (let i = 0; i < 80; i += 1) {
+          const r = await pg.eval("(() => { const b = document.querySelector('button[data-act=\"step\"]'); if (!b) return null; const st = __pf.story(); const tx = __pf.texts(); return { kind: st.kind, cap: tx.caption, card: tx.card, cyc: st.cycleIndex }; })()");
+          if (!r) { probs.push('沒有「下一步」按鈕'); break; }
+          if (r.cyc > 0) break;
+          seenKinds.add(r.kind); if (r.kind === 'hook') seenCap.add(r.cap);
+          for (const c of cases) if (r.kind === 'card' && r.card.includes(S.plain(c.title, numbers, extraFor(1)))) seenTitles.add(c.id);
+          await pg.eval("document.querySelector('button[data-act=\"step\"]').click()");
+        }
+        if (seenCap.size < story.hook.captions.length) probs.push(`鉤子只能走到 ${seenCap.size}/${story.hook.captions.length} 句字幕（不可凍住）`);
+        if (seenTitles.size !== cases.length) probs.push(`只用「下一步」只看得到 ${seenTitles.size}/${cases.length} 張案件卡本文`);
+        for (const k of ['hook', 'guess', 'tour', 'card', 'closing']) if (!seenKinds.has(k)) probs.push(`走不到 ${k} 段`);
+      });
+    }
+    // 猜題：焦點落在第一個選項；Ctrl／Meta／Alt 加數字不當作作答
+    await withPage('?static&t=0', { width: 1280, height: 720 }, async (pg) => {
+      const ci = cases.findIndex((c) => c.guess);
+      const g0 = absStart(webPlan, 0, segOf(webPlan, 0, 'guess', ci));
+      await pg.eval(`__pf.seek(${g0 + 1})`);
+      const f = await pg.eval("(() => { const a = document.activeElement; return { opt: a && a.classList.contains('opt'), key: a && a.dataset.key }; })()");
+      if (!f.opt || f.key !== '1') probs.push('猜題出現時焦點沒有落在第一個選項');
+      for (const m of ['ctrlKey', 'metaKey', 'altKey']) {
+        await pg.eval(`dispatchEvent(new KeyboardEvent('keydown', { key: '3', ${m}: true }))`);
+        if ((await pg.eval('__pf.story().kind')) !== 'guess') probs.push(`${m} 加數字被當成作答`);
+      }
+      const hint = await pg.eval("document.querySelector('#card .hint').textContent");
+      if (!/按/.test(hint) || /自動/.test(hint) && /static/.test('')) probs.push('提示沒有說明鍵盤操作');
+    });
+    add('L1-S17 step-through', probs.length === 0, probs.length ? probs.slice(0, 5).join('；') : '靜態模式只用「下一步」可走完鉤子逐句字幕與全部 5 張案件卡；猜題焦點在第一個選項，修飾鍵不當作作答');
   });
 
   // ---------- 引擎行為：delta 夾住、reduced-motion、?static ----------

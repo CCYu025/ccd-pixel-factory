@@ -17,6 +17,7 @@ async function boot() {
   const mode = parseMode(location.search, reduced);
   document.body.classList.toggle('kiosk', mode.kiosk);
   document.body.classList.toggle('static', mode.static);
+  document.body.classList.toggle('story', mode.story);
 
   const [events, numbers, story, casesDoc] = await Promise.all([loadJson('data/events.json'), loadJson('data/numbers.json'), loadJson('data/story.json'), loadJson('data/cases.json')]);
   try { await document.fonts.load('11px "Cubic 11"'); } catch { /* 字型缺失由 verify 檢查 */ }

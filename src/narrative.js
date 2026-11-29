@@ -146,12 +146,11 @@ export function createDirector({ story, cases, events, numbers, scene, mode, eng
   function buildCard(loc, extra) {
     const seg = loc.seg;
     cardEl.textContent = '';
-    cardEl.className = 'card';
-    cardEl.hidden = true;
+    cardEl.className = 'card off';
     if (seg.ci === undefined && seg.kind !== 'closing') return;
     if (seg.kind === 'closing') {
       const t = closingText(story, numbers, extra);
-      cardEl.hidden = false;
+      cardEl.classList.remove('off');
       cardEl.classList.add('wide');
       cardEl.appendChild(el('div', 'title px', t.title));
       cardEl.appendChild(el('div', 'sub px', t.subtitle));
@@ -162,26 +161,26 @@ export function createDirector({ story, cases, events, numbers, scene, mode, eng
     const ev = evOf(c);
     const key = `${loc.cycleIndex}:${loc.ri}:${seg.ci}`;
     if (seg.kind === 'guess') {
-      cardEl.hidden = false;
+      cardEl.classList.remove('off');
       cardEl.appendChild(metaRow(seg, extra));
       cardEl.appendChild(el('div', 'prompt px', story.ui.prompt));
       floorBtns(cardEl, null);
-      cardEl.appendChild(el('div', 'hint px', story.ui.hint));
+      cardEl.appendChild(el('div', 'hint px', mode.kiosk ? story.ui.hintAuto : mode.static ? story.ui.hintStatic : story.ui.hint));
       const bar = el('div', 'count');
       bar.appendChild(el('i'));
       cardEl.appendChild(bar);
+      if (!mode.kiosk) { const f1 = cardEl.querySelector('button.opt'); if (f1) f1.focus({ preventScroll: true }); } // 鍵盤：焦點直接落在第一個選項
       return;
     }
     if (seg.kind === 'tour') {
       if (!c.guess) return;
-      cardEl.hidden = false;
+      cardEl.classList.remove('off');
       cardEl.appendChild(metaRow(seg, extra));
       const answers = answerFloors(ev.floor);
       const pick = choices.get(key);
       floorBtns(cardEl, { answers, pick });
       const l1 = el('p', 'line px');
       l1.appendChild(el('b', '', c.resolvedLabel || story.ui.correct));
-      l1.appendChild(document.createTextNode(` ${answers.map((f) => (f === 'out' ? names.other : f)).join(' ／ ')}`));
       cardEl.appendChild(l1);
       if (c.followUp) {
         const l2 = el('p', 'line px follow');
@@ -189,11 +188,13 @@ export function createDirector({ story, cases, events, numbers, scene, mode, eng
         fillTpl(l2, c.followUp, numbers, extra);
         cardEl.appendChild(l2);
       }
-      if (pick && !answers.includes(pick) && c.whyNot && c.whyNot[pick]) cardEl.appendChild(el('p', 'why px', c.whyNot[pick]));
+      // 猜錯的說明只寫日誌有記載的事實（附 source），沒有記載就用固定模板
+      const wn = pick && !answers.includes(pick) && c.whyNot ? c.whyNot[pick] : null;
+      if (wn) cardEl.appendChild(el('p', 'why px', typeof wn === 'string' ? story.ui.noRecord : wn.text));
       return;
     }
     if (seg.kind === 'card') {
-      cardEl.hidden = false;
+      cardEl.classList.remove('off');
       cardEl.appendChild(metaRow(seg, extra));
       fillTpl(cardEl.appendChild(el('div', 'title px')), c.title, numbers, extra);
       fillTpl(cardEl.appendChild(el('div', 'sub px')), c.subtitle, numbers, extra);
@@ -240,6 +241,8 @@ export function createDirector({ story, cases, events, numbers, scene, mode, eng
     scene.setNarr(ns, true);
     scene.setScoreboardLit(ns.sbLit, true);
     labelsEl.classList.toggle('sb-lit', ns.sbLit);
+    labelsEl.classList.add('narr-on');
+    document.body.dataset.phase = seg.kind;
     labelsEl.classList.toggle('bar-cover', ns.coverBar);
     labelsEl.classList.toggle('panels-closed', !!(ns.split && ns.split.closed));
     const stage = root.parentElement;
@@ -273,7 +276,8 @@ export function createDirector({ story, cases, events, numbers, scene, mode, eng
     offset = lastT - (loc.cycleIndex * plan.cycle + m + 0.001); // 多走一點點，避開浮點誤差落回前一段
     rerender();
   };
-  const segStarts = () => plan.rounds.flatMap((r) => r.segs.map((s) => r.offset + s.start));
+  // 「下一步」的停靠點：鉤子每一句字幕、之後每一段的開頭（靜態與減少動態時也能走完整個敘事）
+  const segStarts = () => plan.rounds.flatMap((r) => r.segs.flatMap((s) => (s.kind === 'hook' ? story.hook.captions.map((c) => r.offset + c.start) : [r.offset + s.start])));
   const markers = () => plan.rounds.flatMap((r) => r.segs.filter((s) => s.kind === 'hook' || s.kind === 'closing' || ((s.kind === 'guess') || (s.kind === 'tour' && s.si === 0 && !cases[s.ci].guess))).map((s) => r.offset + s.start));
   function nextSeg() {
     const loc = locate(plan, lastT - offset);
@@ -301,7 +305,7 @@ export function createDirector({ story, cases, events, numbers, scene, mode, eng
     const ctl = root.querySelector('#ctl');
     ctl.textContent = '';
     if (mode.kiosk) return;
-    const defs = [['pause', story.ui.pause, togglePause], ['prev', story.ui.prev, () => step(-1)], ['next', story.ui.next, () => step(1)], ['replay', story.ui.replay, replay]];
+    const defs = [['step', story.ui.step, nextSeg], ['pause', story.ui.pause, togglePause], ['prev', story.ui.prev, () => step(-1)], ['next', story.ui.next, () => step(1)], ['replay', story.ui.replay, replay]];
     for (const [act, label, fn] of defs) {
       const b = el('button', 'ctlb px', label);
       b.type = 'button';
@@ -311,6 +315,7 @@ export function createDirector({ story, cases, events, numbers, scene, mode, eng
     }
     addEventListener('keydown', (e) => {
       if (e.target && /input|textarea/i.test(e.target.tagName)) return;
+      if (e.ctrlKey || e.altKey || e.metaKey) return; // 修飾鍵（例如切分頁）不當作作答
       if (KEYS[e.key]) guess(KEYS[e.key]);
       else if (e.key === 'Escape') nextSeg();
       else if (e.key === 'ArrowRight') step(1);
@@ -328,7 +333,7 @@ export function createDirector({ story, cases, events, numbers, scene, mode, eng
   return {
     plan, update, guess, step, replay, nextSeg, jumpTo, togglePause,
     state: () => ({ ...state }),
-    texts: () => ({ caption: capEl.textContent, card: cardEl.hidden ? '' : cardEl.textContent }),
+    texts: () => ({ caption: capEl.textContent, card: cardEl.classList.contains('off') ? '' : cardEl.textContent }),
     offset: () => offset,
     tokensOf, plain,
   };

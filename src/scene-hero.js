@@ -678,6 +678,7 @@ export function createHeroScene({ events, numbers, mainCtx, kiosk = false, plate
       else if (lv === 2) dither(3, bx, by, bw, bh);
       if (narr.flash[i]) r(46, PLATE_Y[i], 2, 15, 14);
     });
+    if (!sbLit) r(sbRect.x, sbRect.y, sbRect.w, sbRect.h, 0); // 鉤子與案件期間計分板全暗（含 1F 長條）
     for (const g of numRegs) if (!isNumLit(g.key)) dither(3, g.x - 1, g.y - 1, g.w + 2, g.h + 2);
     if (narr.coverBar) { r(0, kiosk ? 235 : 250, layoutInfo.legendStart - 2, H - (kiosk ? 235 : 250), 0); }
   }
