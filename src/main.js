@@ -23,8 +23,9 @@ async function boot() {
   const canvas = document.getElementById('c');
   const stage = document.getElementById('stage');
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  const scene = createHeroScene({ events, numbers, mainCtx: ctx });
-  mountLabels(document.getElementById('labels'), scene.labels);
+  const scene = createHeroScene({ events, numbers, mainCtx: ctx, kiosk: mode.kiosk });
+  const labelsEl = document.getElementById('labels');
+  mountLabels(labelsEl, scene.labels);
   mountPanel(document.getElementById('panel'), scene, numbers);
 
   // 桌面與投影：整數倍縮放；手機：美術可非整數縮放（只有圖形，文字是 DOM）
@@ -60,6 +61,10 @@ async function boot() {
     feed: (dt) => engine.feed(dt),
     ticks: () => engine.ticks,
     scoreboard: () => ({ ...scene.scoreboard }),
+    layout: () => scene.layout(),
+    setScoreboardLit: (on) => { scene.setScoreboardLit(on); labelsEl.classList.toggle('sb-lit', !!on); },
+    scoreboardLit: () => scene.scoreboardLit(),
+    setStandby: (on) => scene.setStandby(on),
     misjudge: () => ({ ...scene.misjudge }),
   };
 }

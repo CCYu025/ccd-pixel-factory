@@ -9,16 +9,25 @@ export const H = 270;
 export const FOCUS = { x: 238, y: 47 };
 
 const FL = { F1: { t: 20, f: 73 }, B1: { t: 86, f: 131 }, B2: { t: 136, f: 181 }, B3: { t: 186, f: 231 } };
-const CAR_Y = [48, 106, 156, 206];
+const CAR_Y = [44, 102, 152, 202]; // 車廂高 30，停在樓層地板上
+const KIOSK_SCALE = 1.5; // kiosk：所有疊層文字的放大倍率（與 style.css 的 --k 由標籤帶入，單一來源）
 
-// ---------- 精靈（小人 12 寬 × 14 高） ----------
+// ---------- 精靈：偵查員（主角）16 寬 × 24 高 ----------
 const SCOUT = [
-  '....oooo....', '...oHHhho...', '..ohhhhhho..', '...osssso...', '...osseso...', '...osssso...', '...ooJJoo...',
-  '..oJjjjjjo..', '..oJjjjjjo..', '..osjjjjso..', '...ojjjjo...', '...ojoojo...', '..obbo.obbo.', '..oooo.oooo.',
+  '.....oooooo.....', '....oHHHHHHo....', '...oHHHHHHHHo...', '..ohhhhhhhhhho..', '..oooooooooooo..',
+  '...osssssssso...', '...osesssseso...', '...osssssssso...', '....osssssso....', '.....oooooo.....',
+  '...ooJJJJJJoo...', '..oJJJJJJJJJJo..', '.oJjjjjjjjjjjJo.', '.oJjjjjjjjjjjJo.', '.osjjjjjjjjjjso.',
+  '.osjjjjjjjjjjso.', '..ojjjjjjjjjjo..', '..ojjjjjjjjjjo..', '...ojjjjjjjjo...', '...ojjjoojjjo...',
+  '...ojjjoojjjo...', '...ojjjoojjjo...', '..obbbboobbbbo..', '..oooooooooooo..',
 ];
 const SCOUTP = { o: 0, H: 14, h: 13, s: 11, e: 0, J: 21, j: 22, b: 8 };
-const TECH_A = SCOUT.slice(0, 11).concat(['...ojoojo...', '..obbo.obbo.', '..oooo.oooo.']);
-const TECH_B = SCOUT.slice(0, 11).concat(['....ojjo....', '...obbbbo...', '...oooooo...']);
+// ---------- 精靈：1F 技術員（12 寬 × 14 高） ----------
+const TECH_BASE = [
+  '....oooo....', '...oHHhho...', '..ohhhhhho..', '...osssso...', '...osseso...', '...osssso...', '...ooJJoo...',
+  '..oJjjjjjo..', '..oJjjjjjo..', '..osjjjjso..', '...ojjjjo...',
+];
+const TECH_A = TECH_BASE.concat(['...ojoojo...', '..obbo.obbo.', '..oooo.oooo.']);
+const TECH_B = TECH_BASE.concat(['....ojjo....', '...obbbbo...', '...oooooo...']);
 const TECHP = { o: 0, H: 6, h: 5, s: 11, e: 0, J: 14, j: 13, b: 8 };
 const pad = (row) => ('.' + row).padEnd(12, '.');
 const ANN_A = ['..oooo....', '.orrrro...', 'orrrrrro..', 'osssrrro..', 'oesssrro..', '.osssso...', '..oTTo....', '.oTTTTTo..', 'oaaTTTTTo.', '.ooTTTTTo.', '...oppppo.', '.opppppo..', '.oo..oo...'].map(pad);
@@ -30,8 +39,10 @@ const ANNP = { o: 0, r: 8, s: 11, e: 0, T: 21, a: 11, p: 3 };
 const RAIL_PARTS = 9;
 export const railX = (t, i) => 118 + Math.floor((t * 26 + i * 10) % 88);
 const CYCLE = 6.4;
+// 待機唯一的動線（零件：震動盤 → 直振 → 玻璃轉盤 → 良品箱）所在範圍；範圍外的像素在待機時不得變動
+export const MAIN_LINE = { x: 76, y: 20, w: 270, h: 56 };
 
-export function createHeroScene({ events, numbers, mainCtx }) {
+export function createHeroScene({ events, numbers, mainCtx, kiosk = false }) {
   const bgC = document.createElement('canvas');
   bgC.width = W;
   bgC.height = H;
@@ -39,9 +50,28 @@ export function createHeroScene({ events, numbers, mainCtx }) {
   const pen = createPen(W, H, bg);
   const { r, p, dz, ell, ellD, spr, tiny, dashed, glowStatic, glowList } = pen;
 
+  const KS = kiosk ? KIOSK_SCALE : 1;
+  // 中文像素字的實際字寬不是整數 11，一律量測，不用寫死的寬度推算（D1–D30 疊字的根因）
+  const mctx = document.createElement('canvas').getContext('2d');
+  mctx.font = '11px "Cubic 11", sans-serif';
+  const tw = (text) => Math.ceil(mctx.measureText(text).width * KS);
+
   const labels = [];
   const shown = [];
-  const lbl = (text, x, y, c = 7, kind = 'px') => labels.push({ text, x, y, c, kind });
+  const lbl = (text, x, y, c = 7, kind = 'px', group = '') => labels.push({ text, x, y, c, kind, group, k: KS });
+  // 琥珀色只准畫在「實測」數字上：登記每一個實心七段字的範圍，verify 逐像素比對
+  const amberRects = [];
+  const segRect = (x, y, w, h = 15) => ({ x, y, w, h });
+  // 畫在 Canvas 上的文字與數字範圍：DOM 疊層文字不得壓到它們（verify 的 L1-11 逐一比對）
+  const inkRects = [];
+  // 計分板：待機時低亮度，鉤子結束後才點亮（敘事層呼叫 setScoreboardLit）
+  let sbLit = false;
+  let lastT = null;
+  let standby = true; // 待機：只保留一條動線（零件流過玻璃轉盤）；敘事層可關掉
+  const sbRect = { x: 0, y: 0, w: 0, h: 0 };
+  const sbLive = { x: 0, y: 0 };
+  const cabinets = [];
+  const layoutInfo = { thesisEnd: 0, legendStart: 0 };
 
   // ----- 數字：一律由資料取值並登記（tier、source 隨行） -----
   const record = (key, value, tier, source, suffix = '') => {
@@ -63,24 +93,38 @@ export function createHeroScene({ events, numbers, mainCtx }) {
   const dRange = `D${dMin}-D${dMax}`;
 
   // 數字繪製：solid＝實心、hollow＝描邊、mock＝灰階虛線
-  const segNum = (item, x, y, col = 12) => {
+  // 色彩角色：實測（solid）＝實心琥珀；日誌（hollow）＝淺鋼灰描邊；示意（mock）＝灰階虛線
+  const segNum = (item, x, y, small = false) => {
     const text = String(item.value) + item.suffix;
+    const hh = small ? 9 : 15;
     if (item.tier === 'mock') {
       const w = pen.segText(text, x, y, 'hollow', 4, null);
       dashed(x - 2, y - 2, w + 1, 19, 4);
+      inkRects.push({ x, y, w: w - 3, h: hh });
       return w;
     }
-    return pen.segText(text, x, y, item.tier, col, item.tier === 'solid' ? 8 : null);
+    if (item.tier === 'solid') {
+      const w = pen.segText(text, x, y, 'solid', 12, 8, small);
+      amberRects.push(segRect(x, y, w, hh));
+      inkRects.push({ x, y, w: w - 3, h: hh });
+      return w;
+    }
+    const wh = pen.segText(text, x, y, 'hollow', 6, null);
+    inkRects.push({ x, y, w: wh - 3, h: hh });
+    return wh;
   };
   const sample = (mode, x, y) => {
-    if (mode === 'solid') { r(x, y, 9, 15, 12); r(x, y, 9, 1, 14); r(x, y, 1, 15, 14); }
-    else if (mode === 'hollow') { r(x, y, 9, 15, 12); r(x + 3, y + 3, 3, 9, 0); }
+    if (mode === 'solid') { r(x, y, 9, 15, 12); r(x, y, 9, 1, 14); r(x, y, 1, 15, 14); amberRects.push(segRect(x, y, 9)); }
+    else if (mode === 'hollow') { r(x, y, 9, 15, 6); r(x + 3, y + 3, 3, 9, 0); }
     else dashed(x, y, 10, 15, 4);
   };
-  const plate = (text, x, y, acc) => {
-    const w = 46;
-    r(x, y, w, 15, 0); r(x, y, 2, 15, acc); r(x + 2, y + 14, w - 2, 1, acc === 13 ? 12 : 3);
-    lbl(text, x + 5, y + 2, 7, 'px');
+  // 樓層名牌：kiosk 只留樓層代號（大字），名稱在桌面版
+  const plate = (code, name, x, y, acc) => {
+    const text = kiosk ? code : `${code} ${name}`;
+    const w = tw(text) + 6;
+    const h = kiosk ? 19 : 15;
+    r(x, y, w, h, 0); r(x, y, 2, h, acc); r(x + 2, y + h - 1, w - 2, 1, 3);
+    lbl(text, x + 5, y + (kiosk ? 1 : 2), 7, 'px');
   };
 
   // ============================================================
@@ -125,7 +169,7 @@ export function createHeroScene({ events, numbers, mainCtx }) {
     for (let x = 286; x < 310; x += 4) { r(x, 74, 2, 1, 14); r(x + 2, 74, 2, 1, 0); }
     // 速度看板（日誌記載＝空心）
     r(122, 21, 90, 18, 0); r(123, 22, 88, 16, 1); r(122, 21, 90, 1, 3);
-    segNum(fromData('speed.after'), 124, 22, 12);
+    segNum(fromData('speed.after'), 124, 22);
     tiny('PCS', 192, 24, 5); tiny('/MIN', 192, 30, 5);
     // 料倉
     r(90, 24, 21, 12, 0); r(91, 25, 19, 10, 4); r(91, 25, 1, 10, 5); r(108, 25, 2, 10, 3); dz(92, 26, 15, 2, 6, 2);
@@ -240,28 +284,31 @@ export function createHeroScene({ events, numbers, mainCtx }) {
     r(166, 179, 6, 2, 3);
     // 桌、檯燈、筆電
     r(196, 167, 44, 2, 0); r(196, 168, 44, 1, 10); r(197, 169, 42, 1, 9); r(198, 170, 2, 11, 9); r(236, 170, 2, 11, 9); r(198, 170, 1, 11, 0); r(236, 170, 1, 11, 0);
-    r(232, 153, 1, 14, 4); r(228, 151, 7, 3, 0); r(229, 151, 5, 2, 12);
-    for (let j = 154; j < 167; j += 1) { const hw = 1 + Math.floor((j - 154) * 0.5); dz(231 - hw, j, hw * 2 + 1, 1, 12, 4); }
+    r(232, 153, 1, 14, 4); r(228, 151, 7, 3, 0); r(229, 151, 5, 2, 14);
+    for (let j = 154; j < 167; j += 1) { const hw = 1 + Math.floor((j - 154) * 0.5); dz(231 - hw, j, hw * 2 + 1, 1, 10, 4); }
     r(200, 161, 11, 6, 0); r(201, 162, 9, 4, 21); dz(201, 162, 9, 4, 22, 2); r(199, 166, 13, 1, 4);
     r(224, 170, 10, 2, 3); r(232, 161, 2, 11, 3); r(226, 172, 2, 9, 0);
     // 資料集張數看板（實測＝實心）
     r(244, 140, 42, 21, 0); r(245, 141, 40, 19, 1); r(244, 140, 42, 1, 3);
-    segNum(fromData('dataset.ok'), 246, 143, 12);
+    segNum(fromData('dataset.ok'), 246, 143);
     tiny('OK', 271, 145, 5); tiny('IMG', 270, 152, 5);
     // 收件盤
     r(287, 157, 21, 6, 0); r(288, 158, 19, 4, 9); r(288, 158, 19, 1, 10); for (let k = 0; k < 7; k += 1) { p(290 + k * 2, 157, 6); p(291 + k * 2, 157, 5); }
     r(286, 163, 23, 2, 10); r(287, 165, 2, 16, 9); r(305, 165, 2, 16, 9);
-    // 資料櫃：每個模型的缺陷類別數（實測）
-    const cabC = [22, 19, 12, 13, 23];
+    // 資料櫃：每個模型的缺陷類別數（實測）。五個櫃子各自分開（櫃距 3px），數字畫在各櫃的門上，
+    // 不會連成一個五位數；上方加「類別」標籤，說明每個數字是該櫃的類別數。
+    const cabC = [22, 21, 23, 10, 19];
+    const CAB_W = 9, CAB_GAP = 5, CAB_X = 309;
     for (let i = 0; i < cabC.length; i += 1) {
-      const x = 310 + i * 10;
+      const x = CAB_X + i * (CAB_W + CAB_GAP);
       const item = fromData(`cls.${i}`);
-      r(x, 158, 10, 24, 0); r(x + 1, 159, 8, 22, cabC[i]); r(x + 1, 159, 1, 22, 6); dz(x + 6, 160, 3, 20, 0, 1);
-      for (let k = 0; k < 4; k += 1) { r(x + 1, 163 + k * 5, 8, 1, 0); p(x + 4, 165 + k * 5, 7); }
-      segNum(item, x, 141, 12); // 實測＝實心琥珀七段字
+      r(x, 158, CAB_W, 24, 0); r(x + 1, 159, CAB_W - 2, 22, cabC[i]); r(x + 1, 159, 1, 22, 6);
+      r(x + 1, 162, CAB_W - 2, 13, 0); // 櫃門（深色面板，小七段字畫在上面）
+      segNum(item, x + 2, 164, true); // 實測＝實心琥珀七段字（縮小）
+      p(x + CAB_W - 2, 178, 5); p(x + CAB_W - 2, 179, 5);
+      cabinets.push({ x, w: CAB_W });
     }
-    // 書架
-    [12, 22, 19, 16, 13, 6, 23, 20].forEach((c, i) => { r(330 + i * 6, 178, 5, 3, c); r(330 + i * 6, 178, 5, 1, 7); });
+    lbl('類別', CAB_X, 158 - Math.round(12 * KS), 5, 'px');
 
     // ===== B3 模型 =====
     glowStatic(210, 206, 48, 22, 4, [1, 2]);
@@ -273,18 +320,18 @@ export function createHeroScene({ events, numbers, mainCtx }) {
     [170, 196, 222].forEach((x) => {
       r(x, 192, 24, 40, 0); r(x + 1, 193, 22, 38, 2); r(x + 1, 193, 1, 38, 3); r(x + 1, 193, 22, 1, 3);
       for (let y = 197; y < 227; y += 5) { r(x + 3, y, 18, 3, 1); r(x + 3, y, 18, 1, 0); }
-      dz(x + 3, 227, 18, 3, 3, 2); r(x + 6, 187, 1, 5, 22); r(x + 15, 187, 1, 5, 12);
+      dz(x + 3, 227, 18, 3, 3, 2); r(x + 6, 187, 1, 5, 22); r(x + 15, 187, 1, 5, 10);
     });
     // 訓練監視器（損失曲線無出處＝示意虛線框）
     r(258, 195, 62, 24, 0); r(259, 196, 60, 22, 3); r(260, 197, 58, 18, 17); dz(260, 197, 58, 18, 0, 1); tiny('TRAIN', 262, 199, 19);
     for (let x = 0; x < 52; x += 1) { const y = Math.round(203 + 10 * (1 - Math.exp(-x / 12))); p(263 + x, y, 20); if (x % 2) p(263 + x, y + 1, 19); }
     r(285, 219, 8, 4, 0); r(286, 219, 6, 3, 3);
     dashed(256, 193, 66, 28, 4);
-    lbl('示意', 262, 222, 5, 'px');
+    lbl('示意', 262, kiosk ? 214 : 222, 5, 'px');
     // 紀錄保險庫（日誌記載＝空心）
     r(330, 193, 52, 36, 0); r(331, 194, 50, 34, 3); r(331, 194, 50, 1, 4); r(331, 194, 1, 34, 4);
     r(334, 196, 44, 19, 0);
-    segNum(fromData('records.optimize'), 335, 198, 12);
+    segNum(fromData('records.optimize'), 335, 198);
     tiny('LOG', 360, 200, 5); tiny('REC', 360, 207, 5); tiny(dRange, 335, 223, 4);
     const bw = [19, 13, 8], bc = [22, 23, 13];
     let bx2 = 335;
@@ -301,60 +348,97 @@ export function createHeroScene({ events, numbers, mainCtx }) {
     r(21, 19, 1, 30, 3);
 
     // ===== 樓層名牌（1F 橘、B1 綠、B2 紫、B3 藍） =====
-    plate('1F 送料', 46, 23, 13);
-    plate('B1 成像', 46, 88, 20);
-    plate('B2 資料', 46, 138, 23);
-    plate('B3 模型', 46, 188, 22);
+    plate('1F', '送料', 46, 23, 13);
+    plate('B1', '成像', 46, 88, 20);
+    plate('B2', '資料', 46, 138, 23);
+    plate('B3', '模型', 46, 188, 22);
 
-    // ===== 計分板：窄、暗，不搶焦點（日誌歸類＝空心） =====
-    const sx = 386, sy = 3, sw = 92, sh = 174;
+    // ===== 計分板：窄、暗，待機低亮度（日誌歸類＝空心；琥珀色不用在框線與長條） =====
+    const PAD = kiosk ? 4 : 5;
+    const sw = kiosk ? 96 : 92, sh = kiosk ? 178 : 174, sx = W - 2 - sw, sy = 3;
+    Object.assign(sbRect, { x: sx + 3, y: sy + 3, w: sw - 6, h: sh - 6 });
+    Object.assign(sbLive, { x: sx + sw - 6, y: sy + 5 });
     r(sx - 1, sy - 1, sw + 2, sh + 2, 8); r(sx, sy, sw, sh, 0); r(sx + 1, sy + 1, sw - 2, sh - 2, 3); r(sx + 1, sy + 1, sw - 2, 1, 4); r(sx + 1, sy + 1, 1, sh - 2, 4);
     r(sx + 3, sy + 3, sw - 6, sh - 6, 0);
     for (let y = sy + 4; y < sy + sh - 3; y += 2) r(sx + 3, y, sw - 6, 1, 1);
     for (const [xx, yy] of [[sx + 2, sy + 2], [sx + sw - 3, sy + 2], [sx + 2, sy + sh - 3], [sx + sw - 3, sy + sh - 3]]) p(xx, yy, 5);
-    r(sx + 30, sy + sh, 4, 6, 0); r(sx + 60, sy + sh, 4, 6, 0);
-    lbl('根因計分板', sx + 5, sy + 5, 6, 'px');
-    r(sx + 5, sy + 21, 52, 15, 12); r(sx + 6, sy + 22, 50, 13, 0);
-    lbl('日誌歸類', sx + 9, sy + 24, 12, 'px');
-    tiny(dRange, sx + 62, sy + 26, 13);
+    r(sx + 30, sy + sh, 4, kiosk ? 3 : 6, 0); r(sx + 60, sy + sh, 4, kiosk ? 3 : 6, 0);
+    lbl(kiosk ? '計分板' : '根因計分板', sx + PAD, sy + (kiosk ? 4 : 5), 6, 'px', 'sb');
+    const frameW = tw('日誌歸類') + 8, frameH = kiosk ? 19 : 15, frameY = sy + (kiosk ? 23 : 21);
+    r(sx + PAD, frameY, frameW, frameH, 4); r(sx + PAD + 1, frameY + 1, frameW - 2, frameH - 2, 0);
+    lbl('日誌歸類', sx + PAD + 4, frameY + (kiosk ? 0 : 3), 6, 'px', 'sb');
+    if (!kiosk) inkRects.push({ x: sx + PAD + frameW + 5, y: sy + 26, w: tiny(dRange, sx + PAD + frameW + 5, sy + 26, 13) - 1, h: 5 });
     const rowDefs = [
-      ['1F', sb.counts['1F'], 1],
-      ['B1', sb.counts.B1, 1],
-      ['B2+B3', sb.dataModel, 0],
-      ['其他', sb.counts.other, 0],
-      ['不明', sb.counts.unknown, 0],
+      ['1F', sb.counts['1F'], 13],
+      ['B1', sb.counts.B1, 19],
+      ['B2+B3', sb.dataModel, 4],
+      ['其他', sb.counts.other, 4],
+      ['不明', sb.counts.unknown, 4],
     ];
     const rowKeys = ['1F', 'B1', 'dataModel', 'other', 'unknown'];
     const maxV = Math.max(1, ...rowDefs.map((d) => d[1]));
-    rowDefs.forEach(([lab, v, hi], i) => {
-      const y = sy + 40 + i * 16;
-      lbl(lab, sx + 5, y + 2, hi ? 7 : 5, 'px');
-      const bwid = Math.round((v / maxV) * 21);
-      r(sx + 39, y + 2, 21, 12, 8);
-      r(sx + 39, y + 2, bwid, 12, hi ? 12 : 10);
-      if (bwid > 0) r(sx + 39, y + 2, bwid, 1, hi ? 14 : 11);
-      segNum(computed(`score.${rowKeys[i]}`, v), sx + 63, y, hi ? 12 : 13);
+    const LW = Math.max(...rowDefs.map((d) => tw(d[0])));
+    const barX = sx + PAD + LW + 3;
+    const numRight = sx + sw - PAD;
+    const rowH = kiosk ? 18 : 16, row0 = sy + (kiosk ? 46 : 40);
+    const visW = (n) => String(n).length * 12 - 3;
+    rowDefs.forEach(([lab, v, col], i) => {
+      const y = row0 + i * rowH;
+      lbl(lab, sx + PAD, y + (kiosk ? -1 : 2), col === 4 ? 5 : 7, 'px', 'sb');
+      const item = computed(`score.${rowKeys[i]}`, v);
+      const numX = numRight - visW(v);
+      const barW = Math.max(4, sx + sw - PAD - visW(maxV) - 3 - barX);
+      const bwid = Math.round((v / maxV) * barW);
+      r(barX, y + 2, barW, 12, 8);
+      r(barX, y + 2, bwid, 12, col);
+      if (bwid > 0) r(barX, y + 2, bwid, 1, 11);
+      segNum(item, numX, y);
     });
-    r(sx + 5, sy + 121, sw - 10, 1, 8);
-    const w27 = segNum(computed('score.total', sb.total), sx + 5, sy + 125, 12);
-    lbl('件異常中，', sx + 5 + w27, sy + 127, 6, 'px');
-    lbl('1F+B1 佔', sx + 5, sy + 145, 6, 'px');
-    segNum(computed('score.hardwarePct', sb.hardwarePct, '%'), sx + 5, sy + 156, 12);
+    r(sx + PAD, row0 + rowH * 5 + 1, sw - PAD * 2, 1, 8);
+    if (kiosk) {
+      const ty = sy + 139;
+      const w27 = segNum(computed('score.total', sb.total), sx + PAD, ty);
+      lbl('件異常', sx + PAD + w27 + 2, ty - 1, 6, 'px', 'sb');
+      const hy = sy + 158;
+      lbl('1F+B1', sx + PAD, hy - 1, 6, 'px', 'sb');
+      const pct = computed('score.hardwarePct', sb.hardwarePct, '%');
+      segNum(pct, numRight - visW(`${pct.value}%`), hy);
+    } else {
+      const w27 = segNum(computed('score.total', sb.total), sx + PAD, sy + 125);
+      lbl('件異常中，', sx + PAD + w27, sy + 127, 6, 'px', 'sb');
+      lbl('1F+B1 佔', sx + PAD, sy + 143, 6, 'px', 'sb');
+      segNum(computed('score.hardwarePct', sb.hardwarePct, '%'), sx + PAD, sy + 156);
+    }
 
-    // ===== 底欄：論點 2＋三級圖例 =====
-    r(0, 248, W, 22, 0); r(0, 248, W, 1, 12); r(0, 249, W, 1, 8);
+    // ===== 底欄：論點 2＋三級圖例（寬度一律量測；kiosk 加高成兩列，字加大 1.5 倍） =====
+    const barY = kiosk ? 233 : 248;
+    r(0, barY, W, H - barY, 0); r(0, barY, W, 1, 4); r(0, barY + 1, W, 1, 8);
+    const rowA = kiosk ? 236 : 252; // 論點列的數字 y
+    const textDy = kiosk ? -2 : 2;  // 文字相對數字的 y 偏移
     let x = 8;
-    x += segNum(computed('thesis.misjudge', mj.total), x, 252, 12) + 1;
-    lbl('件誤判，', x, 254, 7, 'px'); x += 44 + 2;
-    x += segNum(computed('thesis.viaData', mj.viaData), x, 252, 12) + 1;
-    lbl('件靠修補資料重訓，', x, 254, 7, 'px'); x += 99 + 2;
-    x += segNum(computed('thesis.viaFeed', mj.viaFeed), x, 252, 12) + 1;
-    lbl('件根因在送料', x, 254, 7, 'px'); x += 66;
-    tiny(dRange, x + 4, 258, 4);
-    let lx = 346;
-    sample('solid', lx, 252); lx += 13; lbl('實測', lx, 254, 6, 'px'); lx += 22 + 6;
-    sample('hollow', lx, 252); lx += 13; lbl('日誌', lx, 254, 6, 'px'); lx += 22 + 6;
-    sample('mock', lx, 252); lx += 13; lbl('示意', lx, 254, 6, 'px');
+    const piece = (key, value, tail) => {
+      x += segNum(computed(key, value), x, rowA) + 1;
+      lbl(tail, x, rowA + textDy, 7, 'px', 'bar');
+      x += tw(tail) + 2;
+    };
+    piece('thesis.misjudge', mj.total, '件誤判，');
+    piece('thesis.viaData', mj.viaData, '件靠修補資料重訓，');
+    piece('thesis.viaFeed', mj.viaFeed, '件根因在送料');
+    const dTagX = x + 2;
+    const tagW = tiny(dRange, dTagX, rowA + 6, 4) - 1;
+    inkRects.push({ x: dTagX, y: rowA + 6, w: tagW, h: 5 });
+    const thesisEnd = dTagX + tagW;
+    const legend = [['solid', '實測'], ['hollow', '日誌'], ['mock', '示意']];
+    const legendW = legend.reduce((a, [, t]) => a + 13 + tw(t) + 6, 0) - 6;
+    let lx = kiosk ? 8 : W - 6 - legendW;
+    const rowB = kiosk ? 254 : rowA;
+    legend.forEach(([mode, t], i) => {
+      sample(mode, lx, rowB); lx += 13;
+      lbl(t, lx, rowB + (kiosk ? -2 : 2), 6, 'px', 'bar');
+      lx += tw(t) + (i < legend.length - 1 ? 6 : 0);
+    });
+    layoutInfo.thesisEnd = thesisEnd;
+    layoutInfo.legendStart = kiosk ? 8 : W - 6 - legendW;
     return pen.glowList;
   }
 
@@ -368,6 +452,7 @@ export function createHeroScene({ events, numbers, mainCtx }) {
   };
 
   function carPos(t) {
+    if (standby) return { y: CAR_Y[1], open: true, fl: 1 }; // 待機：電梯停在中段，門開著，偵查員站在車廂裡
     const seq = [0, 1, 2, 3, 2, 1], dwell = 1.6, trav = 0.9, seg1 = dwell + trav, cyc = seq.length * seg1;
     const ph = (t + 3.8) % cyc, i = Math.floor(ph / seg1), q = ph - i * seg1;
     const a = seq[i], b = seq[(i + 1) % seq.length];
@@ -378,11 +463,11 @@ export function createHeroScene({ events, numbers, mainCtx }) {
   function drawCar(t) {
     const c = carPos(t), y = c.y;
     r(21, 19, 1, y - 21, 4); r(19, y - 3, 6, 3, 0); r(20, y - 2, 4, 1, 4);
-    r(9, y, 26, 26, 0); r(10, y + 1, 24, 24, 9); dz(10, y + 1, 24, 10, 10, 2); r(10, y + 1, 24, 1, 3); r(17, y + 2, 10, 1, 14); dz(12, y + 3, 20, 4, 11, 4);
-    r(10, y + 23, 24, 2, 4); r(10, y + 23, 24, 1, 5);
-    spr(16, y + 10, SCOUT, SCOUTP);
-    if (c.open) { r(10, y + 1, 3, 23, 0); for (let k = 0; k < 3; k += 1) r(10 + k, y + 1, 1, 23, k & 1 ? 4 : 5); }
-    else { for (let x = 11; x < 34; x += 3) r(x, y + 1, 1, 23, 5); r(10, y + 12, 24, 1, 4); }
+    r(9, y, 26, 30, 0); r(10, y + 1, 24, 28, 9); dz(10, y + 1, 24, 12, 10, 2); r(10, y + 1, 24, 1, 3); r(17, y + 2, 10, 1, 14); dz(12, y + 3, 20, 4, 11, 4);
+    r(10, y + 27, 24, 2, 4); r(10, y + 27, 24, 1, 5);
+    spr(15, y + 3, SCOUT, SCOUTP);
+    if (c.open) { r(10, y + 1, 3, 27, 0); for (let k = 0; k < 3; k += 1) r(10 + k, y + 1, 1, 27, k & 1 ? 4 : 5); }
+    else { for (let x = 11; x < 34; x += 3) r(x, y + 1, 1, 27, 5); r(10, y + 14, 24, 1, 4); }
     [FL.F1, FL.B1, FL.B2, FL.B3].forEach((f, i) => { const lit = c.fl === i; r(40, f.t + 4, 4, 4, 0); r(41, f.t + 5, 2, 2, lit ? 14 : 3); });
   }
 
@@ -390,12 +475,13 @@ export function createHeroScene({ events, numbers, mainCtx }) {
     const G = mainCtx;
     pen.setTarget(G);
     G.drawImage(bgC, 0, 0);
+    lastT = t;
     const fr = Math.floor(t * 12);
     const cycN = Math.floor(t / CYCLE), ph = t % CYCLE;
     // --- 1F 頂上指示燈：待機＝緩慢的琥珀閃爍（紅色只留給案件）
     const on = (Math.floor(t * 1.25) % 2) === 0;
     r(296, 22, 9, 2, 0); r(297, 22, 7, 1, 4);
-    if (on) { r(297, 24, 7, 3, 12); r(298, 24, 2, 1, 14); alarmPts.forEach(([ax, ay]) => p(ax, ay, 9)); }
+    if (on && !standby) { r(297, 24, 7, 3, 14); r(298, 24, 2, 1, 7); alarmPts.forEach(([ax, ay]) => p(ax, ay, 9)); }
     else { r(297, 24, 7, 3, 10); p(298, 24, 11); }
     r(296, 27, 9, 1, 0);
     // --- 震動盤上的螺旋零件
@@ -416,8 +502,8 @@ export function createHeroScene({ events, numbers, mainCtx }) {
     const flash = (fr % 6) < 2;
     if (flash) pen.ellD(tx, ty + 1, 14, 3, 20, 2);
     for (let i = 0; i < 12; i += 1) { const a = t * 0.9 + i * 0.52; part(Math.round(tx + Math.cos(a) * 24) - 1, Math.round(ty + Math.sin(a) * 4) - 1); }
-    // 不良品：沿前緣走 → 氣閥吹進 NG 箱 → 管線掉到 B2 → 被重標
-    if (ph < 2.2) {
+    // 不良品：沿前緣走 → 氣閥吹進 NG 箱 → 管線掉到 B2 → 被重標（案件才演；待機不演）
+    if (standby) { /* 待機只留一條動線 */ } else if (ph < 2.2) {
       const aa = Math.PI - (ph / 2.2) * Math.PI;
       part(Math.round(tx + Math.cos(aa) * 24) - 1, Math.round(ty + Math.sin(aa) * 4) - 1, true);
     } else if (ph < 2.75) {
@@ -427,41 +513,43 @@ export function createHeroScene({ events, numbers, mainCtx }) {
       const q = (ph - 2.75) / 1.8;
       part(296, Math.round(74 + q * 82), true);
     }
-    if (ph > 2.15 && ph < 2.6) {
+    if (!standby && ph > 2.15 && ph < 2.6) {
       const s = Math.floor((ph - 2.15) * 12);
       ellD(263 - s, 43, 3 + s, 2 + (s >> 1), 7, 2); ellD(263 - s, 43, 2 + s, 1, 6, 1);
     }
     // 滑往 OK 箱的良品
     { const q = (t * 0.8) % 1; part(Math.round(270 + q * 48), Math.round(49 + q * 7)); }
     // --- 1F 技術員走動
-    {
+    if (standby) {
+      spr(150, 60, TECH_A, TECHP);
+    } else {
       const per = 9, ph2 = t % per, dir = ph2 < per / 2;
       const q = dir ? ph2 / (per / 2) : 1 - (ph2 - per / 2) / (per / 2);
       const x = Math.round(122 + q * 62);
       spr(x, 60, (Math.floor(t * 6) & 1) ? TECH_A : TECH_B, TECHP, !dir);
     }
     // --- 光錐裡的塵埃
-    for (let i = 0; i < 8; i += 1) { const lx = i < 4 ? 100 : 240; p(lx - 6 + ((i * 7 + Math.floor(t * 3)) % 13), 30 + ((i * 11 + Math.floor(t * 5)) % 38), 5); }
+    for (let i = 0; !standby && i < 8; i += 1) { const lx = i < 4 ? 100 : 240; p(lx - 6 + ((i * 7 + Math.floor(t * 3)) % 13), 30 + ((i * 11 + Math.floor(t * 5)) % 38), 5); }
     // --- B1：相機光束、LED、監視格（待機＝全綠，只有一格心跳）
     [222, 238, 254].forEach((cx, i) => {
-      const ph3 = (fr + i) & 1;
+      const ph3 = standby ? 0 : (fr + i) & 1;
       for (let y = 78; y < 93; y += 1) { dz(cx - 2, y, 5, 1, 19, 1, ph3); dz(cx, y, 1, 1, 20, 2, ph3); }
-      p(cx + 2, 104, ((fr >> 1) + i) % 3 ? 20 : 18);
-      if (flash) { r(cx - 4, 95, 9, 1, 14); p(cx - 5, 95, 12); p(cx + 5, 95, 12); }
+      p(cx + 2, 104, standby || ((fr >> 1) + i) % 3 ? 20 : 18);
+      if (flash && !standby) { r(cx - 4, 95, 9, 1, 14); p(cx - 5, 95, 10); p(cx + 5, 95, 10); }
     });
-    for (let y = 54; y < 74; y += 1) dz(229, y, 19, 1, flash ? 20 : 19, 4, fr & 1);
-    {
+    for (let y = 54; y < 74; y += 1) dz(229, y, 19, 1, flash ? 20 : 19, 4, standby ? 0 : fr & 1);
+    if (!standby) {
       const cc = numbers['grid.cams.cols'].value, cr = numbers['grid.cams.rows'].value;
       const hb = Math.floor(t * 2) % (cc * cr);
       const x = 63 + (hb % cc) * 12, y = 106 + Math.floor(hb / cc) * 7;
       r(x, y, 10, 5, 20); p(x + 4, y + 2, 7); p(x + 5, y + 2, 7);
     }
-    for (let x = 158; x < 206; x += 1) if (((x + fr) % 4) < 2) p(x, 115, 20);
+    for (let x = 158; x < 206; x += 1) if (((x + (standby ? 0 : fr)) % 4) < 2) p(x, 115, 20);
     // --- B2：標注格（示意）。一格被判 NG 後，由標注員重標回綠
     {
       const n = numbers['grid.cells'].value;
       const redIdx = (cycN * 7 + 3) % (n * n);
-      const redOn = ph >= 4.55 && ph < 6.0;
+      const redOn = !standby && ph >= 4.55 && ph < 6.0;
       for (let j = 0; j < n; j += 1) {
         for (let i = 0; i < n; i += 1) {
           const id = j * n + i, x = 153 + i * 4, y = 144 + j * 4;
@@ -470,16 +558,16 @@ export function createHeroScene({ events, numbers, mainCtx }) {
           r(x, y, 3, 3, c); if (c === 20) p(x, y, 7);
         }
       }
-      spr(214, 158, (fr & 2) ? ANN_A : ANN_B, ANNP);
+      spr(214, 158, !standby && (fr & 2) ? ANN_A : ANN_B, ANNP);
     }
     // --- B3：燈依序點亮、機櫃 LED、訓練進度
     {
       const steps = numbers['sop.steps'].value;
-      const k = Math.floor(t / 0.55) % (steps + 2);
+      const k = standby ? steps : Math.floor(t / 0.55) % (steps + 2);
       for (let i = 0; i < steps; i += 1) {
         const x = 62 + i * 12, y = 209;
         const st = i < k ? 2 : i === k ? 1 : 0;
-        const c = st === 2 ? 20 : st === 1 ? ((fr & 2) ? 14 : 12) : 17;
+        const c = st === 2 ? 20 : st === 1 ? ((fr & 2) ? 14 : 10) : 17;
         r(x + 1, y, 6, 8, 0); r(x, y + 1, 8, 6, 0); r(x + 2, y + 1, 4, 6, c); r(x + 1, y + 2, 6, 4, c);
         if (st) p(x + 2, y + 2, 7); else p(x + 2, y + 2, 18);
       }
@@ -487,21 +575,23 @@ export function createHeroScene({ events, numbers, mainCtx }) {
     [170, 196, 222].forEach((x, ri) => {
       for (let s = 0; s < 6; s += 1) {
         const y = 197 + s * 5;
-        const v = (s * 7 + ri * 13 + Math.floor(t * 7) * (s % 3 + 1)) % 5;
-        p(x + 18, y + 1, v < 2 ? 20 : v < 3 ? 12 : v < 4 ? 22 : 1); p(x + 16, y + 1, (v + fr) % 4 === 0 ? 22 : 1);
+        const v = (s * 7 + ri * 13 + (standby ? 0 : Math.floor(t * 7)) * (s % 3 + 1)) % 5;
+        p(x + 18, y + 1, v < 2 ? 20 : v < 3 ? 14 : v < 4 ? 22 : 1); p(x + 16, y + 1, (v + (standby ? 0 : fr)) % 4 === 0 ? 22 : 1);
       }
     });
-    { const q = (t * 0.18) % 1; r(262, 214, Math.round(54 * q), 2, 12); p(262 + Math.round(54 * q), 214, 14); }
+    { const q = standby ? 0.6 : (t * 0.18) % 1; r(262, 214, Math.round(54 * q), 2, 20); p(262 + Math.round(54 * q), 214, 14); }
     // 風扇轉動
     [400, 428, 456].forEach((x, i) => {
-      const a0 = t * 9 + i;
+      const a0 = (standby ? 0 : t * 9) + i;
       for (let k = 0; k < 3; k += 1) { const a = a0 + k * 2.094; for (let s = 1; s < 7; s += 1) p(Math.round(x + Math.cos(a) * s), Math.round(211 + Math.sin(a) * s), s < 3 ? 5 : 4); }
       p(x, 211, 6);
     });
     // --- 電梯
     drawCar(t);
     // --- 計分板 LIVE 燈
-    p(472, 8, on ? 20 : 18);
+    p(sbLive.x, sbLive.y, standby || on ? 20 : 18);
+    // --- 計分板：待機低亮度（50% 墨色棋盤），鉤子結束後才點亮
+    if (!sbLit) dz(sbRect.x, sbRect.y, sbRect.w, sbRect.h, 0, 2);
   }
 
   drawBG();
@@ -513,5 +603,21 @@ export function createHeroScene({ events, numbers, mainCtx }) {
     car: carPos(t).y,
   });
 
-  return { frame, probe, labels, shown, scoreboard: sb, misjudge: mj, dRange };
+  const setScoreboardLit = (on) => {
+    sbLit = !!on;
+    if (lastT !== null) frame(lastT);
+  };
+  const setStandby = (on) => {
+    standby = !!on;
+    if (lastT !== null) frame(lastT);
+  };
+
+  return {
+    frame, probe, labels, shown, scoreboard: sb, misjudge: mj, dRange,
+    setScoreboardLit,
+    scoreboardLit: () => sbLit,
+    setStandby,
+    isStandby: () => standby,
+    layout: () => ({ ...layoutInfo, cabinets: cabinets.map((c) => ({ ...c })), scout: { w: SCOUT[0].length, h: SCOUT.length }, rowsOk: SCOUT.every((row) => row.length === SCOUT[0].length), scoreboard: { ...sbRect }, mainLine: { ...MAIN_LINE }, ink: inkRects.map((q) => ({ ...q })), amber: amberRects.map((q) => ({ ...q })) }),
+  };
 }

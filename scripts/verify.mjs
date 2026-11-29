@@ -2,12 +2,12 @@
 // 輸出 JSON（{pass, checks:[{id, pass, detail}]}）到 stdout，並寫入 verify-result.json；結束碼反映結果。
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Browser, Page } from './lib/cdp.mjs';
 import { validate } from './lib/validate.mjs';
-import { entriesFromTerms, loadLocalTerms, parseHashFile, scanRepo } from './lib/scan.mjs';
+import { entriesFromTerms, loadLocalTerms, parseHashFile, scanRepo, scanText } from './lib/scan.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
@@ -127,7 +127,6 @@ await guard('L1-3a tier-source', () => {
   add('L1-3a tier-source', bad.length + badEv.length === 0, bad.length + badEv.length ? `不符：${[...bad, ...badEv].join('、')}` : `numbers ${Object.keys(numbers).length} 筆，tier 與出處皆相符（solid 僅對應 screenshot）`);
 });
 await guard('L1-3b scene-bare-digits', async () => {
-  const { readdirSync } = await import('node:fs');
   const files = readdirSync(join(ROOT, 'src')).filter((f) => f.endsWith('.js') && f !== 'glyphs.js');
   const offenders = [];
   // 數字字面量被轉成字串的寫法：String(<數字>)、${<數字>}、<數字> + ''、textContent = <數字>、<數字>.toString 等
@@ -167,6 +166,87 @@ await guard('L1-4b local-names', () => {
   const { hits, files } = scanRepo(ROOT, readFileSync(join(ROOT, 'scripts/sensitive.sha256'), 'utf8'), entriesFromTerms(local));
   const localHits = hits.filter((h) => h.kind === 'hash:local');
   add('L1-4b local-names', local.length > 0 && localHits.length === 0, localHits.length ? `命中本機名稱 ${localHits.length} 處：${localHits.slice(0, 5).map((h) => h.file).join('、')}` : `以 ${local.length} 個本機專有名詞（明文只在本機）掃描 ${files} 個檔案與檔名，命中 0`);
+});
+
+// ============================================================
+// L1-4c 掃描器自我測試：L2 漏網的七種寫法都必須被抓到；乾淨文字不能被誤報
+// （測試字串在執行時組合，不把可被命中的字面寫在原始碼裡，否則掃描器會掃到自己）
+// ============================================================
+await guard('L1-4c scanner-selftest', () => {
+  const dummy = ['測試', '人名', '甲'].join('');
+  const entries = entriesFromTerms([dummy]);
+  const b64 = (str, pad) => Buffer.from(`${pad}${str}`, 'utf8').toString('base64');
+  const cases = [
+    ['國字日期（月）', ['十', '月', '二十八', '日'].join('')],
+    ['國字日期（日）', ['二十', '八', '日'].join('')],
+    ['日在前月在後的斜線', [28, 10].join('/')],
+    ['月在前日在後的斜線', [10, 28].join('/')],
+    ['個人 email', ['someone', ['gmail', 'com'].join('.')].join('@')],
+    ['名稱夾底線', Array.from(dummy).join('_')],
+    ['名稱夾空白與底線', Array.from(dummy).join(' _ ')],
+    ['base64（對齊 0）', `x = "${b64(dummy, '')}"`],
+    ['base64（對齊 1）', `x = "${b64(dummy, 'a')}"`],
+    ['base64（對齊 2）', `x = "${b64(dummy, 'ab')}"`],
+    ['base64（網址安全）', b64(dummy, 'abc').replace(/\+/g, '-').replace(/\//g, '_')],
+    ['全形與零寬字元', Array.from(dummy).join('​')],
+  ];
+  const clean = [
+    ['乾淨：樓層與 D 序號', 'D26 1F B1 1F+B1 D1-D30'],
+    ['乾淨：日誌歸類', '日誌歸類 根因計分板 件誤判'],
+    ['乾淨：noreply 位址', ['noreply', ['anthropic', 'com'].join('.')].join('@')],
+    ['乾淨：一般程式碼', 'const q = (t * 0.8) % 1; r(x, y, 9, 15, 12);'],
+  ];
+  const probs = [];
+  for (const [name, text] of cases) if (scanText('selftest', text, entries).length === 0) probs.push(`沒抓到：${name}`);
+  for (const [name, text] of clean) { const h = scanText('selftest', text, entries); if (h.length) probs.push(`誤報：${name}（${h[0].kind}）`); }
+  add('L1-4c scanner-selftest', probs.length === 0, probs.length ? probs.join('；') : `${cases.length} 種漏網寫法全數被抓到，${clean.length} 個乾淨樣本零誤報`);
+});
+
+// ============================================================
+// L1-4d workflow 與 Pages 守門：權限、觸發條件、固定版本、發佈清單
+// ============================================================
+await guard('L1-4d workflow-guard', () => {
+  const probs = [];
+  const rd = (f) => readFileSync(f, 'utf8').replace(/\r\n/g, '\n'); // Windows 工作樹可能是 CRLF
+  const dir = join(ROOT, '.github/workflows');
+  const files = existsSync(dir) ? readdirSync(dir).sort() : [];
+  if (files.join() !== 'pages.yml,verify.yml') probs.push(`workflow 檔案應只有 pages.yml、verify.yml，實際：${files.join('、') || '（無）'}`);
+  const perms = (txt) => {
+    const m = txt.match(/^permissions:\s*\n((?:[ \t]+\S.*\n?)+)/m);
+    return m ? m[1].split(/\r?\n/).map((l) => l.trim()).filter(Boolean).sort().join('|') : null;
+  };
+  for (const f of files) {
+    const txt = rd(join(dir, f));
+    if (/pull_request_target|workflow_run|self-hosted/.test(txt)) probs.push(`${f} 含高風險觸發或 runner`);
+    if (/secrets\./.test(txt)) probs.push(`${f} 引用 secrets`);
+    for (const u of txt.matchAll(/^\s*-?\s*uses:\s*(\S+)/gm)) {
+      if (!/@[0-9a-f]{40}\b/.test(u[1]) && !u[1].startsWith('./')) probs.push(`${f} 的 ${u[1].split('@')[0]} 未固定到完整 commit`);
+    }
+    if (/\$\{\{\s*github\.(?:event|head_ref)/.test(txt)) probs.push(`${f} 在腳本中直接展開 github.event（注入風險）`);
+  }
+  const pagesTxt = existsSync(join(dir, 'pages.yml')) ? rd(join(dir, 'pages.yml')) : '';
+  const verifyTxt = existsSync(join(dir, 'verify.yml')) ? rd(join(dir, 'verify.yml')) : '';
+  if (perms(pagesTxt) !== 'contents: read|id-token: write|pages: write') probs.push(`pages.yml 權限不是預期的三項：${perms(pagesTxt)}`);
+  if (perms(verifyTxt) !== 'contents: read') probs.push(`verify.yml 權限應只有 contents: read：${perms(verifyTxt)}`);
+  if (!/^on:\s*\n\s+push:\s*\n\s+branches:\s*\[main\]\s*\n\s+workflow_dispatch:\s*$/m.test(pagesTxt)) probs.push('pages.yml 觸發條件應只有 push 到 main 與手動');
+  // Pages 發佈清單：只複製站台檔案
+  const cps = [...pagesTxt.matchAll(/^\s*cp\s+(?:-\w+\s+)?(.+?)\s+_site\/?\s*$/gm)];
+  const SITE = ['index.html', 'src', 'data', 'assets'];
+  if (cps.length !== 1) probs.push(`pages.yml 應有且只有一行 cp 到 _site，實際 ${cps.length} 行`);
+  else {
+    const list = cps[0][1].split(/\s+/);
+    if (list.join() !== SITE.join()) probs.push(`Pages 發佈清單應為 ${SITE.join(' ')}，實際：${list.join(' ')}`);
+  }
+  const pubExt = new Set(['.html', '.js', '.css', '.json', '.woff2', '.txt']);
+  const walkPub = (rel) => {
+    const full = join(ROOT, rel);
+    if (statSync(full).isDirectory()) return readdirSync(full).flatMap((n) => walkPub(`${rel}/${n}`));
+    return [rel];
+  };
+  const pub = SITE.flatMap((p) => (existsSync(join(ROOT, p)) ? walkPub(p) : []));
+  const oddExt = pub.filter((f) => !pubExt.has(extname(f).toLowerCase()));
+  if (oddExt.length) probs.push(`發佈目錄內有非預期檔案類型：${oddExt.slice(0, 3).join('、')}`);
+  add('L1-4d workflow-guard', probs.length === 0, probs.length ? probs.slice(0, 5).join('；') : `workflow 2 個、權限與觸發正確、所有 action 固定到 commit、Pages 發佈清單＝${SITE.join(' ')}（${pub.length} 個檔案，類型皆為站台檔）`);
 });
 
 // ============================================================
@@ -273,7 +353,7 @@ try {
     const allowed = new Set(PALETTE_HEX.map((h) => (parseInt(h.slice(1), 16))));
     const bad = new Set();
     let frames = 0;
-    await withPage('?static', { width: 1280, height: 720 }, async (pg) => {
+    for (const q of ['?static', '?static&kiosk']) await withPage(q, { width: 1280, height: 720 }, async (pg) => {
       for (const t of [null, 0, 1.7, 3.4, 5.0, 6.1, 11.3]) {
         if (t !== null) await pg.eval(`__pf.seek(${t})`);
         const arr = await pg.eval(`Array.from(${GRAB})`);
@@ -369,8 +449,155 @@ try {
     const p0 = await pg.eval('__pf.probe(0)');
     const p1 = await pg.eval('__pf.probe(1)');
     const moved = p0.rail.filter((x, i) => x !== p1.rail[i]).length;
-    const THRESH = 300;
+    const THRESH = 150; // 待機只剩一條動線（第二期起），門檻從 300 降為 150；L1-14 另外要求動線內像素確實在動
     add('L1-9 motion', diff > THRESH && moved > 0, `t=0 與 t=1 秒差異像素 ${diff}（門檻 ${THRESH}），零件位置改變 ${moved}/${p0.rail.length} 個；電梯 ${p0.car}→${p1.car}`);
+  }));
+
+  // ---------- L1-11 文字不重疊、不超出畫布（1920／1366／1280／960，預設與 kiosk；390 看面板） ----------
+  const OVERLAP = `(() => {
+    const st = document.getElementById('stage').getBoundingClientRect();
+    const items = [...document.querySelectorAll('#labels .lbl')].map((n) => { const b = n.getBoundingClientRect(); return { t: n.textContent, l: b.left, t0: b.top, r: b.right, b: b.bottom }; });
+    const hit = []; const out = [];
+    const u = st.width / 480;
+    for (const a of items) {
+      for (const q of __pf.layout().ink) {
+        const ql = st.left + q.x * u; const qt = st.top + q.y * u; const qr = ql + q.w * u; const qb = qt + q.h * u;
+        if (Math.min(a.r, qr) - Math.max(a.l, ql) > 0.5 && Math.min(a.b, qb) - Math.max(a.t0, qt) > 0.5) hit.push(a.t + '×畫布數字');
+      }
+    }
+    for (let i = 0; i < items.length; i += 1) {
+      const a = items[i];
+      if (a.l < st.left - 0.5 || a.r > st.right + 0.5 || a.t0 < st.top - 0.5 || a.b > st.bottom + 0.5) out.push(a.t);
+      for (let j = i + 1; j < items.length; j += 1) {
+        const c = items[j];
+        if (Math.min(a.r, c.r) - Math.max(a.l, c.l) > 0.5 && Math.min(a.b, c.b) - Math.max(a.t0, c.t0) > 0.5) hit.push(a.t + '×' + c.t);
+      }
+    }
+    return { n: items.length, hit, out };
+  })()`;
+  await guard('L1-11 text-overlap', async () => {
+    const probs = [];
+    let nodes = 0; let runs = 0;
+    for (const [w, h] of [[1920, 1080], [1366, 768], [1280, 720], [960, 540]]) {
+      for (const q of ['?static', '?static&kiosk']) {
+        await withPage(q, { width: w, height: h }, async (pg) => {
+          const m = await pg.eval(OVERLAP);
+          nodes += m.n; runs += 1;
+          if (m.hit.length) probs.push(`${w}×${h}${q} 文字重疊：${m.hit.slice(0, 3).join('、')}`);
+          if (m.out.length) probs.push(`${w}×${h}${q} 超出畫布：${m.out.slice(0, 3).join('、')}`);
+          if (m.n < 10) probs.push(`${w}×${h}${q} 疊層標籤過少（${m.n}）`);
+        });
+      }
+    }
+    // 390 面板：葉節點文字互不重疊
+    await withPage('?static', { width: 390, height: 844, mobile: true }, async (pg) => {
+      const m = await pg.eval(`(() => {
+        const leaves = [...document.querySelectorAll('#panel *')].filter((n) => !n.children.length && n.textContent.trim()).map((n) => { const b = n.getBoundingClientRect(); return { t: n.textContent.trim(), l: b.left, t0: b.top, r: b.right, b: b.bottom }; });
+        const hit = [];
+        for (let i = 0; i < leaves.length; i += 1) for (let j = i + 1; j < leaves.length; j += 1) { const a = leaves[i]; const c = leaves[j]; if (Math.min(a.r, c.r) - Math.max(a.l, c.l) > 0.5 && Math.min(a.b, c.b) - Math.max(a.t0, c.t0) > 0.5) hit.push(a.t + '×' + c.t); }
+        return { n: leaves.length, hit, sw: document.documentElement.scrollWidth, iw: innerWidth };
+      })()`);
+      nodes += m.n; runs += 1;
+      if (m.hit.length) probs.push(`390 面板文字重疊：${m.hit.slice(0, 3).join('、')}`);
+      if (m.sw > m.iw) probs.push('390 有水平捲軸');
+    });
+    add('L1-11 text-overlap', probs.length === 0, probs.length ? probs.slice(0, 5).join('；') : `${runs} 種尺寸與模式、${nodes} 個文字節點，重疊 0、超出畫布 0`);
+  });
+
+  // ---------- L1-12 kiosk：字級放大 1.5 倍以上、沒有可聚焦元素 ----------
+  await guard('L1-12 kiosk', async () => {
+    const probs = [];
+    const FS = `(() => ({ fs: [...document.querySelectorAll('#labels .lbl')].map((n) => parseFloat(getComputedStyle(n).fontSize)), focus: document.querySelectorAll('a[href],button,input,select,textarea,summary,[tabindex],[contenteditable]').length, kiosk: document.body.classList.contains('kiosk') }))()`;
+    let base = null; let kio = null;
+    await withPage('?static', { width: 1920, height: 1080 }, async (pg) => { base = await pg.eval(FS); });
+    await withPage('?static&kiosk', { width: 1920, height: 1080 }, async (pg) => { kio = await pg.eval(FS); });
+    const baseMax = Math.max(...base.fs); const baseMin = Math.min(...base.fs);
+    const kioMin = Math.min(...kio.fs);
+    if (!kio.kiosk) probs.push('kiosk class 缺失');
+    if (baseMax !== baseMin) probs.push(`預設版字級不一致（${baseMin}–${baseMax}）`);
+    if (kioMin < baseMax * 1.5 - 0.01) probs.push(`kiosk 最小字級 ${kioMin}px 未達預設 ${baseMax}px 的 1.5 倍`);
+    if (kio.focus !== 0) probs.push(`kiosk 有 ${kio.focus} 個可聚焦元素`);
+    add('L1-12 kiosk', probs.length === 0, probs.length ? probs.join('；') : `預設字級 ${baseMax}px，kiosk 最小字級 ${kioMin}px（${(kioMin / baseMax).toFixed(2)} 倍，門檻 1.5），kiosk 可聚焦元素 0`);
+  });
+
+  // ---------- L1-13 調色盤角色：琥珀色只准出現在已登記的「實測」數字範圍內 ----------
+  await guard('L1-13 amber-role', async () => {
+    const probs = [];
+    const detail = [];
+    const AMBER = [0xfe, 0xae, 0x34];
+    for (const q of ['?static', '?static&kiosk']) {
+      await withPage(q, { width: 1280, height: 720 }, async (pg) => {
+        const rects = (await pg.eval('__pf.layout()')).amber;
+        const solid = Object.entries(numbers).filter(([, n]) => n.tier === 'solid').length;
+        let inside = 0; let outside = 0; const spots = [];
+        for (const t of [null, 0, 2.5, 4.9, 8.3]) {
+          if (t !== null) await pg.eval(`__pf.seek(${t})`);
+          const arr = await pg.eval(`Array.from(${GRAB})`);
+          for (let i = 0; i < arr.length; i += 4) {
+            if (arr[i] !== AMBER[0] || arr[i + 1] !== AMBER[1] || arr[i + 2] !== AMBER[2]) continue;
+            const px = (i / 4) % 480; const py = Math.floor(i / 4 / 480);
+            if (rects.some((c) => px >= c.x && px < c.x + c.w && py >= c.y && py < c.y + c.h)) inside += 1;
+            else { outside += 1; if (spots.length < 3) spots.push(`(${px},${py})`); }
+          }
+        }
+        if (rects.length < solid) probs.push(`${q} 登記的實測數字範圍只有 ${rects.length} 個，資料表有 ${solid} 個 solid`);
+        if (inside === 0) probs.push(`${q} 畫面上沒有任何琥珀色數字`);
+        if (outside) probs.push(`${q} 琥珀色出現在數字以外的 ${outside} 個像素：${spots.join('')}`);
+        const labelAmber = await pg.eval(`[...document.querySelectorAll('#labels .lbl')].filter((n) => getComputedStyle(n).color === 'rgb(254, 174, 52)').length`);
+        if (labelAmber) probs.push(`${q} 有 ${labelAmber} 個疊層文字用了琥珀色`);
+        detail.push(`${q}：登記 ${rects.length} 個數字範圍，琥珀像素範圍內 ${inside}、範圍外 ${outside}`);
+      });
+    }
+    add('L1-13 amber-role', probs.length === 0, probs.length ? probs.slice(0, 4).join('；') : detail.join('；'));
+  });
+
+  // ---------- L1-14 計分板待機低亮度、可點亮；待機只有一條動線；偵查員 16×24；資料櫃分開 ----------
+  await guard('L1-14 hero-composition', () => withPage('?static', { width: 1280, height: 720 }, async (pg) => {
+    const probs = [];
+    const lum = async () => pg.eval(`(() => { const c = document.getElementById('c'); const L = __pf.layout().scoreboard; const d = c.getContext('2d').getImageData(L.x, L.y, L.w, L.h).data; let s = 0; for (let i = 0; i < d.length; i += 4) s += d[i] + d[i + 1] + d[i + 2]; return s; })()`);
+    const labelOpacity = () => pg.eval(`Math.max(...[...document.querySelectorAll('#labels .g-sb')].map((n) => parseFloat(getComputedStyle(n).opacity)))`);
+    const lit0 = await pg.eval('__pf.scoreboardLit()');
+    const dim = await lum(); const dimOp = await labelOpacity();
+    await pg.eval('__pf.setScoreboardLit(true)');
+    const bright = await lum(); const brightOp = await labelOpacity();
+    await pg.eval('__pf.setScoreboardLit(false)');
+    const back = await lum();
+    if (lit0 !== false) probs.push('計分板預設不是待機低亮度');
+    if (!(dim < bright * 0.8)) probs.push(`待機亮度 ${dim} 未低於點亮後 ${bright} 的 80%`);
+    if (dimOp >= 1 || brightOp !== 1) probs.push(`計分板文字亮度未隨狀態切換（${dimOp}→${brightOp}）`);
+    if (back !== dim) probs.push('熄滅後畫面與待機不一致');
+    // 待機只有一條動線：兩個時間點的差異像素，全部落在動線範圍內
+    const lay = await pg.eval('__pf.layout()');
+    const ML = lay.mainLine;
+    const diffOutside = async () => {
+      let worst = 0; let inLine = 0;
+      for (const [a, b] of [[0, 1], [1, 2.3], [2.3, 4.1], [4.1, 6.2], [6.2, 9.7]]) {
+        await pg.eval(`__pf.seek(${a})`); const A = await pg.eval(`Array.from(${GRAB})`);
+        await pg.eval(`__pf.seek(${b})`); const B = await pg.eval(`Array.from(${GRAB})`);
+        let outside = 0;
+        for (let i = 0; i < A.length; i += 4) {
+          if (A[i] === B[i] && A[i + 1] === B[i + 1] && A[i + 2] === B[i + 2]) continue;
+          const px = (i / 4) % 480; const py = Math.floor(i / 4 / 480);
+          if (px >= ML.x && px < ML.x + ML.w && py >= ML.y && py < ML.y + ML.h) inLine += 1; else outside += 1;
+        }
+        worst = Math.max(worst, outside);
+      }
+      return { worst, inLine };
+    };
+    const standby = await diffOutside();
+    if (standby.worst !== 0) probs.push(`待機時動線範圍外有 ${standby.worst} 個像素在變動`);
+    if (standby.inLine < 100) probs.push(`待機的主動線幾乎沒動（${standby.inLine}）`);
+    await pg.eval('__pf.setStandby(false)');
+    const live = await diffOutside();
+    if (live.worst === 0) probs.push('關閉待機後動線外仍不動：此檢查抓不到違規');
+    await pg.eval('__pf.setStandby(true)');
+    // 偵查員 16×24；資料櫃彼此分開 ≥4px；底欄論點與圖例不重疊
+    if (lay.scout.w !== 16 || lay.scout.h !== 24 || !lay.rowsOk) probs.push(`偵查員精靈應為 16×24，實際 ${lay.scout.w}×${lay.scout.h}`);
+    const cab = lay.cabinets;
+    if (cab.length !== 5) probs.push(`資料櫃應為 5 個，實際 ${cab.length}`);
+    for (let i = 1; i < cab.length; i += 1) if (cab[i].x - (cab[i - 1].x + cab[i - 1].w) < 4) probs.push(`資料櫃 ${i} 與 ${i + 1} 間距不足 4px`);
+    if (lay.thesisEnd + 6 > lay.legendStart && lay.legendStart > 100) probs.push(`底欄論點（到 ${lay.thesisEnd}）與圖例（從 ${lay.legendStart}）太近`);
+    add('L1-14 hero-composition', probs.length === 0, probs.length ? probs.slice(0, 5).join('；') : `計分板亮度 待機 ${dim} < 點亮 ${bright}；待機動線外變動像素 0（動線內 ${standby.inLine}；關閉待機後動線外 ${live.worst}）；偵查員 ${lay.scout.w}×${lay.scout.h}；資料櫃 ${cab.length} 個、間距 ≥4px`);
   }));
 
   // ---------- 引擎行為：delta 夾住、reduced-motion、?static ----------
