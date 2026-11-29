@@ -357,9 +357,9 @@ export function createHeroScene({ events, numbers, mainCtx, kiosk = false, plate
     r(21, 19, 1, 30, 3);
 
     // ===== 樓層名牌（1F 橘、B1 綠、B2 紫、B3 藍） =====
-    plate('1F', '送料', 46, 23, 13);
+    plate('1F', '送料機構', 46, 23, 13);
     plate('B1', '成像', 46, 88, 20);
-    plate('B2', '資料', 46, 138, 23);
+    plate('B2', '訓練資料', 46, 138, 23);
     plate('B3', plates.ai.slice(3), 46, 188, 22, plates.note);
 
     // ===== 計分板：窄、暗，待機低亮度（日誌歸類＝空心；琥珀色不用在框線與長條） =====
@@ -431,7 +431,7 @@ export function createHeroScene({ events, numbers, mainCtx, kiosk = false, plate
       x += tw(tail) + 2;
     };
     piece('thesis.misjudge', mj.total, '件誤判，');
-    piece('thesis.viaData', mj.viaData, '件靠修補資料重訓，');
+    piece('thesis.viaData', mj.viaData, '件靠修補訓練資料重訓，');
     piece('thesis.viaFeed', mj.viaFeed, '件根因在送料');
     const dTagX = x + 2;
     const tagW = tiny(dRange, dTagX, rowA + 6, 4) - 1;

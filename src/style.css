@@ -109,10 +109,14 @@ body.compact #narr .px { font-family: "Cubic 11", sans-serif; }
 body.compact #cap { position: static; white-space: normal; font-size: 16px; line-height: 1.7; min-height: 56px; }
 body.compact #ctl { position: static; display: flex; gap: 8px; margin: 8px 0 0; }
 body.compact .ctlb { flex: 1; min-height: 44px; min-width: 44px; font-size: 16px; line-height: 1.2; padding: 8px; }
-body.compact .card.off { display: none; }
+body.compact .card.off { visibility: hidden; height: 0; min-height: 0; margin: 0; padding: 0; border: 0; overflow: hidden; }
 body.compact .card, body.compact .card.wide { position: static; min-height: 0; width: auto; margin: 8px 0 0; padding: 12px; font-size: 16px; line-height: 1.7; border-width: 1px; border-left-width: 4px; }
 body.compact .card .meta, body.compact .card .title, body.compact .card .sub, body.compact .card .prompt, body.compact .card .hint { margin-bottom: 4px; }
 body.compact .card .count { height: 4px; margin-top: 8px; }
 body.compact .opt { min-height: 44px; font-size: 16px; line-height: 1.4; padding: 8px 12px; border-width: 1px; }
 body.compact .card .opts { gap: 8px; }
 body.compact.kiosk #cap, body.compact.kiosk .card { font-size: 24px; }
+
+.opt::before { content: attr(data-key) " "; color: #fee761; }
+.opt .subb { display: block; color: #8b9bb4; }
+.opt.neutral { border-color: #5a6988; color: #c0cbdc; }

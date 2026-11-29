@@ -43,10 +43,10 @@ export function mountPanel(panel, scene, numbers) {
   const by = (key) => scene.shown.find((s) => s.key === key);
 
   panel.appendChild(el('h1', { class: 'px' }, 'CCD 剖面工廠'));
-  panel.appendChild(el('p', { class: 'lead' }, '四層剖面工廠：送料、成像、資料、AI 模型。'));
+  panel.appendChild(el('p', { class: 'lead' }, '四層剖面工廠：送料機構、成像、訓練資料、AI 模型。'));
 
   const thesis = el('p', { class: 'thesis story-gated' });
-  const parts = [['thesis.misjudge', ' 件誤判，'], ['thesis.viaData', ' 件靠修補資料重訓，'], ['thesis.viaFeed', ' 件根因在送料']];
+  const parts = [['thesis.misjudge', ' 件誤判，'], ['thesis.viaData', ' 件靠修補訓練資料重訓，'], ['thesis.viaFeed', ' 件根因在送料']];
   for (const [key, tail] of parts) {
     thesis.appendChild(numNode(by(key)));
     thesis.appendChild(document.createTextNode(tail));
@@ -60,7 +60,7 @@ export function mountPanel(panel, scene, numbers) {
   tag.appendChild(document.createTextNode(' 件異常'));
   panel.appendChild(tag);
   const ul = el('ul', { class: 'board story-gated' });
-  [['1F 送料', 'score.1F'], ['B1 成像', 'score.B1'], ['B2+B3 資料與模型', 'score.dataModel'], ['其他', 'score.other'], ['不明', 'score.unknown']]
+  [['1F 送料機構', 'score.1F'], ['B1 成像', 'score.B1'], ['B2+B3 訓練資料與模型', 'score.dataModel'], ['其他', 'score.other'], ['不明', 'score.unknown']]
     .forEach(([name, key]) => {
       const li = el('li');
       li.appendChild(el('span', { class: 'name' }, name));

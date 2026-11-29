@@ -35,17 +35,14 @@
       "title": "良品被判 NG",
       "subtitle": "誤判回補＝把冤枉的良品圖放回訓練重來",
       "symptom": "兩路相機約 {case.misjudgePct} 良品被判 NG",
-      "body": "用資料集 {dataset.ok} 張良品圖重訓後大降；殘餘誤判是排料重疊，調送料才清。",
+      "body": "用資料集 {dataset.ok} 張良品圖重訓後大降；殘餘誤判是排料重疊，調送料機構才清。",
       "guess": true,
       "focusNumber": "dataset.ok",
-      "resolvedLabel": "✓ AI 模型沒換，換的是資料（補資料重訓）",
+      "resolvedLabel": "✓ 補訓練資料重訓",
       "followUp": "殘餘誤判 → 根因在 1F 送料（排料重疊）",
       "whyNot": {
         "1F": {
-          "text": "1F 只管殘餘誤判，見下一拍。",
-          "source": {
-            "eventId": "E11"
-          }
+          "quote": "q-e11-root"
         },
         "B1": "noRecord",
         "out": "noRecord"
@@ -73,7 +70,14 @@
           "tier": "solid",
           "source": "screenshot"
         }
-      ]
+      ],
+      "hunch": "直覺：AI 模型壞了？",
+      "okFloors": [
+        "B2"
+      ],
+      "neutral": {
+        "B3": "AI 模型沒換"
+      }
     },
     {
       "id": "drift",
@@ -86,10 +90,7 @@
       "whyNot": {
         "1F": "noRecord",
         "B2": {
-          "text": "日誌記載的解法是調傳感器，沒有重訓。",
-          "source": {
-            "eventId": "E08"
-          }
+          "quote": "q-e08-root"
         },
         "B3": "noRecord",
         "out": "noRecord"
@@ -113,18 +114,10 @@
       "guess": true,
       "whyNot": {
         "1F": {
-          "text": "日誌記載：錯在標的答案，不在機台。",
-          "source": {
-            "eventId": "E14"
-          }
+          "quote": "q-e14-root"
         },
         "B1": "noRecord",
-        "B3": {
-          "text": "日誌記載的解法是移除樣本後重訓。",
-          "source": {
-            "eventId": "E14"
-          }
-        },
+        "B3": "noRecord",
         "out": "noRecord"
       },
       "tour": [
@@ -147,18 +140,10 @@
       "whyNot": {
         "1F": "noRecord",
         "B1": {
-          "text": "日誌記載：不是鏡頭，是全通道一起。",
-          "source": {
-            "eventId": "E15"
-          }
+          "quote": "q-e15-sym"
         },
         "B2": "noRecord",
-        "B3": {
-          "text": "日誌記載：不是 AI 模型。",
-          "source": {
-            "eventId": "E15"
-          }
-        }
+        "B3": "noRecord"
       },
       "tour": [
         {

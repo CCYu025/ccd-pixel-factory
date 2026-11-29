@@ -70,6 +70,7 @@ function buildRound(ctx, caseIdxs, withBreath) {
   caseIdxs.forEach((ci, ord) => {
     const c = cases[ci];
     const ev = events.find((e) => e.id === c.eventId);
+    if (c.hunch) add({ kind: 'hunch', ci, ord, carFrom: carAt === '1F' ? 'mid' : carAt, carTo: 'mid' }, story.hunch.seconds);
     if (c.guess) { add({ kind: 'guess', ci, ord, carFrom: 'mid', carTo: 'mid' }, story.guess.seconds); carAt = 'mid'; }
     c.tour.forEach((s, si) => {
       const to = s.floor === 'other' ? 'mid' : s.floor;
@@ -156,6 +157,8 @@ export function segState(story, seg, local) {
   const tr = story.tour;
   const base = { lit: [], numbers: [], carFrom: seg.carFrom, carTo: seg.carTo, carQ: 1, open: true, flash: -1, sbLit: false };
   if (seg.kind === 'guess') return { ...base, carQ: 1 };
+  // 直覺那一拍（和鉤子一致）：B3 整層先亮，再變暗
+  if (seg.kind === 'hunch') return { ...base, carQ: 1, lit: local < story.hunch.flash ? [3] : [], flash: local < story.hunch.flash ? 3 : -1, b3: local < story.hunch.flash ? 'flash' : 'dimmed' };
   if (seg.kind === 'tour') {
     const fi = FLOOR_IDX[seg.stop.floor];
     const arrive = tr.move;
@@ -171,4 +174,11 @@ export function segState(story, seg, local) {
   if (seg.kind === 'closing') return { ...base, sbLit: true, carQ: carEase(local, tr.move) };
   if (seg.kind === 'breath') return { ...base, lit: [0], carFrom: '1F', carTo: '1F' };
   return base;
+}
+
+/** 猜錯說明的文字：固定模板，或「日誌記載：」接核可清單裡的原文。 */
+export function whyNotText(wn, story, quotes) {
+  if (typeof wn === 'string') return story.ui.noRecord;
+  const q = quotes.find((x) => x.id === wn.quote);
+  return q ? story.ui.logPrefix + q.text : '';
 }

@@ -2,15 +2,16 @@
   "captionRule": {"perChar": 0.12, "min": 0.8},
   "cardRule": {"base": 1.5, "charsPerSec": 7, "min": 6, "max": 14},
   "limits": {"title": 10, "subtitle": 25, "body": 60, "total": 95},
+  "hunch": {"seconds": 1.4, "flash": 0.6},
   "guess": {"seconds": 3.0, "followDelay": 0.8},
-  "tour": {"move": 0.6, "open": 0.2, "dwell": 1.2, "close": 0.2},
+  "tour": {"move": 0.6, "open": 0.2, "dwell": 0.9, "close": 0.2},
   "breath": 2.0,
   "lengths": {"web": [80, 95], "kiosk": [40, 50]},
   "web": {"order": [0, 1, 2, 3, 4]},
-  "kiosk": {"rounds": [[0, 1], [2, 3], [4, 3]]},
+  "kiosk": {"rounds": [[1, 0], [2, 3], [4, 3]]},
   "floors": {
-    "names": {"1F": "1F 送料", "B1": "B1 成像", "B2": "B2 資料", "B3": "B3 AI 模型", "other": "樓外"},
-    "plates": {"ai": "B3 AI 模型", "note": "B3 模型（含資料回補）"}
+    "names": {"1F": "1F 送料機構", "B1": "B1 成像", "B2": "B2 訓練資料", "B3": "B3 AI 模型", "other": "樓外"},
+    "plates": {"ai": "B3 AI 模型", "note": "B3 模型（含訓練資料回補）"}
   },
   "captions": {
     "case": "案件 {card.n}：{symptom}",
@@ -21,8 +22,9 @@
     "prompt": "猜：問題出在哪一層？",
     "hint": "點一層或按數字鍵，或等待自動揭曉",
     "hintAuto": "稍後自動揭曉",
-    "hintStatic": "點一層，或按「下一步」繼續",
+    "hintStatic": "點一層或按數字鍵，或按「下一步」繼續",
     "noRecord": "日誌沒有這一層的異常紀錄",
+    "logPrefix": "日誌記載：",
     "step": "下一步",
     "correct": "✓ 答案",
     "meta": "案件 {card.n}／{card.total}",
@@ -37,7 +39,7 @@
     "subtitle": "診斷順序：1F → B1 → B2 → B3",
     "theses": [
       "速度卡在送料，不在模型。",
-      "模型的戰場是誤判：誤判 {thesis.misjudge} 件，{thesis.viaData} 件靠修補資料重訓，{thesis.viaFeed} 件根因在送料。"
+      "模型的戰場是誤判：誤判 {thesis.misjudge} 件，{thesis.viaData} 件靠修補訓練資料重訓，{thesis.viaFeed} 件根因在送料。"
     ]
   },
   "hook": {

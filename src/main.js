@@ -19,7 +19,7 @@ async function boot() {
   document.body.classList.toggle('static', mode.static);
   document.body.classList.toggle('story', mode.story);
 
-  const [events, numbers, story, casesDoc] = await Promise.all([loadJson('data/events.json'), loadJson('data/numbers.json'), loadJson('data/story.json'), loadJson('data/cases.json')]);
+  const [events, numbers, story, casesDoc, quotesDoc] = await Promise.all([loadJson('data/events.json'), loadJson('data/numbers.json'), loadJson('data/story.json'), loadJson('data/cases.json'), loadJson('data/audit-quotes.json')]);
   try { await document.fonts.load('11px "Cubic 11"'); } catch { /* 字型缺失由 verify 檢查 */ }
 
   const canvas = document.getElementById('c');
@@ -57,7 +57,7 @@ async function boot() {
   };
   const engine = createEngine({ render, mode });
   if (mode.story) {
-    director = createDirector({ story, cases: casesDoc.cases, events, numbers, scene, mode, engine, rerender: () => render(curT), root: document.getElementById('narr') });
+    director = createDirector({ story, cases: casesDoc.cases, events, numbers, quotes: quotesDoc.quotes, scene, mode, engine, rerender: () => render(curT), root: document.getElementById('narr') });
   } else {
     document.getElementById('narr').hidden = true;
   }

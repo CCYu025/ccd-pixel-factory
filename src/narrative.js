@@ -2,7 +2,7 @@
 // 時間由引擎的 t 決定：敘事時間 T = t - offset；點擊、跳段只改 offset，因此仍然可決定性重現。
 import {
   buildPlan, locate, hookState, segState, cardText, closingText, computedExtra, resolveNum,
-  answerFloors, primaryFloor, FLOOR_IDX, tokensOf, plain,
+  answerFloors, primaryFloor, FLOOR_IDX, tokensOf, plain, whyNotText,
 } from './story.js';
 
 const TOKEN = /\{([A-Za-z0-9_.]+)\}/g;
@@ -42,7 +42,7 @@ function fillTpl(node, tpl, numbers, extra, vars = {}) {
   return node;
 }
 
-export function createDirector({ story, cases, events, numbers, scene, mode, engine, rerender, root }) {
+export function createDirector({ story, cases, events, numbers, quotes, scene, mode, engine, rerender, root }) {
   const plan = buildPlan({ story, cases, events, numbers }, mode.kiosk);
   const evOf = (c) => events.find((e) => e.id === c.eventId);
   const geom = scene.layout();
@@ -55,6 +55,7 @@ export function createDirector({ story, cases, events, numbers, scene, mode, eng
   let sig = '';
   let view = null;
   const choices = new Map();
+  let lastPick = '';
 
   const carYOf = (f) => (f === 'mid' ? geom.mid : geom.carY[FLOOR_IDX[f]]);
 
@@ -101,6 +102,8 @@ export function createDirector({ story, cases, events, numbers, scene, mode, eng
       }
       ns.floorsDim = [0, 1, 2, 3].map((i) => (lit.includes(i) ? 0 : 1));
       ns.litNums = nums;
+      if (ss.b3 === 'dimmed') ns.floorsDim[3] = 2;
+      ns.b3 = ss.b3 || 'none';
       ns.flash = [0, 1, 2, 3].map((i) => ss.flash === i);
       const y0 = carYOf(ss.carFrom);
       const y1 = carYOf(ss.carTo);
@@ -123,7 +126,8 @@ export function createDirector({ story, cases, events, numbers, scene, mode, eng
       if (!mode.kiosk) { b.type = 'button'; b.dataset.floor = f; b.addEventListener('click', () => guess(f)); }
       b.dataset.key = String(i + 1);
       b.textContent = lab;
-      if (state && state.answers.includes(f)) b.classList.add('ok');
+      if (state && state.neutral && state.neutral[f]) { b.classList.add('neutral'); b.appendChild(el('span', 'subb', state.neutral[f])); }
+      else if (state && state.answers.includes(f)) b.classList.add('ok');
       else if (state && state.pick === f) b.classList.add('pick');
       else if (state) b.classList.add('off');
       row.appendChild(b);
@@ -178,7 +182,7 @@ export function createDirector({ story, cases, events, numbers, scene, mode, eng
       cardEl.appendChild(metaRow(seg, extra));
       const answers = answerFloors(ev.floor);
       const pick = choices.get(key);
-      floorBtns(cardEl, { answers, pick });
+      floorBtns(cardEl, { answers: c.okFloors || answers, pick, neutral: c.neutral });
       const l1 = el('p', 'line px');
       l1.appendChild(el('b', '', c.resolvedLabel || story.ui.correct));
       cardEl.appendChild(l1);
@@ -190,7 +194,7 @@ export function createDirector({ story, cases, events, numbers, scene, mode, eng
       }
       // 猜錯的說明只寫日誌有記載的事實（附 source），沒有記載就用固定模板
       const wn = pick && !answers.includes(pick) && c.whyNot ? c.whyNot[pick] : null;
-      if (wn) cardEl.appendChild(el('p', 'why px', typeof wn === 'string' ? story.ui.noRecord : wn.text));
+      if (wn) cardEl.appendChild(el('p', 'why px', whyNotText(wn, story, quotes)));
       return;
     }
     if (seg.kind === 'card') {
@@ -223,6 +227,7 @@ export function createDirector({ story, cases, events, numbers, scene, mode, eng
       return;
     }
     void ev;
+    if (seg.kind === 'hunch') { fillTpl(capEl, c.hunch, numbers, extra); return; }
     fillTpl(capEl, story.captions.case, numbers, extra, { symptom: c.symptom });
   }
 
@@ -295,6 +300,7 @@ export function createDirector({ story, cases, events, numbers, scene, mode, eng
     const loc = locate(plan, lastT - offset);
     if (loc.seg.kind !== 'guess' || !GUESS.includes(f)) return false;
     choices.set(`${loc.cycleIndex}:${loc.ri}:${loc.seg.ci}`, f);
+    lastPick = f;
     jumpTo(loc.round.offset + loc.seg.end);
     return true;
   }
@@ -333,6 +339,7 @@ export function createDirector({ story, cases, events, numbers, scene, mode, eng
   return {
     plan, update, guess, step, replay, nextSeg, jumpTo, togglePause,
     state: () => ({ ...state }),
+    picked: () => lastPick,
     texts: () => ({ caption: capEl.textContent, card: cardEl.classList.contains('off') ? '' : cardEl.textContent }),
     offset: () => offset,
     tokensOf, plain,
