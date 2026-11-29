@@ -1,0 +1,5 @@
+# 通用規則的雜湊（sha256 of NFKC＋小寫＋去空白）。格式：類別 長度 雜湊。人名、公司、供應商、料號等專有名詞不在此檔，改存在本機檔（見 scripts/lib/scan.mjs）。
+path 7 49f469847f98e7e23f5ae6c2253e91684e083477715aa86acbcb0f5c94822278
+path 8 4aaf1d6ed12635e640eabd90fd1faadfe7035c2b320d4961d1a8ccc8106504ea
+path 7 4dcf07fc1ad313cf7b0df6bebc270538d66310d49a03460423fd2d42514a69fc
+path 8 567781541aa1d043041ec08be14e1c519629784e3952d0d079ac87640242ba5e

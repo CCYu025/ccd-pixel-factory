@@ -1,0 +1,17 @@
+{
+  "speed.before": {"value": 400, "tier": "hollow", "source": "log", "label": "送料調整前的單機速度（件／分）"},
+  "speed.after": {"value": 800, "tier": "hollow", "source": "log", "suffix": "+", "label": "送料調整後的單機速度（件／分）"},
+  "dataset.ok": {"value": 56, "tier": "solid", "source": "screenshot", "label": "資料集內的良品圖張數"},
+  "records.optimize": {"value": 28, "tier": "hollow", "source": "log", "label": "模型優化與驗證紀錄筆數（D1–D30）"},
+  "cls.0": {"value": 2, "tier": "solid", "source": "screenshot", "label": "缺陷類別數（模型一）"},
+  "cls.1": {"value": 3, "tier": "solid", "source": "screenshot", "label": "缺陷類別數（模型二）"},
+  "cls.2": {"value": 4, "tier": "solid", "source": "screenshot", "label": "缺陷類別數（模型三）"},
+  "cls.3": {"value": 6, "tier": "solid", "source": "screenshot", "label": "缺陷類別數（模型四）"},
+  "cls.4": {"value": 7, "tier": "solid", "source": "screenshot", "label": "缺陷類別數（模型五）"},
+  "sop.steps": {"value": 7, "tier": "hollow", "source": "log", "label": "誤判回補標準流程步數"},
+  "scope.dMin": {"value": 1, "tier": "hollow", "source": "manual", "label": "計分板範圍起點（D 序號）"},
+  "scope.dMax": {"value": 30, "tier": "hollow", "source": "manual", "label": "計分板範圍終點（D 序號）"},
+  "grid.cams.cols": {"value": 4, "tier": "mock", "source": "mock", "label": "示意：監視牆欄數（不對應真實相機數）"},
+  "grid.cams.rows": {"value": 3, "tier": "mock", "source": "mock", "label": "示意：監視牆列數（不對應真實相機數）"},
+  "grid.cells": {"value": 8, "tier": "mock", "source": "mock", "label": "示意：標注格每邊格數"}
+}

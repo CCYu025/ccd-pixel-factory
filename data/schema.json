@@ -1,0 +1,43 @@
+{
+  "$comment": "events.json 與 numbers.json 的結構；由 scripts/verify.mjs 內建的小型驗證器讀取（支援 type、required、enum、minimum、items、additionalProperties、pattern、minItems）。",
+  "events": {
+    "type": "array",
+    "minItems": 33,
+    "items": {
+      "type": "object",
+      "required": ["id", "d", "floor", "symptom", "rootCause", "fix", "sourceType", "symptomClass"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^E[0-9]{2}$"},
+        "d": {"type": "integer", "minimum": 1},
+        "dEnd": {"type": "integer", "minimum": 1},
+        "floor": {"enum": ["1F", "B1", "B2", "B3", "B2B3", "other", "unknown"]},
+        "symptom": {"type": "string"},
+        "rootCause": {"type": "string"},
+        "fix": {"type": "string"},
+        "sourceType": {"enum": ["log", "screenshot", "manual"]},
+        "symptomClass": {"enum": ["speed", "misjudge", "drift", "jam", "mechanical", "hardware", "software", "network", "stats"]}
+      }
+    }
+  },
+  "numbers": {
+    "type": "object",
+    "additionalProperties": {
+      "type": "object",
+      "required": ["value", "tier", "source", "label"],
+      "additionalProperties": false,
+      "properties": {
+        "value": {"type": "integer", "minimum": 0},
+        "tier": {"enum": ["solid", "hollow", "mock"]},
+        "source": {"enum": ["screenshot", "log", "manual", "mock"]},
+        "suffix": {"enum": ["+", "%"]},
+        "label": {"type": "string"}
+      }
+    }
+  },
+  "tierSources": {
+    "solid": ["screenshot"],
+    "hollow": ["log", "manual"],
+    "mock": ["mock"]
+  }
+}
