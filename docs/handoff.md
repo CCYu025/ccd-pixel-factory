@@ -1,14 +1,15 @@
 # 交接文件（活文件，每次合併與每期完成都要更新）
 
 ## 現況
-- 第一期（P1）程式碼完成，已通過 L2 對抗驗證的第一輪並修完阻擋項與必修項（見「已決定」）。在 `p1-engine` 分支。**刻意尚未推送、沒有遠端**：公開 repo 要等修正後再驗證通過，由使用者自己建立。
-- git 歷史已重寫為乾淨的兩段（main：docs、README、.gitignore；p1-engine：其餘），舊 commit 已用 reflog expire＋gc 清除。
-- `npm run verify` 共 17 條，全綠。
+- 第一期（P1）程式碼完成，已修完 L2 第一輪的阻擋項與必修項（見「已決定」）。repo 已公開，`p1-engine` 已推送，PR 開著等 CI 綠燈後由設計師合併。
+- Pages 網址：https://ccyu025.github.io/ccd-pixel-factory/
+- git 歷史已重寫為乾淨的兩段（main：docs、README、.gitignore；p1-engine：其餘），舊 commit 已清除。
+- `npm run verify` 共 18 條，本機全綠（`L1-4b` 在 CI 上因沒有本機名稱清單而 skipped）。CI 上瀏覽器偶爾起不來，啟動已加重試。
 
 ## 已完成里程碑與 PR
 - main：初始 commit（README、spec、handoff、.gitignore）。
 - `p1-engine`：資料層（33 件事件、numbers、schema）、引擎（固定步長、delta 夾住、`?static`／`?kiosk`／reduced-motion）、英雄場景、DOM 疊層與文字面板、verify、CI 工作流程。
-- PR：尚無。
+- PR：#1（p1-engine → main）。
 
 ## 已決定
 - 檢測優化紀錄 9 筆（L2 第 5 項結論）：7 筆是補圖重訓，2 筆是送料調整，**沒有調過門檻**。論點 2 維持「5 件誤判，4 件靠修補資料重訓，1 件根因在送料」。P3 不要把「檢測優化 9 筆」整組稱為模型優化。
@@ -19,17 +20,17 @@
 - 掃描器不豁免任何檔案（含 spec），掃檔名與所有非二進位檔，先還原零寬字元、跳脫與全形再比對。
 
 ## 下一步
-1. 讓新的 L2 重驗阻擋項與掃描器（歷史、spec、掃描繞過）。
-2. 通過後，由**使用者自己**在主 checkout 執行（代理不得執行）：
-   ```
-   cd "<主 checkout 路徑>"
-   git status
-   gh repo create ccd-pixel-factory --public --source . --push
-   git push -u origin p1-engine
-   gh pr create --base main --head p1-engine --title "P1: data layer, engine, hero scene" --body "見 docs/handoff.md"
-   ```
-   注意：主 checkout 的工作檔案是舊內容（main 的 ref 是從 worktree 端更新的）。執行前先在主 checkout 用 `git checkout -- .` 讓工作檔案對齊新的 main。然後在 repo 設定中把 Pages 的來源設為 GitHub Actions，CI 綠燈後由設計師合併。
+1. PR #1 CI 綠燈後由設計師合併；Pages 來源設為 GitHub Actions。
+2. 主 checkout 的工作檔案是舊內容（main 的 ref 是從 worktree 端更新的），要對齊時在主 checkout 執行 `git reset --hard HEAD`。
 3. P2 敘事層（見 `docs/spec.md` 第 7 節）；期初先交英雄截圖與手機實機截圖給顧問。
+4. 第二期待辦：補上 L2 漏網的 7 種去識別化寫法與守門：
+   - 月日連寫的四位數日期；
+   - 國字日期（中文數字的月與日）；
+   - 日在前月在後的斜線日期；
+   - 個人 email；
+   - base64 編碼的名稱；
+   - 名稱中間夾底線；
+   - workflow 權限或 Pages 複製清單被改動（加規則守住 `.github/workflows`）。
 
 ## 角色
 - 主 session（Opus）：設計師／總監，寫規格與簡報、派工、審查、決定推送與合併，自己不寫程式碼。

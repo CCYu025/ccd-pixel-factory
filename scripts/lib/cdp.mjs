@@ -27,21 +27,30 @@ export function findBrowser() {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export class Browser {
+  /** CI 上瀏覽器偶爾起不來：最多重試 3 次，每次最長等 30 秒（只影響啟動，不放寬任何內容門檻）。 */
   static async launch() {
+    let last;
+    for (let i = 0; i < 3; i += 1) {
+      try { return await Browser.launchOnce(); } catch (err) { last = err; }
+    }
+    throw last;
+  }
+
+  static async launchOnce() {
     const exe = findBrowser();
     if (!exe) throw new Error('找不到 Chrome 或 Edge（可用環境變數 CHROME_PATH 指定）');
     const userDir = mkdtempSync(join(tmpdir(), 'ccd-verify-'));
     const args = [
       '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
-      '--disable-extensions', '--disable-background-networking', '--disable-sync',
+      '--disable-extensions', '--disable-background-networking', '--disable-sync', '--disable-dev-shm-usage',
       '--remote-debugging-port=0', `--user-data-dir=${userDir}`, 'about:blank',
     ];
     if (process.env.CI || process.getuid?.() === 0) args.unshift('--no-sandbox');
     const child = spawn(exe, args, { stdio: 'ignore' });
     const b = new Browser(child, userDir, exe);
     const portFile = join(userDir, 'DevToolsActivePort');
-    for (let i = 0; i < 100 && !existsSync(portFile); i += 1) await sleep(100);
-    if (!existsSync(portFile)) { b.kill(); throw new Error('瀏覽器沒有開啟除錯埠'); }
+    for (let i = 0; i < 300 && !existsSync(portFile) && !b.exited; i += 1) await sleep(100);
+    if (!existsSync(portFile)) { b.kill(); try { rmSync(userDir, { recursive: true, force: true }); } catch { /* 稍後清理 */ } throw new Error('瀏覽器沒有開啟除錯埠'); }
     let portText = '';
     for (let i = 0; i < 50 && !portText.includes('\n'); i += 1) {
       try { portText = readFileSync(portFile, 'utf8'); } catch { /* Windows 上檔案可能暫時被鎖住，稍後重試 */ }
