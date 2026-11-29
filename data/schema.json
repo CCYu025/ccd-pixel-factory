@@ -62,6 +62,7 @@
             "resolvedLabel": {"type": "string"},
             "followUp": {"type": "string"},
             "hunch": {"type": "string"},
+            "partialFloors": {"type": "array", "items": {"enum": ["1F", "B1", "B2", "B3", "out"]}},
             "okFloors": {"type": "array", "items": {"enum": ["1F", "B1", "B2", "B3", "out"]}},
             "neutral": {"type": "object"},
             "whyNot": {"type": "object"},

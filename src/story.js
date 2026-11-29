@@ -178,6 +178,7 @@ export function segState(story, seg, local) {
 
 /** 猜錯說明的文字：固定模板，或「日誌記載：」接核可清單裡的原文。 */
 export function whyNotText(wn, story, quotes) {
+  if (wn === 'partial') return story.ui.partial;
   if (typeof wn === 'string') return story.ui.noRecord;
   const q = quotes.find((x) => x.id === wn.quote);
   return q ? story.ui.logPrefix + q.text : '';

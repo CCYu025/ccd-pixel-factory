@@ -25,6 +25,7 @@
     "hintStatic": "點一層或按數字鍵，或按「下一步」繼續",
     "noRecord": "日誌沒有這一層的異常紀錄",
     "logPrefix": "日誌記載：",
+    "partial": "部分對：殘餘誤判在這一層，見揭曉",
     "step": "下一步",
     "correct": "✓ 答案",
     "meta": "案件 {card.n}／{card.total}",
@@ -48,26 +49,26 @@
     "alarmAt": 0.6,
     "captions": [
       {"text": "產能卡在 {speed.before}（日誌記載）", "start": 0.0, "end": 2.0},
-      {"text": "直覺：AI 模型壞了？", "start": 2.0, "end": 3.5},
-      {"text": "模型沒動。", "start": 3.5, "end": 4.4},
-      {"text": "改走 1F：直振、氣閥、治具", "start": 4.4, "end": 6.1},
-      {"thesis": 0, "start": 6.1, "end": 8.2}
+      {"text": "直覺：AI 模型壞了？", "start": 2.0, "end": 3.4},
+      {"text": "模型沒動。", "start": 3.4, "end": 4.3},
+      {"text": "改走 1F：直振、氣閥、治具", "start": 4.3, "end": 6.0},
+      {"thesis": 0, "start": 6.0, "end": 7.5}
     ],
     "spot": [
       {"start": 0.0, "end": 1.0, "floors": [0], "numbers": ["speed.after"]},
       {"start": 1.0, "end": 2.0, "spotlight": "all", "floors": "all", "numbers": "all"},
       {"start": 2.0, "end": 2.7, "floors": [3], "numbers": [], "b3": "flash"},
-      {"start": 2.7, "end": 4.4, "floors": [], "numbers": [], "b3": "dimmed"},
-      {"start": 4.4, "end": 7.5, "floors": [0], "numbers": ["speed.after"]},
+      {"start": 2.7, "end": 4.3, "floors": [], "numbers": [], "b3": "dimmed"},
+      {"start": 4.3, "end": 7.5, "floors": [0], "numbers": ["speed.after"]},
       {"start": 7.5, "end": 8.2, "spotlight": "board", "floors": [0], "numbers": ["speed.after"], "board": true}
     ],
     "meter": [
       {"from": 0.0, "show": "before"},
-      {"from": 4.4, "show": "mock"},
-      {"from": 5.2, "show": "after"}
+      {"from": 4.3, "show": "mock"},
+      {"from": 5.1, "show": "after"}
     ],
-    "meterFlash": {"at": 5.2, "len": 0.3},
+    "meterFlash": {"at": 5.1, "len": 0.3},
     "split": {"start": 1.0, "crack": 0.2, "slide": 0.3, "shake": 0.17, "dust": 0.4, "light": 0.15},
-    "scout": {"start": 4.4, "walk": 0.8}
+    "scout": {"start": 4.3, "walk": 0.8}
   }
 }

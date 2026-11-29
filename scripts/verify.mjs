@@ -157,7 +157,7 @@ const cases = casesDoc.cases;
 const extraFor = (n) => S.computedExtra(events, numbers, cases.length, n);
 const evById = (id) => events.find((e) => e.id === id);
 const quotes = json('data/audit-quotes.json').quotes;
-const wn = (c) => Object.values(c.whyNot || {}).map((v) => (typeof v === 'string' ? story.ui.noRecord : story.ui.logPrefix + ((quotes.find((q) => q.id === v.quote) || {}).text || '')));
+const wn = (c) => Object.values(c.whyNot || {}).map((v) => (v === 'partial' ? story.ui.partial : typeof v === 'string' ? story.ui.noRecord : story.ui.logPrefix + ((quotes.find((q) => q.id === v.quote) || {}).text || '')));
 const allCaseStrings = () => cases.flatMap((c) => [c.title, c.subtitle, c.symptom, c.body, c.followUp || '', c.resolvedLabel || '', ...wn(c)]);
 const THESIS_TPL = story.closing.theses;
 
@@ -270,7 +270,11 @@ await guard('L1-S4 forbidden-strings', () => {
 await guard('L1-S7 caption-dwell', () => {
   const probs = [];
   const ex = extraFor(0);
-  const R = story.captionRule;
+  // 字幕停留規則是守門常數：資料檔只准更嚴，不准放寬
+  const CAP_PER_CHAR = 0.12; const CAP_MIN = 0.8;
+  if (story.captionRule.perChar < CAP_PER_CHAR || story.captionRule.min < CAP_MIN) probs.push(`captionRule 被放寬（每字 ${story.captionRule.perChar}、下限 ${story.captionRule.min}）`);
+  const R = { perChar: CAP_PER_CHAR, min: CAP_MIN };
+  if (!/（日誌記載）/.test(story.hook.captions[0].text) || !/{speed.before}/.test(story.hook.captions[0].text)) probs.push('鉤子第一句必須是「產能卡在 400（日誌記載）」（含標示）');
   let prevEnd = 0;
   const rows = [];
   for (const c of story.hook.captions) {
@@ -327,6 +331,17 @@ await guard('L1-S9 data-driven', () => {
   add('L1-S9 data-driven', hits.length === 0, hits.length ? `場景或敘事程式碼內有寫死的案件文字：${hits.slice(0, 4).join('、')}` : `掃描 ${files.length} 個 src 檔，沒有任何案件、字幕或論點文字寫死在程式碼裡`);
 });
 
+// 資料檔的文字不得寫死阿拉伯數字（數字一律從資料計算並帶 tier）；story／cases 的所有字串都要掃，D 序號與樓層代號除外
+await guard('L1-S23 story-bare-digits', () => {
+  const probs = [];
+  const strs = [];
+  const walk = (o) => { if (typeof o === 'string') strs.push(o); else if (o && typeof o === 'object') Object.values(o).forEach(walk); };
+  const walkText = (o) => { if (typeof o === 'string') strs.push(o); else if (Array.isArray(o)) o.forEach(walkText); else if (o && typeof o === 'object') for (const [k, v] of Object.entries(o)) if (!['id', 'eventId', 'quote'].includes(k)) walkText(v); };
+  walkText(story); walkText(casesDoc); walkText(quotes);
+  for (const t of strs) if (/\d/.test(t.replace(/\{[^}]+\}/g, '').replace(TOKENS, ''))) probs.push(`裸數字：${t.slice(0, 20)}`);
+  add('L1-S23 story-bare-digits', probs.length === 0, probs.length ? [...new Set(probs)].slice(0, 5).join('；') : `story.json、cases.json、audit-quotes.json 共 ${strs.length} 個字串：除 {數字 token}、樓層代號、D 序號外沒有任何阿拉伯數字（論點與字幕的數字一律從資料計算）`);
+});
+
 // 資料表數字必須與 content-audit 核可的值一致（白名單；改資料表的值就會被抓到）
 await guard('L1-S15 numbers-audit', () => {
   const AUDIT = {
@@ -347,10 +362,13 @@ await guard('L1-S15 numbers-audit', () => {
 
 // 猜錯的說明：只能是固定模板，或「日誌記載：」接核可清單（content-audit 逐字摘錄）裡的原文，文字必須逐字相同
 await guard('L1-S16 whynot-source', () => {
-  const APPROVED = { 'q-e15-sym': '853f770c4abc4785a9285df06e30c34070c35ea6c7abdb44814805ee391976a3', 'q-e08-root': '4c56285b11cec6063058aa942497ff121506db690ce8de19f26d55279969d02c', 'q-e14-root': '9396834bc89a90af845b7f474b9a01d3be4da4c10b3499325d348841d77f7efc', 'q-e11-root': '575f1775c305e22cbe6a01154d25dd93b283215479401b1b090adb0fb02629af' };
+  const APPROVED = { 'q-e08-root': '4c56285b11cec6063058aa942497ff121506db690ce8de19f26d55279969d02c', 'q-e14-root': '9396834bc89a90af845b7f474b9a01d3be4da4c10b3499325d348841d77f7efc' };
   const probs = [];
   let n = 0; let tpl = 0; let quoted = 0;
   if (story.ui.noRecord !== '日誌沒有這一層的異常紀錄') probs.push('固定模板必須是「日誌沒有這一層的異常紀錄」');
+  if (story.ui.partial !== '部分對：殘餘誤判在這一層，見揭曉') probs.push('第三種模板必須是「部分對：殘餘誤判在這一層，見揭曉」');
+  const e10p = cases.find((c) => c.eventId === 'E10');
+  if (JSON.stringify(e10p.partialFloors) !== '["1F"]') probs.push('E10 的 partialFloors 應為 [1F]');
   if (story.ui.logPrefix !== '日誌記載：') probs.push('引用前綴必須是「日誌記載：」');
   for (const q of quotes) {
     const h = createHash('sha256').update(q.text).digest('hex');
@@ -361,6 +379,8 @@ await guard('L1-S16 whynot-source', () => {
   for (const c of cases) {
     for (const [f, v] of Object.entries(c.whyNot || {})) {
       n += 1;
+      if (v === 'partial') { if (!(c.partialFloors || []).includes(f)) probs.push(`${c.id}.${f}：「部分對」模板只能用在 partialFloors`); tpl += 1; continue; }
+      if ((c.partialFloors || []).includes(f)) { probs.push(`${c.id}.${f}：partialFloors 的樓層必須用「部分對」模板`); continue; }
       if (v === 'noRecord') { tpl += 1; continue; }
       const q = v && typeof v === 'object' ? quotes.find((x) => x.id === v.quote) : null;
       if (!q) { probs.push(`${c.id}.${f}：既不是固定模板也不是 audit-quotes 的引用`); continue; }
@@ -387,6 +407,9 @@ await guard('L1-S19 terms', () => {
   const strs = [];
   const walk = (o) => { if (typeof o === 'string') strs.push(o); else if (o && typeof o === 'object') Object.values(o).forEach(walk); };
   walk(story); walk(casesDoc);
+  // 所有會發佈的文字：事件資料的文字欄位、index.html 的可見文字與屬性、程式碼字串
+  for (const e of events) for (const k of ['symptom', 'rootCause', 'fix', 'suspected']) if (e[k]) strs.push(e[k]);
+  strs.push(read('index.html').replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, ''));
   for (const f of readdirSync(join(ROOT, 'src')).filter((x) => x.endsWith('.js') && x !== 'glyphs.js')) strs.push(...stringLiterals(read(`src/${f}`)));
   for (const t of strs) {
     if (t.replace(/訓練資料|資料集/g, '').includes('資料')) probs.push(`單獨的「資料」：${t.slice(0, 16)}`);
@@ -951,7 +974,7 @@ try {
       if (!ok.r || ok.kind !== 'tour') probs.push('點擊後沒有立刻揭曉');
       if (ok.dt > 100) probs.push(`點擊到揭曉 ${ok.dt.toFixed(0)}ms > 100ms`);
       if (!/✓/.test(ok.card)) probs.push('揭曉畫面沒有 ✓');
-      const wv = (cases[ci].whyNot || {})['1F']; const wrongTxt = typeof wv === 'string' ? story.ui.noRecord : wv && wv.text;
+      const wv = (cases[ci].whyNot || {})['1F']; const wrongTxt = wv === 'partial' ? story.ui.partial : typeof wv === 'string' ? story.ui.noRecord : wv && story.ui.logPrefix + quotes.find((q) => q.id === wv.quote).text;
       if (cases[ci].eventId !== 'E21' && S.answerFloors(evById(cases[ci].eventId).floor).includes('1F') === false && wrongTxt && !ok.card.includes(wrongTxt)) probs.push('猜錯時沒有說明「為什麼不是這一層」');
       const again = await pg.eval(`__pf.guess('B2')`);
       if (again) probs.push('揭曉後再點擊仍被接受（連點）');
@@ -1129,33 +1152,46 @@ try {
   });
 
 
-  // ---------- L1-S20 鉤子期間計分板完全不可見（桌面與手機；文字、數字、長條）；點亮後才看得到 ----------
+  // ---------- L1-S20 計分板可見性：獨立量測第一次可見的時間，必須等於「論點 1 字幕結束」 ----------
+  // 鉤子＝0 秒到論點 1 停留結束；計分板整段鉤子保持暗，在論點 1 結束那一刻（鉤子最後一拍）才點亮。
+  // 這裡不讀 scoreboardLitAt：只用 DOM 可見性與畫布像素逐幀量測，再和字幕結束時間比對（誤差 ≤1 幀）。
   await guard('L1-S20 scoreboard-hidden', async () => {
     const probs = [];
-    let n = 0;
+    const FRAME = 1 / 12;
+    const thesisCap = story.hook.captions.find((c) => c.thesis === 0);
+    if (!thesisCap) { add('L1-S20 scoreboard-hidden', false, '鉤子沒有論點 1 字幕'); return; }
+    const PIX = "(() => { const L = __pf.layout().scoreboard; const d = document.getElementById('c').getContext('2d').getImageData(L.x, L.y, L.w, L.h).data; let o = 0; for (let i = 0; i < d.length; i += 4) if (d[i] !== 11 || d[i + 1] !== 11 || d[i + 2] !== 18) o += 1; return o; })()";
+    const PROBE = "(() => { const labs = [...document.querySelectorAll('#labels .g-sb')]; return { vis: labs.filter((l) => getComputedStyle(l).visibility !== 'hidden' && getComputedStyle(l).display !== 'none').length, total: labs.length, aria: document.getElementById('labels').getAttribute('aria-hidden') }; })()";
+    let first = null; let n = 0;
     await withPage('?static&t=0', { width: 1280, height: 720 }, async (pg) => {
-      for (let t = 0; t < story.hook.scoreboardLitAt - 0.05; t += 1 / 15) {
+      for (let k = 0; k * FRAME < story.hook.end - 1e-6; k += 1) {
+        const t = k * FRAME + 1e-6;
         await pg.eval(`__pf.seek(${t})`);
-        const r = await pg.eval("(() => { const L = __pf.layout().scoreboard; const d = document.getElementById('c').getContext('2d').getImageData(L.x, L.y, L.w, L.h).data; let other = 0; for (let i = 0; i < d.length; i += 4) if (d[i] !== 11 || d[i + 1] !== 11 || d[i + 2] !== 18) other += 1; const labs = [...document.querySelectorAll('#labels .g-sb')]; return { visible: labs.filter((l) => getComputedStyle(l).visibility !== 'hidden' && getComputedStyle(l).display !== 'none').length, total: labs.length, other, ariaHidden: document.getElementById('labels').getAttribute('aria-hidden') }; })()");
+        const r = await pg.eval(PROBE);
+        const other = await pg.eval(PIX);
         n += 1;
-        if (r.total === 0) probs.push('找不到計分板標籤（檢查失效）');
-        if (r.visible) probs.push(`t=${t.toFixed(2)} 計分板有 ${r.visible} 個文字標籤可見`);
-        if (r.other) probs.push(`t=${t.toFixed(2)} 計分板畫布區有 ${r.other} 個非墨色像素（長條或數字）`);
-        if (r.ariaHidden !== 'true') probs.push('標籤層不在無障礙樹外');
-        if (probs.length > 3) break;
+        if (r.total === 0) { probs.push('找不到計分板標籤（檢查失效）'); break; }
+        if (r.aria !== 'true') probs.push('標籤層不在無障礙樹外');
+        const visible = r.vis > 0 || other > 0;
+        if (visible && first === null) first = { t, labels: r.vis > 0, pixels: other > 0 };
+        if (first !== null && !(r.vis > 0 && other > 0)) probs.push(`t=${t.toFixed(2)} 計分板點亮後文字與畫布沒有同時可見`);
       }
-      await pg.eval(`__pf.seek(${story.hook.scoreboardLitAt + 0.2})`);
-      const lit = await pg.eval("[...document.querySelectorAll('#labels .g-sb')].filter((l) => getComputedStyle(l).visibility !== 'hidden').length");
-      if (!lit) probs.push('計分板點亮後標籤仍然不可見');
     });
+    if (first === null) probs.push('鉤子期間計分板從未點亮');
+    else {
+      if (Math.abs(first.t - thesisCap.end) > FRAME + 1e-6) probs.push(`計分板第一次可見在 ${first.t.toFixed(2)} 秒，論點 1 字幕結束在 ${thesisCap.end} 秒（差超過 1 幀）`);
+      if (first.labels !== first.pixels) probs.push('第一次可見時，文字標籤與畫布像素不是同一幀出現');
+    }
     for (const t of [0.5, 2.6, 5.0, 7.0]) {
       await withPage(`?static&t=${t}`, { width: 390, height: 844, mobile: true }, async (pg) => {
         const r = await pg.eval("(() => ({ gated: [...document.querySelectorAll('#panel .story-gated')].filter((n) => getComputedStyle(n).display !== 'none').length, total: document.querySelectorAll('#panel .story-gated').length, board: [...document.querySelectorAll('#panel .board, #panel .board *')].filter((n) => n.getClientRects().length).length }))()");
+        const px = await pg.eval(PIX);
         if (!r.total) probs.push('手機面板找不到計分板區塊（檢查失效）');
         if (r.gated || r.board) probs.push(`手機 t=${t} 計分板區塊可見（${r.gated}／${r.board}）`);
+        if (px) probs.push(`手機 t=${t} 畫布上的計分板有 ${px} 個非墨色像素`);
       });
     }
-    add('L1-S20 scoreboard-hidden', probs.length === 0, probs.length ? [...new Set(probs)].slice(0, 5).join('；') : `鉤子 ${n} 個取樣點，桌面計分板的文字標籤全部 hidden、畫布區全為墨色，標籤層 aria-hidden；手機面板的計分板區塊不顯示；點亮後才可見`);
+    add('L1-S20 scoreboard-hidden', probs.length === 0, probs.length ? [...new Set(probs)].slice(0, 5).join('；') : `逐幀（${n} 幀）獨立量測：計分板第一次可見在 ${first.t.toFixed(2)} 秒，等於論點 1 字幕結束 ${thesisCap.end} 秒（≤1 幀）；之前文字標籤全 hidden、畫布區全為墨色、標籤層 aria-hidden；手機面板與畫布同樣不可見`);
   });
 
   // ---------- L1-S21 E10 的敘事：直覺一拍、揭曉只有 B2 打 ✓、另起一拍；數字鍵對應 ----------
@@ -1199,6 +1235,50 @@ try {
       });
     }
     add('L1-S21 e10-and-keys', probs.length === 0, probs.length ? [...new Set(probs)].slice(0, 5).join('；') : 'E10：直覺那一拍 B3 先亮後暗；揭曉只有 B2 打 ✓、B3 中性「AI 模型沒換」；「殘餘誤判 → 1F」另起一拍；按鈕顯示 1–5 且數字鍵對應正確');
+  });
+
+
+  // ---------- L1-S22 live region 在任何狀態都不是 visibility:hidden／display:none；whyNot 的渲染結果逐字驗證 ----------
+  await guard('L1-S22 live-and-whynot', async () => {
+    const probs = [];
+    const LIVE = "(() => { const out = []; for (const id of ['card', 'cap']) { const n = document.getElementById(id); const c = getComputedStyle(n); if (c.visibility === 'hidden' || c.display === 'none') out.push(id + ':' + c.visibility + '/' + c.display); if (n.hasAttribute('hidden')) out.push(id + ':hidden attr'); } return out; })()";
+    let samples = 0;
+    for (const [w, h, mobile] of [[1280, 720, false], [390, 844, true]]) {
+      await withPage('?static&t=0', { width: w, height: h, mobile }, async (pg) => {
+        for (const r of webPlan.rounds) for (const sg of r.segs) {
+          for (const dt of [0.3, Math.min(1.5, (sg.end - sg.start) * 0.8)]) {
+            await pg.eval(`__pf.seek(${r.offset + sg.start + dt})`);
+            const bad = await pg.eval(LIVE);
+            samples += 1;
+            if (bad.length) probs.push(`${w}×${h} ${sg.kind} 的 live region 被隱藏：${bad.join('、')}`);
+          }
+        }
+      });
+    }
+    // 猜錯說明：對每個案件、每個樓層下 guess，渲染後的 .why 必須逐字等於模板或「日誌記載：」＋核可引文
+    let whys = 0;
+    for (const [ci, c] of cases.entries()) {
+      if (!c.guess) continue;
+      const ev = evById(c.eventId);
+      const answers = S.answerFloors(ev.floor);
+      const gs = segOf(webPlan, 0, 'guess', ci);
+      for (const f of ['1F', 'B1', 'B2', 'B3', 'out']) {
+        if (answers.includes(f)) continue;
+        const v = (c.whyNot || {})[f];
+        let want = null;
+        if (v === 'partial') want = story.ui.partial;
+        else if (v === 'noRecord') want = story.ui.noRecord;
+        else if (v && v.quote) want = story.ui.logPrefix + quotes.find((q) => q.id === v.quote).text;
+        await withPage('?static&t=0', { width: 1280, height: 720 }, async (pg) => {
+          await pg.eval(`__pf.seek(${absStart(webPlan, 0, gs) + 1})`);
+          await pg.eval(`__pf.guess('${f}')`);
+          const got = await pg.eval("(() => { const n = document.querySelector('#card .why'); return n ? n.textContent : null; })()");
+          whys += 1;
+          if (got !== want) probs.push(`${c.id} 猜 ${f}：畫面上的說明「${got}」不等於模板或核可引文「${want}」`);
+        });
+      }
+    }
+    add('L1-S22 live-and-whynot', probs.length === 0, probs.length ? [...new Set(probs)].slice(0, 5).join('；') : `${samples} 個取樣（桌面與手機、每一段）：#card 與 #cap 的 live region 都不是 visibility:hidden／display:none；${whys} 種猜錯情境，渲染後的說明逐字等於模板或核可引文`);
   });
 
   // ---------- 引擎行為：delta 夾住、reduced-motion、?static ----------

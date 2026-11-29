@@ -41,9 +41,7 @@
       "resolvedLabel": "✓ 補訓練資料重訓",
       "followUp": "殘餘誤判 → 根因在 1F 送料（排料重疊）",
       "whyNot": {
-        "1F": {
-          "quote": "q-e11-root"
-        },
+        "1F": "partial",
         "B1": "noRecord",
         "out": "noRecord"
       },
@@ -77,7 +75,10 @@
       ],
       "neutral": {
         "B3": "AI 模型沒換"
-      }
+      },
+      "partialFloors": [
+        "1F"
+      ]
     },
     {
       "id": "drift",
@@ -139,9 +140,7 @@
       "guess": true,
       "whyNot": {
         "1F": "noRecord",
-        "B1": {
-          "quote": "q-e15-sym"
-        },
+        "B1": "noRecord",
         "B2": "noRecord",
         "B3": "noRecord"
       },
