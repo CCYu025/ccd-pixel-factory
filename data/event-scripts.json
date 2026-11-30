@@ -1,0 +1,119 @@
+{
+  "$comment": "事件劇本：每個事件由一串「拍」組成（出事、懷疑、查找、修、發現、恢復）。內容固定、由人寫、附出處；執行期不產生新內容。V2 的隨機排程只會挑選與排序，不會改內容。bubble.basis：logged＝日誌記載的動作或懷疑（實線泡泡）；routine＝劇本的合理動作、日誌沒有逐項記載（實線泡泡，不宣稱日誌）；bystander＝旁觀者的直覺（虛線泡泡，不屬於任何人）。bubble.kind：suspect＝懷疑 AI；action／discover＝動作與發現。suspect 欄位：null＝日誌沒有記載懷疑；model＝日誌記載工程師先懷疑 AI 模型（只有 E10、E11）。source 的第一段是 events.json 的事件編號。illustrative：機制示意（直振空隙、轉盤空轉、機器人等料），只畫能從日誌記載的根因直接推得的現象，不演日誌沒有的結果（例如單步修理有沒有效果）。",
+  "scripts": [
+    {
+      "id": "e21",
+      "eventId": "E21",
+      "suspect": null,
+      "symptomFloor": 0,
+      "rootFloor": 0,
+      "beats": [
+        {
+          "id": "incident", "dur": 3, "source": "E21.symptom", "panel": 1.5,
+          "illustrative": { "eventId": "E21", "from": "rootCause", "what": ["flow-gap", "platter-empty", "robot-wait"] },
+          "cam": { "k": "full" }, "speed": "low", "flow": "sparse", "turnParts": 0,
+          "beacons": [{ "floor": 0, "state": "spin" }], "robot": "wait", "warn": true,
+          "eng": { "x": 50, "pose": "surprised", "view": "front", "walk": 0.8 },
+          "bubbles": [],
+          "sr": "送料線出現空隙，速度表降到約一半並閃動，警示燈亮起。"
+        },
+        {
+          "id": "suspect", "dur": 3, "source": "E21.suspected:none", "panel": 1.5,
+          "illustrative": { "eventId": "E21", "from": "rootCause", "what": ["flow-gap", "platter-empty", "robot-wait"] },
+          "cam": { "k": "stack", "y1": 20, "y2": 170, "cx": 240 }, "speed": "low", "flow": "sparse", "turnParts": 0,
+          "beacons": [{ "floor": 0, "state": "spin" }],
+          "robot": [{ "pose": "flinch", "for": 0.5 }, { "pose": "wait" }],
+          "eng": { "from": 126, "x": 176, "pose": "idle", "view": "side", "flip": true, "walk": 1.2 },
+          "bubbles": [{ "ids": ["brain", "q"], "basis": "bystander", "kind": "suspect", "at": "robot", "dx": -7 }],
+          "sr": "畫面上下同框：上方送料機構的轉盤沒有零件，下方 AI 機器人在等待。旁觀者的直覺：是 AI 出問題嗎？日誌沒有記載這個懷疑。"
+        },
+        {
+          "id": "look", "dur": 3, "source": "E21.rootCause", "panel": 1.5,
+          "illustrative": { "eventId": "E21", "from": "rootCause", "what": ["flow-gap", "platter-empty", "robot-wait"] },
+          "cam": { "k": "floor", "f": 0, "cx": 150 }, "speed": "low", "flow": "sparse", "turnParts": 0,
+          "beacons": [{ "floor": 0, "state": "spin" }], "robot": "wait",
+          "eng": { "x": 176, "pose": "idle", "view": "side", "flip": true },
+          "bubbles": [{ "ids": ["look", "gear"], "basis": "routine", "kind": "action", "at": "eng", "dx": -10 }],
+          "sr": "工程師回到送料機構，查看直振上的零件。"
+        },
+        {
+          "id": "fix1", "dur": 2.5, "source": "E21.fix:jig",
+          "illustrative": { "eventId": "E21", "from": "rootCause", "what": ["flow-gap", "platter-empty", "robot-wait"] },
+          "cam": { "k": "floor", "f": 0, "cx": 150 }, "speed": "low", "flow": "sparse", "turnParts": 0,
+          "beacons": [{ "floor": 0, "state": "spin" }], "robot": "wait", "hi": "jig",
+          "eng": { "x": 170, "pose": "crouch", "view": "side", "flip": true, "held": "wrench", "walk": 0.4 },
+          "bubbles": [{ "ids": ["fix"], "basis": "logged", "kind": "action", "at": "eng", "dx": -2 }],
+          "sr": "工程師蹲下，調整直振治具。"
+        },
+        {
+          "id": "fix2", "dur": 2.5, "source": "E21.fix:valve",
+          "illustrative": { "eventId": "E21", "from": "rootCause", "what": ["flow-gap", "platter-empty", "robot-wait"] },
+          "cam": { "k": "floor", "f": 0, "cx": 150 }, "speed": "low", "flow": "sparse", "turnParts": 0,
+          "beacons": [{ "floor": 0, "state": "spin" }], "robot": "wait", "hi": "valve",
+          "eng": { "x": 124, "pose": "operate", "view": "side", "flip": true, "walk": 1.0 },
+          "bubbles": [],
+          "sr": "工程師調整氣閥。"
+        },
+        {
+          "id": "fix3", "dur": 2.5, "source": "E21.fix:selfmade-jig",
+          "illustrative": { "eventId": "E21", "from": "rootCause", "what": ["flow-gap", "platter-empty", "robot-wait"] },
+          "cam": { "k": "floor", "f": 0, "cx": 150 }, "speed": "low", "flow": "sparse", "turnParts": 0,
+          "beacons": [{ "floor": 0, "state": "spin" }], "robot": "wait", "hi": "socket",
+          "eng": { "x": 96, "pose": "operate", "view": "side", "flip": false, "held": "jig", "walk": 1.0 },
+          "bubbles": [],
+          "sr": "工程師裝上一塊自製的簡易治具。"
+        },
+        {
+          "id": "fix4", "dur": 2.5, "source": "E21.fix:frequency",
+          "illustrative": { "eventId": "E21", "from": "rootCause", "what": ["flow-gap", "platter-empty", "robot-wait"] },
+          "cam": { "k": "floor", "f": 0, "cx": 150 }, "speed": "low", "flow": "sparse", "turnParts": 0,
+          "beacons": [{ "floor": 0, "state": "spin" }], "robot": "wait", "hi": "freq", "selfJig": true, "freq": 1,
+          "eng": { "x": 212, "pose": "operate", "view": "side", "flip": true, "walk": 1.6 },
+          "bubbles": [{ "ids": ["fix", "gear"], "basis": "logged", "kind": "action", "at": "eng", "dx": -6 }],
+          "sr": "工程師撥動頻率旋鈕。"
+        },
+        {
+          "id": "discover", "dur": 1, "source": "E21.rootCause",
+          "illustrative": { "eventId": "E21", "from": "rootCause", "what": ["flow-gap", "platter-empty", "robot-wait"] },
+          "cam": { "k": "floor", "f": 0, "cx": 150 }, "speed": "low", "flow": "sparse", "turnParts": 0,
+          "beacons": [{ "floor": 0, "state": "spin" }], "robot": "wait", "selfJig": true, "freq": 1,
+          "eng": { "x": 212, "pose": "talk", "view": "front" },
+          "bubbles": [{ "ids": ["ex", "gear", "ok"], "basis": "logged", "kind": "discover", "at": "eng", "dx": -12, "tail": 16 }],
+          "sr": "工程師發現問題在送料機構。"
+        },
+        {
+          "id": "recover1", "dur": 1, "source": "E21.fix:frequency",
+          "cam": { "k": "floor", "f": 0, "cx": 150 }, "speed": "dots", "flow": "dense", "turnParts": 4,
+          "beacons": [{ "floor": 0, "state": "green", "until": 0.5 }], "robot": "busy", "selfJig": true, "freq": 1,
+          "eng": { "x": 212, "pose": "talk", "view": "front" },
+          "bubbles": [{ "ids": ["ex", "gear", "ok"], "basis": "logged", "kind": "discover", "at": "eng", "dx": -12, "tail": 16 }],
+          "sr": "零件開始變密，速度數字以灰點過場，警示燈亮綠後熄滅。"
+        },
+        {
+          "id": "recover2", "dur": 2, "source": "E21.fix:frequency", "panel": 1.0,
+          "cam": { "k": "floor", "f": 0, "cx": 150 }, "speed": "normal", "flow": "dense", "turnParts": 8,
+          "beacons": [], "robot": "busy", "selfJig": true, "freq": 1,
+          "eng": { "x": 212, "pose": "talk", "view": "front" },
+          "bubbles": [{ "ids": ["ex", "gear", "ok"], "basis": "logged", "kind": "discover", "at": "eng", "dx": -12, "tail": 16 }],
+          "sr": "速度回到正常範圍。"
+        },
+        {
+          "id": "verdict", "dur": 2, "source": "E21.rootCause", "panel": 1.0,
+          "cam": { "k": "verdict" }, "speed": "normal", "flow": "dense", "turnParts": 8,
+          "beacons": [], "robot": [{ "pose": "headTurn", "for": 1.2 }, { "pose": "lookUp" }], "selfJig": true, "freq": 1,
+          "eng": { "x": 212, "pose": "talk", "view": "front" },
+          "bubbles": [],
+          "sr": "AI 機器人轉頭搖頭，然後抬頭看向送料機構的方向，以此象徵問題不在它。"
+        },
+        {
+          "id": "return", "dur": 3, "source": "E21.fix",
+          "cam": { "k": "full" }, "speed": "normal", "flow": "dense", "turnParts": 8,
+          "beacons": [], "robot": "busy", "selfJig": true, "freq": 1,
+          "eng": { "x": 17, "pose": "idle", "view": "front", "flip": true, "walk": 2.6 },
+          "bubbles": [],
+          "sr": "工程師走回電梯，繼續巡檢。"
+        }
+      ]
+    }
+  ]
+}
