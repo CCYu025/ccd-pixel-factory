@@ -23,7 +23,7 @@
           "cam": { "k": "stack", "y1": 20, "y2": 170, "cx": 240 }, "speed": "low", "flow": "sparse", "turnParts": 0,
           "beacons": [{ "floor": 0, "state": "spin" }],
           "robot": [{ "pose": "flinch", "for": 0.5 }, { "pose": "wait" }],
-          "eng": { "x": 176, "pose": "idle", "view": "side", "flip": true, "walk": 2.8 },
+          "eng": { "from": 126, "x": 176, "pose": "idle", "view": "side", "flip": true, "walk": 1.2 },
           "bubbles": [{ "ids": ["brain", "q"], "basis": "bystander", "kind": "suspect", "at": "robot", "dx": -7 }],
           "sr": "畫面上下同框：上方送料機構的轉盤沒有零件，下方 AI 機器人在等待。旁觀者的直覺：是 AI 出問題嗎？日誌沒有記載這個懷疑。"
         },
@@ -59,9 +59,9 @@
           "illustrative": { "eventId": "E21", "from": "rootCause", "what": ["flow-gap", "platter-empty", "robot-wait"] },
           "cam": { "k": "floor", "f": 0, "cx": 150 }, "speed": "low", "flow": "sparse", "turnParts": 0,
           "beacons": [{ "floor": 0, "state": "spin" }], "robot": "wait", "hi": "socket",
-          "eng": { "from": 52, "x": 96, "pose": "operate", "view": "side", "flip": false, "held": "jig", "walk": 2.0 },
+          "eng": { "x": 96, "pose": "operate", "view": "side", "flip": false, "held": "jig", "walk": 1.0 },
           "bubbles": [],
-          "sr": "工程師從電梯捧來一塊自製的簡易治具，裝在震動盤出口與直振的接口。"
+          "sr": "工程師裝上一塊自製的簡易治具。"
         },
         {
           "id": "fix4", "dur": 2.5, "source": "E21.fix:frequency",
@@ -103,7 +103,7 @@
           "beacons": [], "robot": [{ "pose": "headTurn", "for": 1.2 }, { "pose": "lookUp" }], "selfJig": true, "freq": 1,
           "eng": { "x": 212, "pose": "talk", "view": "front" },
           "bubbles": [],
-          "sr": "AI 機器人轉頭搖頭，然後抬頭看向送料機構的方向：問題不在它。"
+          "sr": "AI 機器人轉頭搖頭，然後抬頭看向送料機構的方向，以此象徵問題不在它。"
         },
         {
           "id": "return", "dur": 3, "source": "E21.fix",
