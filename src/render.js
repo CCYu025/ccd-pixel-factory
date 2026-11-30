@@ -22,8 +22,8 @@ export function createRenderer({ scene }) {
       if (F.pointer) pointer(P, x, e.y);
     }
     for (const b of F.bubbles) bubble(P, b.X, b.Y, b.ids, { dashed: b.dashed, tail: b.tail, tailDir: b.tailDir });
-    if (F.warn) {
-      if (F.warnBg) P.r(187, 33, 10, 10, 0);
+    if (F.warn && F.warnOn) {
+      P.r(187, 33, 10, 10, 0);
       P.spr(SYM.warn, SM, 188, 34);
     }
     if (F.dim) scene.dimExcept(F.dim);

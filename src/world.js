@@ -53,6 +53,9 @@ export function createWorld({ numbers, world, scripts }) {
   const scales = world.camera.scales;
   const R = world.routine;
   const P = world.prologue;
+  // 所有閃爍與旋轉的週期都在 data/world.json 的 flicker（verify 檢查每一個的有效頻率 ≤2Hz）
+  const FLK = world.flicker;
+  const half = (t, period) => ((t / period) % 1) >= 0.5; // 一個週期的後半段為 true
 
   // 劇本：把每一拍展開成絕對起訖時間
   const resolved = scripts.scripts.map((script) => {
@@ -122,7 +125,7 @@ export function createWorld({ numbers, world, scripts }) {
     const u = leg.t1 > leg.t0 ? Math.min(1, (rt - leg.t0) / (leg.t1 - leg.t0)) : 1;
     const out = { car: { y: CAR_Y[leg.floor === undefined ? 0 : leg.floor], open: 2 }, eng: null, bubble: null, sr: R.sr.idle, srKey: 'routine:idle' };
     const inCar = (floor) => ({ x: CAR_X, y: FOOT_Y(floor), pose: 'idle', view: 'front', flip: false, held: null, walking: false, floor });
-    const walkPose = () => (Math.floor(t * 4) % 2 ? 'walkA' : 'walkB');
+    const walkPose = () => (half(t, FLK.walkPeriod) ? 'walkA' : 'walkB');
     if (leg.kind === 'close') {
       out.car = { y: CAR_Y[leg.floor], open: u < 0.34 ? 2 : u < 0.67 ? 1 : 0 };
       out.eng = inCar(leg.floor); // 電梯廂是透明的：門關著、移動中，工程師都看得到
@@ -163,7 +166,7 @@ export function createWorld({ numbers, world, scripts }) {
     const startX = e.from !== undefined ? e.from : prevEnd(res, i, k);
     const floor = e.floor || 0;
     if (e.walk > 0 && s < e.walk && startX !== e.x) {
-      return { x: lerp(startX, e.x, s / e.walk), y: FOOT_Y(floor), pose: Math.floor(t * 4) % 2 ? 'walkA' : 'walkB', view: 'side', flip: e.x < startX, held: e.held || null, walking: true, floor };
+      return { x: lerp(startX, e.x, s / e.walk), y: FOOT_Y(floor), pose: half(t, FLK.walkPeriod) ? 'walkA' : 'walkB', view: 'side', flip: e.x < startX, held: e.held || null, walking: true, floor };
     }
     return { x: e.x, y: FOOT_Y(floor), pose: e.pose, view: e.view, flip: !!e.flip, held: e.held || null, walking: false, floor };
   }
@@ -174,9 +177,9 @@ export function createWorld({ numbers, world, scripts }) {
       for (const q of spec) { if (q.for === undefined || s < acc + q.for) return robotPoseOf(q.pose, s - acc, t); acc += q.for; }
       return robotPoseOf(spec[spec.length - 1].pose, s, t);
     }
-    if (spec === 'busy') return Math.floor(t * 4) % 2 === 0 ? 'judge' : 'idle';
+    if (spec === 'busy') return half(t, FLK.eyePeriod) ? 'idle' : 'judge';
     if (spec === 'wait') return Math.floor(t * 0.7) % 3 === 2 ? 'lookL' : 'wait';
-    if (spec === 'headTurn') return ['turnL', 'idle', 'turnR', 'idle'][Math.floor(t * 4) % 4];
+    if (spec === 'headTurn') return ['turnL', 'idle', 'turnR', 'idle'][Math.floor((t / FLK.headTurnPeriod) * 4) % 4];
     return spec;
   };
 
@@ -197,7 +200,7 @@ export function createWorld({ numbers, world, scripts }) {
       const [w0, w1] = P.walk;
       {
         if (t < w0) F.eng = { x: P.from, y: FOOT_Y(0), pose: 'idle', view: 'front', flip: false, held: null, walking: false, floor: 0 };
-        else if (t < w1) F.eng = { x: lerp(P.from, P.to, (t - w0) / (w1 - w0)), y: FOOT_Y(0), pose: Math.floor(t * 4) % 2 ? 'walkA' : 'walkB', view: 'side', flip: false, held: null, walking: true, floor: 0 };
+        else if (t < w1) F.eng = { x: lerp(P.from, P.to, (t - w0) / (w1 - w0)), y: FOOT_Y(0), pose: half(t, FLK.walkPeriod) ? 'walkA' : 'walkB', view: 'side', flip: false, held: null, walking: true, floor: 0 };
         else F.eng = { x: P.to, y: FOOT_Y(0), pose: 'idle', view: 'front', flip: false, held: null, walking: false, floor: 0 };
       }
       F.pointer = t < P.pointerFor && !!F.eng;
@@ -230,19 +233,19 @@ export function createWorld({ numbers, world, scripts }) {
       }
     }
     // 派生：同一個 1 Hz 時鐘讓警示燈正面幀、速度閃動、警示符號同相
-    F.beaconFrame = still ? 3 : Math.floor((((t + 0.3) % 1) + 1) % 1 * 8) % 8;
-    F.blink = still ? true : Math.floor(t * 4) % 2 === 1;
+    F.beaconFrame = still ? 3 : Math.floor((((((t + 0.3) / FLK.beaconPeriod) % 1) + 1) % 1) * 8) % 8;
+    F.blink = still ? true : half(t, FLK.hiPeriod);
     F.lampBeat = still ? -1 : Math.floor(t) % 12;
-    F.labelBox = still ? true : Math.floor(t * 2) % 2 === 0;
+    F.labelBox = still ? true : !half(t, FLK.labelPeriod);
     F.annHeld = !still && Math.floor(t) % 4 === 3 ? 'card' : null;
-    F.warnBg = still ? false : Math.floor(t * 2) % 2 === 0;
+    F.warnOn = still ? true : !half(t, FLK.warnPeriod); // ⚠ 本身明暗交替（不只是底色），好讓光敏量測看得到
     // 速度
     const nums = [];
     let speed;
     if (F.speedMode === 'dots') speed = { text: '...', style: 'dots', flash: false, dim: false };
     else if (F.speedMode === 'low') {
       const v = lowWalk(t);
-      speed = { text: String(v), style: 'hollow', flash: true, dim: !still && Math.floor(t * 2) % 2 === 1 };
+      speed = { text: String(v), style: 'hollow', flash: true, dim: !still && half(t, FLK.speedPeriod) };
       nums.push({ key: 'speed.low', value: v, tier: 'hollow', anchor: 'speed.before', range: ['speed.lowMin', 'speed.lowMax'] });
     } else {
       const v = normalWalk(t);

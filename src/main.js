@@ -112,6 +112,7 @@ async function boot() {
     seek: (t) => engine.seek(t),
     at: (t, opts) => world.at(t, opts),
     frame: () => last,
+    renderAt: (t) => render(t), // 測試用：不量化到 12fps 步長，直接渲染指定時間（量測閃爍時以 60fps 取樣）
     feed: (dt) => engine.feed(dt),
     advance: (sec) => engine.advance(sec),
     ticks: () => engine.ticks,

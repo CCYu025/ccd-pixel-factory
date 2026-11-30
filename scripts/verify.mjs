@@ -461,8 +461,12 @@ await guard('V-K routine-bubbles', () => {
       }
     }
     // 日常中任何時刻的泡泡都必須是巡檢泡泡
-    for (let t = base + 0.5; t < base + (sch.replayEvery - len); t += 0.5) {
+    for (let t = base + 0.01; t < base + (sch.replayEvery - len) - 0.01; t += FRAME) {
       const F = w.at(t);
+      // 逐格：泡泡只能在「停下來查看」的前 bubbleFor 秒出現；走路、電梯移動、開關門、待命各段都必須是 0 個
+      { const rt = t - base; const leg = legs.find((l) => rt >= l.t0 && rt < l.t1);
+        const allowed = leg && leg.kind === 'dwell' && rt - leg.t0 < R.bubbleFor + 0.05;
+        if (F.bubbles.length && !allowed) { probs.push(`第 ${k} 輪在「${leg ? leg.kind : '?'}」段出現泡泡（只能在停下來查看的前 ${R.bubbleFor} 秒）`); break; } }
       for (const q of F.bubbles) {
         if (q.basis !== 'routine' || q.kind !== 'action' || q.ids.includes('q') || q.ids[0] !== 'look') { probs.push(`第 ${k} 輪日常出現非巡檢泡泡 ${q.ids.join('＋')}（${q.basis}／${q.kind}）`); break; }
         if (q.owner !== 'eng') { probs.push(`第 ${k} 輪日常泡泡掛在 ${q.owner} 頭上（只能掛在人物頭上，不得掛在 AI 機器人）`); break; }
@@ -474,6 +478,27 @@ await guard('V-K routine-bubbles', () => {
   if (stray) probs.push(`停留的 ${R.bubbleFor} 秒之後仍有泡泡（${stray} 格）`);
   if (dwells < 100) probs.push(`60 輪只有 ${dwells} 次停留，檢查失效`);
   add('V-K routine-bubbles', probs.length === 0, probs.length ? [...new Set(probs)].slice(0, 5).join('；') : `60 輪 ${dwells} 次停留：每次前 ${R.bubbleFor} 秒都出「查看＋站點符號」（符號與樓層招牌同形，${shown} 格），basis＝routine、kind＝action、實線；其餘時間沒有泡泡；日常中沒有任何懷疑或問號泡泡`);
+});
+
+// 光敏設計層：所有閃爍或旋轉的定義（週期）都在 world.json 的 flicker；每一個的有效頻率（1／週期）必須 ≤2Hz（對 WCAG 的 3Hz 留餘裕）。
+// 短暫出現的元素（例如黃框只亮 2.5 秒）也一樣檢查，沒有「時間短就豁免」。程式碼裡不得再寫死「每秒 N 次」的明暗切換。
+await guard('V-D2 flicker-design', () => {
+  const probs = [];
+  const FL = worldDoc.flicker;
+  const KEYS = ['beaconPeriod', 'speedPeriod', 'warnPeriod', 'hiPeriod', 'eyePeriod', 'labelPeriod', 'walkPeriod', 'headTurnPeriod'];
+  const HZ_DESIGN = 2;
+  const rows = [];
+  for (const k of KEYS) {
+    if (!(k in FL)) { probs.push(`flicker 缺少 ${k}`); continue; }
+    const hz = 1 / FL[k]; rows.push(`${k.replace('Period', '')} ${hz.toFixed(2)}Hz`);
+    if (!(FL[k] > 0) || hz > HZ_DESIGN + 1e-9) probs.push(`${k}＝${FL[k]} 秒，有效頻率 ${hz.toFixed(2)}Hz > 設計上限 ${HZ_DESIGN}Hz`);
+  }
+  for (const k of Object.keys(FL)) if (!KEYS.includes(k)) probs.push(`flicker 有未登記的項目 ${k}（新增閃爍元素必須先登記並納入輸出量測）`);
+  for (const f of ['src/world.js', 'src/scene.js', 'src/render.js']) {
+    const code = read(f).replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    if (/Math\.floor\(\s*t\s*\*\s*[\d.]+\s*\)\s*%\s*2/.test(code)) probs.push(`${f} 內有寫死頻率的明暗切換（Math.floor(t * N) % 2），週期必須放在 world.json 的 flicker`);
+  }
+  add('V-D2 flicker-design', probs.length === 0, probs.length ? probs.join('；') : `${KEYS.length} 個閃爍／旋轉定義都在 world.json，有效頻率皆 ≤${HZ_DESIGN}Hz（${rows.join('、')}）；程式碼沒有寫死頻率的明暗切換`);
 });
 
 // 世界是純函式：同一個時間在任何存取順序、任何執行個體下結果都一樣（沒有任何執行期亂數）
@@ -682,6 +707,7 @@ try {
     const col = (d, i) => (d[i] << 16) | (d[i + 1] << 8) | d[i + 2];
     window.__v = {
       at(k) { __pf.seek(k / 12 + 1e-6); return __pf.frame(); },
+      atT(t) { __pf.renderAt(t); return __pf.frame(); },
       decodeSpeed() {
         const d = g().getImageData(${geo.SPEED_AT.x}, ${geo.SPEED_AT.y}, 36, 15).data;
         let s = ''; let lit = -1;
@@ -1067,28 +1093,33 @@ try {
     if (info.sweepMax > 0.25) probs.push(`紅色掃光占該層 ${(info.sweepMax * 100).toFixed(1)}% > 25%`);
     if (!info.sweepFrames || info.sweepMax <= 0) probs.push('沒有量到任何掃光像素（檢查失效）');
     // 閃爍頻率：以像素亮度量測（燈罩、速度數字、警示符號各自的亮度時間序列），上升緣次數 ÷ 秒數
-    // 閃爍與旋轉：不讀任何設定值，直接量「最終輸出畫布 #c」（鏡頭裁切放大之後）上會閃或會轉的元素的像素：
-    // 燈罩、掃光（暗紅像素數）、警示符號、七段字、強調黃框、機器人眼燈。以 1 秒（12 幀）滑動視窗計算亮度反轉次數，≤5（3Hz＝6 次反轉）才合格。
+    // 光敏守門（WCAG 2.3.1：任意 1 秒內閃爍不超過 3 次）。直接量「最終輸出畫布 #c」（鏡頭裁切放大之後）上會閃或會轉的元素的相對亮度，
+    // 以 60fps 取樣（12fps 會混疊，所以用 renderAt 逐 1/60 秒渲染）。一次「閃爍」＝一組方向相反的亮度變化，每次變化幅度 ≥ 該元素最大相對亮度的 10%；
+    // 任意 1 秒滑動視窗內超過 3 次閃爍（＝超過 6 次變化）即失敗。不用平均週期法（會稀釋短暫高頻）。
     const evLen = scriptsDoc.scripts[0].beats.reduce((a, b) => a + b.dur, 0);
+    const T0 = worldDoc.schedule.firstAt - 1; const T1 = worldDoc.schedule.firstAt + evLen + 8;
     const flick = await pg.eval(`(() => {
       const PALc = ${JSON.stringify(PALINT)};
+      const lin = (c) => { const s = c / 255; return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); };
+      const Y = {}; PALc.forEach((v) => { Y[v] = 0.2126 * lin((v >> 16) & 255) + 0.7152 * lin((v >> 8) & 255) + 0.0722 * lin(v & 255); });
       const BX = ${geo.BEACON_X}; const BY = ${JSON.stringify(geo.BEACON_Y)}; const FLs = ${JSON.stringify(geo.FL)};
       const R = ${JSON.stringify(geo.ROBOT_POS)};
       const els = [];
       [0, 1, 2, 3].forEach((f) => els.push({ n: '燈罩' + f, r: [BX, BY[f], 7, 5], m: 'lum' }));
       els.push({ n: '機房燈', r: [${geo.ROOF_BEACON.x}, ${geo.ROOF_BEACON.y}, 7, 5], m: 'lum' });
-      [0, 1, 2, 3].forEach((f) => els.push({ n: '掃光' + f, r: [BX - 45, BY[f] + 5, 98, FLs[f].f - BY[f] - 5], m: 'c15' }));
+      [0, 1, 2, 3].forEach((f) => els.push({ n: '掃光' + f, r: [BX - 45, BY[f] + 5, 98, FLs[f].f - BY[f] - 5], m: 15 }));
       els.push({ n: '警示符號', r: [187, 33, 10, 10], m: 'lum' });
       els.push({ n: '七段字', r: [140, 22, 44, 21], m: 'lum' });
-      els.push({ n: '黃框頻率', r: [195, 54, 18, 16], m: 'c14' });
-      els.push({ n: '黃框治具', r: [146, 43, 30, 6], m: 'c14' });
-      els.push({ n: '黃框氣閥', r: [111, 55, 12, 10], m: 'c14' });
-      els.push({ n: '黃框接口', r: [101, 43, 11, 8], m: 'c14' });
+      els.push({ n: '黃框頻率', r: [195, 54, 18, 16], m: 14 });
+      els.push({ n: '黃框治具', r: [146, 43, 30, 6], m: 14 });
+      els.push({ n: '黃框氣閥', r: [111, 55, 12, 10], m: 14 });
+      els.push({ n: '黃框接口', r: [101, 43, 11, 8], m: 14 });
       els.push({ n: '機器人眼燈', r: [R.x + 2, R.y + 5, 10, 4], m: 'lum' });
       const series = Object.fromEntries(els.map((e) => [e.n, []]));
-      const c = document.getElementById('c'); const cg = c.getContext('2d');
-      for (let k = 0; k < ${Math.round((worldDoc.schedule.firstAt + evLen + 8) * 12)}; k++) {
-        const F = __v.at(k); const rc = F.camRect; const s = rc.s;
+      const cg = document.getElementById('c').getContext('2d');
+      const N = Math.round((${T1} - ${T0}) * 60);
+      for (let i = 0; i < N; i++) {
+        const F = __v.atT(${T0} + i / 60); const rc = F.camRect; const s = rc.s;
         const d = cg.getImageData(0, 0, 480, 270).data;
         const parts = rc.parts || [{ x: rc.x, y: rc.y, w: rc.w, h: rc.h, dy: 0 }];
         for (const e of els) {
@@ -1096,58 +1127,59 @@ try {
           for (const p of parts) if (x >= p.x && y >= p.y && x + w <= p.x + p.w && y + h <= p.y + p.h) o = [(x - p.x) * s, p.dy + (y - p.y) * s, w * s, h * s];
           if (!o) { series[e.n].push(null); continue; }
           let v = 0;
-          for (let j = o[1]; j < o[1] + o[3]; j++) for (let i = o[0]; i < o[0] + o[2]; i++) {
-            const q = (j * 480 + i) * 4;
-            if (e.m === 'lum') v += d[q] + d[q + 1] + d[q + 2];
-            else { const cc = (d[q] << 16) | (d[q + 1] << 8) | d[q + 2]; if (cc === PALc[e.m === 'c15' ? 15 : 14]) v += 1; }
+          for (let j = o[1]; j < o[1] + o[3]; j++) for (let k = o[0]; k < o[0] + o[2]; k++) {
+            const q = (j * 480 + k) * 4; const cc = (d[q] << 16) | (d[q + 1] << 8) | d[q + 2];
+            if (e.m === 'lum') v += Y[cc]; else if (cc === PALc[e.m]) v += Y[cc];
           }
-          series[e.n].push(e.m === 'lum' ? v / (o[2] * o[3]) : v);
+          series[e.n].push(v / (o[2] * o[3]));
         }
       }
       return series;
     })()`);
-    // 頻率估算：先找「由暗轉亮」的擺動事件（變化量 ≥ 該元素全程幅度的 10%，不用全域遲滯門檻，高頻也不會漏掉）；
-    // 把相隔不超過 1 秒的事件連成一段持續的閃動，用「平均週期」＝(事件數−1)／(首尾事件的間隔) 換算頻率，而不是數 1 秒內的次數。
-    // 12fps 取樣下，首尾各有 ±1 幀的量化誤差，所以一段至少要有 8 個週期（約 2.8 秒）才能分辨 2.9Hz 與 3.0Hz；判定線 2.95Hz。
-    const HZ_LIMIT = 2.95; const FPS = 12;
-    const estHz = (a) => {
+    const FPS60 = 60;
+    // 閃爍統計：擺動偵測（變化量 ≥ 該元素最大相對亮度的 10%，與前一個極值反向才算一次變化）；回傳任意 1 秒視窗內的最大變化次數與閃爍次數（＝變化次數的一半）
+    const flashStats = (a, fps = FPS60) => {
       const vals = a.filter((v) => v !== null);
-      if (vals.length < 12) return null;
-      const range = Math.max(...vals) - Math.min(...vals);
-      if (range < 1e-6) return { hz: 0, bad: false };
-      const th = range * 0.1; const up = []; let dir = 0; let last = null;
+      if (vals.length < fps / 2) return null;
+      const peak = Math.max(...vals);
+      if (!(peak > 1e-9)) return { changes: 0, flashes: 0 };
+      const th = peak * 0.1; const ch = []; let dir = 0; let ext = null;
       a.forEach((v, i) => {
-        if (v === null) { dir = 0; last = null; return; }
-        if (last === null) { last = v; return; }
-        const dv = v - last;
-        if (Math.abs(dv) >= th) { const sg = Math.sign(dv); if (dir === -1 && sg === 1) up.push(i); dir = sg; last = v; }
+        if (v === null) { dir = 0; ext = null; return; }
+        if (ext === null) { ext = v; return; }
+        if (dir === 0) { if (Math.abs(v - ext) >= th) { dir = Math.sign(v - ext); ext = v; ch.push(i); } }
+        else if (dir > 0) { if (v > ext) ext = v; else if (ext - v >= th) { dir = -1; ext = v; ch.push(i); } }
+        else if (v < ext) ext = v; else if (v - ext >= th) { dir = 1; ext = v; ch.push(i); }
       });
-      // 滑動視窗：連續 w 個事件（相鄰間隔 ≤1 秒）的平均週期。視窗越長越準，所以門檻隨視窗長度放寬：
-      // 9 個事件（8 個週期，誤差 ≤1 幀/33 幀）→ 2.95Hz；5 個事件 → 3.6Hz；3 個事件 → 5Hz。
-      let hz = 0; let bad = false;
-      for (const [w, lim] of [[9, HZ_LIMIT], [5, 3.6], [3, 5]]) {
-        for (let i = 0; i + w <= up.length; i += 1) {
-          const win = up.slice(i, i + w);
-          if (win.some((e, j) => j > 0 && e - win[j - 1] > FPS)) continue;
-          const est = ((w - 1) * FPS) / (win[w - 1] - win[0]);
-          if (w === 9 || hz === 0) hz = Math.max(hz, est);
-          if (est >= lim) bad = true;
-        }
-      }
-      return { hz, bad };
+      const changes = ch.reduce((best, c) => Math.max(best, ch.filter((x) => x >= c && x < c + fps).length), 0);
+      return { changes, flashes: changes / 2 };
     };
-    // 自測：合成方波（12fps、6 秒）。2.9、2.5、2Hz、1Hz 必須通過；3.0、4、6Hz 必須失敗——估算方法本身要分得出來，不是放寬門檻
-    const synth = (f) => Array.from({ length: 6 * FPS }, (_, k) => (Math.floor((k / FPS) * f * 2 + 1e-9) % 2 ? 100 : 0));
+    const FLASH_MAX_CHANGES = 6; // 每秒 3 次閃爍＝6 次變化；超過（≥7）失敗
+    // 自測（合成方波、60fps、8 秒）：必須通過 1、2、2.9Hz；必須失敗 3.5、4、6、10Hz、只閃 2.5 秒的 3.5Hz（黃框）、平均 2.5Hz 但某一秒 5Hz 的忽快忽慢
+    const square = (fn, secs = 8) => Array.from({ length: secs * FPS60 }, (_, i) => (Math.floor(fn(i / FPS60) * 2 + 1e-9) % 2 ? 100 : 0));
+    const phaseF = (segs) => (t) => { let acc = 0; let last = 0; for (const [until, f] of segs) { if (t < until) return acc + (t - last) * f; acc += (until - last) * f; last = until; } return acc; };
+    const cases = [
+      ['1Hz', square(phaseF([[8, 1]])), true], ['2Hz', square(phaseF([[8, 2]])), true], ['2.9Hz', square(phaseF([[8, 2.9]])), true],
+      ['3.5Hz', square(phaseF([[8, 3.5]])), false], ['4Hz', square(phaseF([[8, 4]])), false], ['6Hz', square(phaseF([[8, 6]])), false], ['10Hz', square(phaseF([[8, 10]])), false],
+      ['只閃 2.5 秒的 3.5Hz（黃框）', square(phaseF([[2, 0], [4.5, 3.5], [8, 0]])), false],
+      ['平均 2.5Hz、某一秒 5Hz（忽快忽慢）', square(phaseF([[3, 1], [4, 5], [8, 2.5]])), false],
+    ];
     const selfTest = [];
-    for (const f of [1, 2, 2.5, 2.9]) { const h = estHz(synth(f)); selfTest.push(`${f}Hz→${h.hz.toFixed(2)}`); if (h.bad) probs.push(`V-D 自測：${f}Hz 應通過，卻被判失敗（估算 ${h.hz.toFixed(2)}Hz）`); }
-    for (const f of [3, 4, 6]) { const h = estHz(synth(f)); selfTest.push(`${f}Hz→${h.hz.toFixed(2)}`); if (!h.bad) probs.push(`V-D 自測：${f}Hz 應失敗，卻通過（估算 ${h.hz.toFixed(2)}Hz）`); }
+    for (const [name, a, shouldPass] of cases) {
+      const st = flashStats(a); const ok = st.changes <= FLASH_MAX_CHANGES;
+      selfTest.push(`${name}→${st.flashes}次/秒`);
+      if (ok !== shouldPass) probs.push(`V-D 自測：${name} 應${shouldPass ? '通過' : '失敗'}，卻${ok ? '通過' : '失敗'}（${st.changes} 次變化／秒）`);
+    }
     const fr = {};
-    for (const [name, a] of Object.entries(flick)) { const r = estHz(a); if (r !== null) { fr[name] = Number(r.hz.toFixed(2)); if (r.bad) probs.push(`${name}閃動 ≥ 3Hz（估算 ${r.hz.toFixed(2)}Hz）`); } }
-    const varies = (n) => { const v = (flick[n] || []).filter((x) => x !== null); return v.length > 12 && Math.max(...v) - Math.min(...v) > 1e-6; };
+    for (const [name, a] of Object.entries(flick)) {
+      const st = flashStats(a);
+      if (st !== null) { fr[name] = st.flashes; if (st.changes > FLASH_MAX_CHANGES) probs.push(`${name}在任意 1 秒內閃爍 ${st.flashes} 次（>3 次，WCAG 2.3.1）`); }
+    }
+    const varies = (n) => { const v = (flick[n] || []).filter((x) => x !== null); return v.length > 30 && Math.max(...v) - Math.min(...v) > 1e-9; };
     for (const need of ['燈罩0', '掃光0', '警示符號', '七段字', '機器人眼燈']) if (!varies(need)) probs.push(`${need}沒有量到閃動或旋轉（檢查失效）`);
     if (!Object.keys(flick).some((k) => k.startsWith('黃框') && varies(k))) probs.push('強調黃框沒有量到閃動（檢查失效）');
 
-    add('V-D beacon', probs.length === 0, probs.length ? probs.slice(0, 5).join('；') : `取樣 ${info.framesSeen} 格：同時旋轉的燈最多 ${info.maxSpin} 盞（旋轉出現在 ${info.spinFrames} 格）；平常 ${info.normalFrames} 格五盞燈全部熄滅、牆面無暗紅；掃光最大占該層 ${(info.sweepMax * 100).toFixed(1)}%（上限 25%，${info.sweepFrames} 格量測）；最終輸出畫布上以平均週期估算的閃動頻率（判定線 2.95Hz）：${Object.entries(fr).map(([k, v]) => `${k} ${v}Hz`).join('、')}；自測（合成方波）${selfTest.join('、')}：2.9Hz 以下通過、3.0Hz 以上失敗`);
+    add('V-D beacon', probs.length === 0, probs.length ? probs.slice(0, 5).join('；') : `取樣 ${info.framesSeen} 格：同時旋轉的燈最多 ${info.maxSpin} 盞（旋轉出現在 ${info.spinFrames} 格）；平常 ${info.normalFrames} 格五盞燈全部熄滅、牆面無暗紅；掃光最大占該層 ${(info.sweepMax * 100).toFixed(1)}%（上限 25%，${info.sweepFrames} 格量測）；最終輸出畫布、60fps、WCAG 2.3.1（任意 1 秒閃爍 ≤3 次）：${Object.entries(fr).map(([k, v]) => `${k} ${v}`).join('、')}（次／秒最大值）；自測 ${selfTest.join('、')}：1、2、2.9Hz 通過，3.5、4、6、10Hz、短暫 3.5Hz、忽快忽慢失敗`);
   }));
 
   // ---------- V-E 鏡頭：倍率只能是 1、2、3（整數）；畫面逐格驗證是整數倍放大 ----------
