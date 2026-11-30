@@ -187,6 +187,9 @@ await guard('V-2 honest-scripts', () => {
   const LOGGED_ACTION_IDS = [['fix'], ['fix', 'gear']].map((x) => x.join());
   const DISCOVER_IDS = [['ex', 'gear', 'ok']].map((x) => x.join());
   const STATION_SYM = ['gear', 'cam', 'tag', 'brain'];
+  const VERDICT_MAX = 2.0; // 判決鏡（×3，AI 機器人特寫）每次最長 2.0 秒、每個事件只能一次
+  // 對策拍的播報句逐字固定（只描述動作，不得加入位置、來源、結果等日誌沒有的細節）
+  const FIX_SR = { 'fix:jig': '工程師蹲下，調整直振治具。', 'fix:valve': '工程師調整氣閥。', 'fix:selfmade-jig': '工程師裝上一塊自製的簡易治具。', 'fix:frequency': '工程師撥動頻率旋鈕。' };
   const hasTurn = (b) => JSON.stringify(b.robot).includes('headTurn');
   const isDisc = (b) => b.bubbles.some((q) => q.kind === 'discover');
   const beaconKey = (b) => JSON.stringify(b.beacons.map((q) => [q.floor, q.state]).sort());
@@ -198,6 +201,7 @@ await guard('V-2 honest-scripts', () => {
     const wantRoot = ev.floor in FLOOR_OF ? FLOOR_OF[ev.floor] : null;
     if (sc.rootFloor !== wantRoot) probs.push(`${sc.id}：rootFloor＝${sc.rootFloor}，events.json 的樓層 ${ev.floor} 應對應 ${wantRoot}`);
     if (sc.symptomFloor !== SYMPTOM_FLOOR[ev.symptomClass]) probs.push(`${sc.id}：symptomFloor＝${sc.symptomFloor}，症狀類別 ${ev.symptomClass} 應對應 ${SYMPTOM_FLOOR[ev.symptomClass]}`);
+    if (sc.beats.filter((b) => b.cam.k === 'verdict').length > 1) probs.push(`${sc.id}：判決鏡每個事件只能出現一次`);
     const names = new Set();
     const discoverAt = sc.beats.findIndex(isDisc);
     const allowedLamp = [sc.symptomFloor, sc.rootFloor].filter((x) => x !== null);
@@ -214,6 +218,8 @@ await guard('V-2 honest-scripts', () => {
         if (b.illustrative.from !== 'rootCause' || !ev.rootCause) probs.push(`${sc.id}.${b.id}：機制示意必須從日誌記載的根因推得`);
       }
       if (b.speed === 'low' && !isDisc(b) && OUTCOME.test(b.sr)) probs.push(`${sc.id}.${b.id}：sr 宣稱了日誌沒有的結果「${b.sr}」`);
+      if (src && /^fix\d/.test(b.id) && FIX_SR[src] && b.sr !== FIX_SR[src]) probs.push(`${sc.id}.${b.id}：對策拍的播報句必須逐字等於固定句「${FIX_SR[src]}」，實際「${b.sr}」`);
+      if (b.cam.k === 'verdict' && b.dur > VERDICT_MAX + 1e-9) probs.push(`${sc.id}.${b.id}：判決鏡 ${b.dur} 秒，上限 ${VERDICT_MAX} 秒`);
       if (OVERCLAIM.test(b.sr)) probs.push(`${sc.id}.${b.id}：sr 過度斷言「${b.sr}」`);
       // 畫面演了機制示意（零件流稀疏、轉盤空、機器人等待）就必須標 illustrative 並涵蓋對應項
       { const need = []; if (b.flow === 'sparse') need.push('flow-gap'); if (b.turnParts === 0) need.push('platter-empty'); if (JSON.stringify(b.robot).includes('"wait"') || b.robot === 'wait') need.push('robot-wait');
@@ -448,6 +454,7 @@ await guard('V-K routine-bubbles', () => {
           if (b.length !== 1) { probs.push(`第 ${k} 輪停留（樓層 ${l.floor}）前 ${R.bubbleFor} 秒沒有恰好 1 個泡泡（${b.length}）`); break; }
           const q = b[0];
           if (q.ids.join() !== ['look', SYM_OF[l.floor]].join()) probs.push(`第 ${k} 輪樓層 ${l.floor} 的巡檢泡泡是 ${q.ids.join('＋')}，應為 look＋${SYM_OF[l.floor]}`);
+          if (q.owner !== 'eng' || !F.eng || F.eng.walking) probs.push(`第 ${k} 輪巡檢泡泡必須掛在停下來的工程師頭上（${q.owner}／走路 ${F.eng && F.eng.walking}）`);
           if (q.basis !== 'routine' || q.kind !== 'action' || q.dashed) probs.push(`第 ${k} 輪巡檢泡泡的 basis／kind 不是 routine／action 實線（${q.basis}／${q.kind}）`);
           shown += 1;
         } else if (t - (base + l.t0) > R.bubbleFor + 0.05 && F.bubbles.length) stray += 1;
@@ -455,7 +462,12 @@ await guard('V-K routine-bubbles', () => {
     }
     // 日常中任何時刻的泡泡都必須是巡檢泡泡
     for (let t = base + 0.5; t < base + (sch.replayEvery - len); t += 0.5) {
-      for (const q of w.at(t).bubbles) if (q.basis !== 'routine' || q.kind !== 'action' || q.ids.includes('q') || q.ids[0] !== 'look') { probs.push(`第 ${k} 輪日常出現非巡檢泡泡 ${q.ids.join('＋')}（${q.basis}／${q.kind}）`); break; }
+      const F = w.at(t);
+      for (const q of F.bubbles) {
+        if (q.basis !== 'routine' || q.kind !== 'action' || q.ids.includes('q') || q.ids[0] !== 'look') { probs.push(`第 ${k} 輪日常出現非巡檢泡泡 ${q.ids.join('＋')}（${q.basis}／${q.kind}）`); break; }
+        if (q.owner !== 'eng') { probs.push(`第 ${k} 輪日常泡泡掛在 ${q.owner} 頭上（只能掛在人物頭上，不得掛在 AI 機器人）`); break; }
+        if (!F.eng || F.eng.walking) { probs.push(`第 ${k} 輪日常泡泡在走路途中出現（只能在角色停下來時出現）`); break; }
+      }
     }
     if (probs.length > 5) break;
   }
@@ -1094,27 +1106,48 @@ try {
       }
       return series;
     })()`);
-    // 方向反轉：只計「變化量 ≥ 該元素全程變化幅度的 10%」的擺動；序列中斷（不在取景內）就重新起算
-    const reversals = (a) => {
+    // 頻率估算：先找「由暗轉亮」的擺動事件（變化量 ≥ 該元素全程幅度的 10%，不用全域遲滯門檻，高頻也不會漏掉）；
+    // 把相隔不超過 1 秒的事件連成一段持續的閃動，用「平均週期」＝(事件數−1)／(首尾事件的間隔) 換算頻率，而不是數 1 秒內的次數。
+    // 12fps 取樣下，首尾各有 ±1 幀的量化誤差，所以一段至少要有 8 個週期（約 2.8 秒）才能分辨 2.9Hz 與 3.0Hz；判定線 2.95Hz。
+    const HZ_LIMIT = 2.95; const FPS = 12;
+    const estHz = (a) => {
       const vals = a.filter((v) => v !== null);
       if (vals.length < 12) return null;
       const range = Math.max(...vals) - Math.min(...vals);
-      if (range < 1e-6) return 0;
-      const th = range * 0.1; const ev = []; let dir = 0; let last = null;
+      if (range < 1e-6) return { hz: 0, bad: false };
+      const th = range * 0.1; const up = []; let dir = 0; let last = null;
       a.forEach((v, i) => {
         if (v === null) { dir = 0; last = null; return; }
         if (last === null) { last = v; return; }
         const dv = v - last;
-        if (Math.abs(dv) >= th) { const sg = Math.sign(dv); if (dir !== 0 && sg !== dir) ev.push(i); dir = sg; last = v; }
+        if (Math.abs(dv) >= th) { const sg = Math.sign(dv); if (dir === -1 && sg === 1) up.push(i); dir = sg; last = v; }
       });
-      return ev.reduce((best, e) => Math.max(best, ev.filter((x) => x >= e && x < e + 12).length), 0);
+      // 滑動視窗：連續 w 個事件（相鄰間隔 ≤1 秒）的平均週期。視窗越長越準，所以門檻隨視窗長度放寬：
+      // 9 個事件（8 個週期，誤差 ≤1 幀/33 幀）→ 2.95Hz；5 個事件 → 3.6Hz；3 個事件 → 5Hz。
+      let hz = 0; let bad = false;
+      for (const [w, lim] of [[9, HZ_LIMIT], [5, 3.6], [3, 5]]) {
+        for (let i = 0; i + w <= up.length; i += 1) {
+          const win = up.slice(i, i + w);
+          if (win.some((e, j) => j > 0 && e - win[j - 1] > FPS)) continue;
+          const est = ((w - 1) * FPS) / (win[w - 1] - win[0]);
+          if (w === 9 || hz === 0) hz = Math.max(hz, est);
+          if (est >= lim) bad = true;
+        }
+      }
+      return { hz, bad };
     };
+    // 自測：合成方波（12fps、6 秒）。2.9、2.5、2Hz、1Hz 必須通過；3.0、4、6Hz 必須失敗——估算方法本身要分得出來，不是放寬門檻
+    const synth = (f) => Array.from({ length: 6 * FPS }, (_, k) => (Math.floor((k / FPS) * f * 2 + 1e-9) % 2 ? 100 : 0));
+    const selfTest = [];
+    for (const f of [1, 2, 2.5, 2.9]) { const h = estHz(synth(f)); selfTest.push(`${f}Hz→${h.hz.toFixed(2)}`); if (h.bad) probs.push(`V-D 自測：${f}Hz 應通過，卻被判失敗（估算 ${h.hz.toFixed(2)}Hz）`); }
+    for (const f of [3, 4, 6]) { const h = estHz(synth(f)); selfTest.push(`${f}Hz→${h.hz.toFixed(2)}`); if (!h.bad) probs.push(`V-D 自測：${f}Hz 應失敗，卻通過（估算 ${h.hz.toFixed(2)}Hz）`); }
     const fr = {};
-    for (const [name, a] of Object.entries(flick)) { const r = reversals(a); if (r !== null) { fr[name] = r; if (r >= 6) probs.push(`${name}在任意 1 秒內反轉 ${r} 次（≥6＝3Hz）`); } }
-    for (const need of ['燈罩0', '掃光0', '警示符號', '七段字', '機器人眼燈']) if (!(fr[need] >= 1)) probs.push(`${need}沒有量到閃動或旋轉（檢查失效）`);
-    if (!Object.keys(fr).some((k) => k.startsWith('黃框') && fr[k] >= 1)) probs.push('強調黃框沒有量到閃動（檢查失效）');
+    for (const [name, a] of Object.entries(flick)) { const r = estHz(a); if (r !== null) { fr[name] = Number(r.hz.toFixed(2)); if (r.bad) probs.push(`${name}閃動 ≥ 3Hz（估算 ${r.hz.toFixed(2)}Hz）`); } }
+    const varies = (n) => { const v = (flick[n] || []).filter((x) => x !== null); return v.length > 12 && Math.max(...v) - Math.min(...v) > 1e-6; };
+    for (const need of ['燈罩0', '掃光0', '警示符號', '七段字', '機器人眼燈']) if (!varies(need)) probs.push(`${need}沒有量到閃動或旋轉（檢查失效）`);
+    if (!Object.keys(flick).some((k) => k.startsWith('黃框') && varies(k))) probs.push('強調黃框沒有量到閃動（檢查失效）');
 
-    add('V-D beacon', probs.length === 0, probs.length ? probs.slice(0, 5).join('；') : `取樣 ${info.framesSeen} 格：同時旋轉的燈最多 ${info.maxSpin} 盞（旋轉出現在 ${info.spinFrames} 格）；平常 ${info.normalFrames} 格五盞燈全部熄滅、牆面無暗紅；掃光最大占該層 ${(info.sweepMax * 100).toFixed(1)}%（上限 25%，${info.sweepFrames} 格量測）；最終輸出畫布上 1 秒滑動視窗內的亮度反轉次數最大值（皆 ≤5，即 <3Hz）：${Object.entries(fr).map(([k, v]) => `${k} ${v}`).join('、')}`);
+    add('V-D beacon', probs.length === 0, probs.length ? probs.slice(0, 5).join('；') : `取樣 ${info.framesSeen} 格：同時旋轉的燈最多 ${info.maxSpin} 盞（旋轉出現在 ${info.spinFrames} 格）；平常 ${info.normalFrames} 格五盞燈全部熄滅、牆面無暗紅；掃光最大占該層 ${(info.sweepMax * 100).toFixed(1)}%（上限 25%，${info.sweepFrames} 格量測）；最終輸出畫布上以平均週期估算的閃動頻率（判定線 2.95Hz）：${Object.entries(fr).map(([k, v]) => `${k} ${v}Hz`).join('、')}；自測（合成方波）${selfTest.join('、')}：2.9Hz 以下通過、3.0Hz 以上失敗`);
   }));
 
   // ---------- V-E 鏡頭：倍率只能是 1、2、3（整數）；畫面逐格驗證是整數倍放大 ----------
@@ -1309,6 +1342,33 @@ try {
     if (!(r.endSpeed.mode === 'normal' && Number(r.endSpeed.text) >= 805 && Number(r.endSpeed.text) <= 850)) probs.push(`事件結束後速度沒有回到常態：${r.endSpeed.text}／${r.endSpeed.mode}`);
     if (r.tail.some((x) => !(x >= 805 && x <= 850))) probs.push(`事件結束後的日常速度有不在 805–850 的值：${r.tail.filter((x) => !(x >= 805 && x <= 850)).slice(0, 3).join('、')}`);
     add('V-J recovery-order', probs.length === 0, probs.length ? probs.join('；') : `「發現」泡泡在 ${r.bubble.toFixed(2)} 秒出現，速度在 ${r.recover.toFixed(2)} 秒開始回升（早 ${(r.recover - r.bubble).toFixed(2)} 秒，≥0.5）；回升後沒有再掉回卡住；事件結束速度 ${r.endSpeed.text} 在 805–850，之後日常 ${r.tail.length} 個取樣都在範圍內`);
+  }));
+
+  // 判決鏡（×3）的例外有硬上限：每次最長 2.0 秒、每個事件只能出現一次。從最終輸出畫布量測（整張畫面是 ×3 均勻區塊、不是 ×2 或 ×1）
+  await guard('V-J verdict-limit', () => withPage('?static&t=0', { width: 1280, height: 720 }, async (pg) => {
+    await pg.eval(HELPERS);
+    const probs = [];
+    const t0 = worldDoc.schedule.firstAt; const len = scriptsDoc.scripts[0].beats.reduce((a, b) => a + b.dur, 0); const every = worldDoc.schedule.replayEvery;
+    const r = await pg.eval(`(() => {
+      const out = [];
+      for (const base of [${t0}, ${t0 + every}]) {
+        const runs = []; let cur = 0;
+        for (let k = Math.round((base - 1) * 12); k < Math.round((base + ${len} + 4) * 12); k++) {
+          __v.at(k);
+          const is3 = __v.blocksUniform(3) === 0 && __v.blocksUniform(2) > 0;
+          if (is3) cur += 1; else if (cur) { runs.push(cur); cur = 0; }
+        }
+        if (cur) runs.push(cur);
+        out.push(runs);
+      }
+      return out;
+    })()`);
+    r.forEach((runs, i) => {
+      if (runs.length > 1) probs.push(`第 ${i + 1} 次事件出現 ${runs.length} 次判決鏡（只能 1 次）`);
+      for (const n of runs) if (n / 12 > 2.0 + 1e-9) probs.push(`第 ${i + 1} 次事件的判決鏡持續 ${(n / 12).toFixed(2)} 秒，超過上限 2.0 秒`);
+      if (!runs.length) probs.push(`第 ${i + 1} 次事件沒有量到判決鏡（檢查失效）`);
+    });
+    add('V-J verdict-limit', probs.length === 0, probs.length ? probs.join('；') : `最終輸出畫布上，連續兩次事件各出現 1 次判決鏡 ×3，持續 ${r.map((x) => (x[0] / 12).toFixed(2)).join('、')} 秒（上限 2.0 秒、每個事件 1 次）`);
   }));
 
   await guard('V-J verdict-headturn', () => withPage('?static&t=0', { width: 1280, height: 720 }, async (pg) => {
