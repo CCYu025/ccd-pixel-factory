@@ -44,7 +44,7 @@
     "additionalProperties": false,
     "properties": {
       "$comment": {"type": "string"},
-      "flicker": {"type": "object", "required": ["beaconPeriod", "speedPeriod", "warnPeriod", "hiPeriod", "eyePeriod", "labelPeriod", "walkPeriod", "headTurnPeriod"], "additionalProperties": {"type": "number", "minimum": 0}},
+      "flicker": {"type": "object", "required": ["beaconPeriod", "speedPeriod", "warnPeriod", "hiPeriod", "eyePeriod", "labelPeriod", "walkPeriod", "headTurnPeriod", "lampPeriod", "cardPeriod"], "additionalProperties": {"type": "number", "minimum": 0}},
       "seed": {"type": "integer", "minimum": 0},
       "floorNames": {"type": "array", "minItems": 4, "items": {"type": "string"}},
       "schedule": {

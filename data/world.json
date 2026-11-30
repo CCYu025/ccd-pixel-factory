@@ -42,7 +42,7 @@
   },
   "speed": { "frames": [14, 24], "walkSeedOffset": 101, "lowSeedOffset": 202 },
   "flow": { "dense": { "rate": 2 }, "sparse": { "rate": 0.5 } },
-  "flicker": { "beaconPeriod": 1, "speedPeriod": 1, "warnPeriod": 1, "hiPeriod": 0.5, "eyePeriod": 0.5, "labelPeriod": 1, "walkPeriod": 0.5, "headTurnPeriod": 1 },
+  "flicker": { "beaconPeriod": 1, "speedPeriod": 1, "warnPeriod": 1, "hiPeriod": 0.5, "eyePeriod": 0.5, "labelPeriod": 1, "walkPeriod": 0.5, "headTurnPeriod": 1, "lampPeriod": 1, "cardPeriod": 4 },
   "sr": {
     "title": "一位工程師與 AI 檢測機的日常",
     "description": "四層剖面工廠的自動播放動畫，沒有任何操作。由上而下是送料機構、成像、訓練資料、AI 模型四層，左側是電梯。畫面主角是一位戴黃色安全帽的工程師，他搭電梯巡檢各層；另有負責標注的標注員，以及代表 AI 的小機器人。平常零件沿送料線流動，速度表在正常範圍內小幅跳動，警示燈全部熄滅。偶爾發生事件：速度卡在約一半，送料線出現空隙，旁觀者直覺懷疑 AI，工程師查找後發現問題在送料機構，修好後速度回升，機器人轉頭搖頭、抬頭看向送料機構，以此象徵問題不在它。對話一律用抽象符號泡泡表示：實線泡泡是動作或日誌記載的懷疑，虛線泡泡是旁觀者的直覺。"

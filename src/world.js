@@ -53,7 +53,7 @@ export function createWorld({ numbers, world, scripts }) {
   const scales = world.camera.scales;
   const R = world.routine;
   const P = world.prologue;
-  // 所有閃爍與旋轉的週期都在 data/world.json 的 flicker（verify 檢查每一個的有效頻率 ≤2Hz）
+  // 閃爍與明暗切換的週期登記在 data/world.json 的 flicker（verify 檢查每一個的有效頻率 ≤2Hz；像素位移類動作不算閃爍、未登記）
   const FLK = world.flicker;
   const half = (t, period) => ((t / period) % 1) >= 0.5; // 一個週期的後半段為 true
 
@@ -235,9 +235,9 @@ export function createWorld({ numbers, world, scripts }) {
     // 派生：同一個 1 Hz 時鐘讓警示燈正面幀、速度閃動、警示符號同相
     F.beaconFrame = still ? 3 : Math.floor((((((t + 0.3) / FLK.beaconPeriod) % 1) + 1) % 1) * 8) % 8;
     F.blink = still ? true : half(t, FLK.hiPeriod);
-    F.lampBeat = still ? -1 : Math.floor(t) % 12;
+    F.lampBeat = still ? -1 : Math.floor(t / FLK.lampPeriod) % 12;
     F.labelBox = still ? true : !half(t, FLK.labelPeriod);
-    F.annHeld = !still && Math.floor(t) % 4 === 3 ? 'card' : null;
+    F.annHeld = !still && ((t / FLK.cardPeriod) % 1) >= 0.75 ? 'card' : null;
     F.warnOn = still ? true : !half(t, FLK.warnPeriod); // ⚠ 本身明暗交替（不只是底色），好讓光敏量測看得到
     // 速度
     const nums = [];
