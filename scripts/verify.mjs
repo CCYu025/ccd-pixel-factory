@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Browser, Page } from './lib/cdp.mjs';
 import { validate } from './lib/validate.mjs';
 import { entriesFromTerms, loadLocalTerms, parseHashFile, scanRepo, scanText } from './lib/scan.mjs';
+import { previewCheck, runStatic } from './lib/a3-art.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
@@ -686,6 +687,11 @@ await guard('L1-4d workflow-guard', () => {
   add('L1-4d workflow-guard', probs.length === 0, probs.length ? probs.slice(0, 5).join('；') : `workflow 2 個、權限與觸發正確、所有 action 固定到 commit、Pages 發佈清單＝${SITE.join(' ')}（${pub.length} 個檔案，類型皆為站台檔）`);
 });
 
+
+// ============================================================
+// A3：D4-b 固定背景資料（ADR 0003 第 1 期；靜態檢查，瀏覽器端的 A3-7 在下方）
+// ============================================================
+await runStatic({ ROOT, add, guard });
 
 // ============================================================
 // 瀏覽器相關
@@ -1626,6 +1632,7 @@ try {
     const ticks = await pg.eval('__pf.ticks()');
     add('E-2 reduced-motion', m === true && ticks === 0, `prefers-reduced-motion 下 static=${m}，600ms 後時鐘步數 ${ticks}（應為 0）`);
   }));
+  await previewCheck({ ROOT, add, guard, Page, browser, origin });
 } catch (err) {
   add('browser', false, `瀏覽器驅動失敗：${err.message}`);
 } finally {
