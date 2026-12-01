@@ -28,15 +28,20 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export class Browser {
   /** CI 上瀏覽器偶爾起不來：最多重試 3 次，每次最長等 30 秒（只影響啟動，不放寬任何內容門檻）。 */
-  static async launch() {
+  static async launch(timeoutMs = 30000) {
     let last;
     for (let i = 0; i < 3; i += 1) {
-      try { return await Browser.launchOnce(); } catch (err) { last = err; }
+      const holder = { browser: null };
+      let timer;
+      try {
+        // 每次啟動最多 30 秒：逾時就只結束自己啟動的那個瀏覽器，再重試
+        return await Promise.race([Browser.launchOnce(holder), new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(`瀏覽器啟動逾時（${timeoutMs / 1000} 秒）`)), timeoutMs); })]);
+      } catch (err) { last = err; try { holder.browser?.kill(); } catch { /* ignore */ } } finally { clearTimeout(timer); }
     }
     throw last;
   }
 
-  static async launchOnce() {
+  static async launchOnce(holder = {}) {
     const exe = findBrowser();
     if (!exe) throw new Error('找不到 Chrome 或 Edge（可用環境變數 CHROME_PATH 指定）');
     const userDir = mkdtempSync(join(tmpdir(), 'ccd-verify-'));
@@ -48,6 +53,7 @@ export class Browser {
     if (process.env.CI || process.getuid?.() === 0) args.unshift('--no-sandbox');
     const child = spawn(exe, args, { stdio: 'ignore' });
     const b = new Browser(child, userDir, exe);
+    holder.browser = b;
     const portFile = join(userDir, 'DevToolsActivePort');
     for (let i = 0; i < 300 && !existsSync(portFile) && !b.exited; i += 1) await sleep(100);
     if (!existsSync(portFile)) { b.kill(); try { rmSync(userDir, { recursive: true, force: true }); } catch { /* 稍後清理 */ } throw new Error('瀏覽器沒有開啟除錯埠'); }

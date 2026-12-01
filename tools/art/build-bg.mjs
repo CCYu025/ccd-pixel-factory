@@ -41,6 +41,9 @@ const rawHash = sha256(rawBuf);
 if (prevManifest && !NEW_SOURCE && prevManifest.source.sha256 !== rawHash) {
   throw new Error(`原圖的 sha256 與 art/manifest.json 記錄的不同（記錄 ${prevManifest.source.sha256.slice(0, 12)}…，實際 ${rawHash.slice(0, 12)}…）。這不是已定案的空景版。若確定要換新原圖，請加 --new-source 旗標`);
 }
+if (prevManifest && !NEW_SOURCE && prevManifest.source.promptSha256 !== sha256(readFileSync(PROMPT))) {
+  throw new Error('提示詞的 sha256 與 art/manifest.json 記錄的不同。若確定要換提示詞，請加 --new-source 旗標');
+}
 const probe = decodePng(rawBuf);
 if (probe.width < OUT_W || probe.height < OUT_H) throw new Error(`原圖尺寸 ${probe.width}×${probe.height} 小於 ${OUT_W}×${OUT_H}`);
 if (Math.abs(probe.width / probe.height - 16 / 9) > 0.02) throw new Error(`原圖尺寸 ${probe.width}×${probe.height} 不是 16:9（容許誤差 2%）`);
@@ -201,6 +204,12 @@ const ZONE_BY_KEY = new Map(ZONES.map((z) => [z.key, z.id]));
 export function applyLighting(indices, state) {
   if (!indices || indices.length !== W * H) throw new RangeError('indices 長度必須是 W×H');
   if (state !== undefined && (state === null || typeof state !== 'object' || Array.isArray(state))) throw new TypeError('state 必須是物件');
+  if (state !== undefined) {
+    // 只接受普通物件：原型必須是 Object.prototype 或 null（拒絕 Map、Date、繼承鍵），且不得有 Symbol 鍵
+    const proto = Object.getPrototypeOf(state);
+    if (proto !== Object.prototype && proto !== null) throw new TypeError('state 必須是普通物件');
+    if (Object.getOwnPropertySymbols(state).length) throw new TypeError('state 不得有 Symbol 鍵');
+  }
   const tables = new Array(ZONES.length + 1).fill(null);
   const seen = new Set();
   for (const [k, v] of Object.entries(state || {})) {

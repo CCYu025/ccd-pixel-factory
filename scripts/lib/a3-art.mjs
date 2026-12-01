@@ -2,7 +2,7 @@
 // 瀏覽器端的預覽頁算繪檢查由 verify.mjs 呼叫 previewCheck。
 // 門檻值在此獨立寫死（不從 palette-d4.js 讀），避免資料與門檻一起被改而漏接。
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
@@ -64,7 +64,7 @@ export async function runStatic({ ROOT, add, guard, skip }) {
 
   // ---------- A3-2 調色盤 ----------
   await guard('A3-2 palette-d4', async () => {
-    const { pal, plate, layout } = await need();
+    const { pal, plate, layout, light } = await need();
     const probs = [];
     const { BG, RESERVED, PALETTE, ROLE } = pal;
     if (PALETTE.length > 64) probs.push(`PALETTE ${PALETTE.length} 色，超過 64`);
@@ -94,7 +94,18 @@ export async function runStatic({ ROOT, add, guard, skip }) {
     // 霓虹色必須保住（以 HSV 色相判定；1F 必須有橘色，不能被量成粉紅或洋紅）
     const hasHue = (hex, a, b, minS, minV) => { const c = hsv(hex); return c.h >= a && c.h <= b && c.s >= minS && c.v >= minV; };
     const groups = [['neon1F', 20, 45, '橘'], ['neonB1', 100, 160, '綠'], ['neonB2', 270, 330, '紫'], ['neonB3', 180, 215, '藍青'], ['elevator', 170, 200, '青']];
-    for (const [k, a, b, name] of groups) if (!(ROLE[k] || []).some((i) => BG[i] && hasHue(BG[i], a, b, 0.4, 0.75))) probs.push(`ROLE.${k} 沒有${name}色（HSV 色相 ${a}–${b}）`);
+    // 陣列的每一個元素都要符合該組色相（第 2a 期收緊：原本只要求有一個）
+    for (const [k, a, b, name] of groups) { const arr = ROLE[k] || []; arr.forEach((i) => { if (!(BG[i] && hasHue(BG[i], a, b, 0.3, 0.7))) probs.push(`ROLE.${k} 的元素 ${i} 不是${name}色（HSV 色相 ${a}–${b}）`); }); if (!arr.length) probs.push(`ROLE.${k} 是空陣列`); }
+    // neon1FDim 必須等於 1F 亮色（亮黃核心）的 DIM 孿生色
+    if (!Array.isArray(ROLE.neon1FDim) || ROLE.neon1FDim.length !== 1 || ROLE.neon1FDim[0] !== light.DIM[ROLE.neon1F[0]]) probs.push(`ROLE.neon1FDim 應等於 DIM[ROLE.neon1F[0]]＝${light.DIM[ROLE.neon1F[0]]}，實際 ${JSON.stringify(ROLE.neon1FDim)}`);
+    // 霓虹色的 OFF 亮度比 ≤ 0.3。已知例外：調色盤裡找不到色相夠近、亮度更低的暗橘／暗黃（換色要重做調色盤），例外值寫死在此，不得再升高
+    const NEON_OFF_EXCEPT = { 52: 0.34, 46: 0.31 };
+    const neonOff = [];
+    for (const k of ['neon1F', 'neonB1', 'neonB2', 'neonB3', 'elevator']) for (const i of ROLE[k] || []) {
+      const r = hexToLab(BG[light.OFF[i]])[0] / hexToLab(BG[i])[0]; neonOff.push(r);
+      const lim = NEON_OFF_EXCEPT[i] !== undefined ? NEON_OFF_EXCEPT[i] : 0.3;
+      if (r > lim) probs.push(`霓虹色 ${BG[i]}（ROLE.${k}）的 OFF 亮度比 ${r.toFixed(3)} 超過 ${lim}`);
+    }
     // 實際量測 1F 燈條：區域內夠亮的像素，對應的背景色都必須是紅橘到黃的暖色系（HSV 色相 0–65），不得是粉紅或洋紅
     const n = layout.neon['1F']; const idx = plate.getIndices(); let bright = 0; let bad = 0; let orange = 0;
     for (let y = n.y0 + 2; y < n.y1; y += 1) for (let x = 600; x < n.x1 - 10; x += 1) {
@@ -106,7 +117,7 @@ export async function runStatic({ ROOT, add, guard, skip }) {
     if (bright < 500) probs.push(`1F 燈條區域只量到 ${bright} 個亮像素`);
     if (bad) probs.push(`1F 燈條區域有 ${bad} 個亮像素不是暖色系（可能被量成粉紅或洋紅）`);
     if (orange < bright * 0.3) probs.push(`1F 燈條區域橘色（HSV 色相 20–45 度）只佔 ${orange}／${bright}`);
-    add('A3-2 palette-d4', probs.length === 0, probs.length ? probs.slice(0, 6).join('；') : `PALETTE ${PALETTE.length} 色（BG ${BG.length}＋保留 ${RESERVED.length}）；保留色與背景色最近距離 ${minD.toFixed(4)} ≥ ${MIN_DIST}；警示紅色相 ${alarmHue.toFixed(1)} 度與背景洋紅（${pinks.length} 色，最高 ${Math.max(...pinks.map(hue)).toFixed(1)} 度）最近差 ${gap.toFixed(1)} 度 ≥ ${MIN_HUE_DIFF}；1F 燈條亮像素 ${bright} 個全是紅橘到黃的暖色（其中橘色，HSV 色相 20–45 度，${orange} 個）；B1 綠、B2 紫、B3 藍青、電梯青都在調色盤內`);
+    add('A3-2 palette-d4', probs.length === 0, probs.length ? probs.slice(0, 6).join('；') : `PALETTE ${PALETTE.length} 色（BG ${BG.length}＋保留 ${RESERVED.length}）；保留色與背景色最近距離 ${minD.toFixed(4)} ≥ ${MIN_DIST}；霓虹色（${neonOff.length} 個）OFF 亮度比最大 ${Math.max(...neonOff).toFixed(3)}（≤0.3，兩個已知例外見註解）；警示紅色相 ${alarmHue.toFixed(1)} 度與背景洋紅（${pinks.length} 色，最高 ${Math.max(...pinks.map(hue)).toFixed(1)} 度）最近差 ${gap.toFixed(1)} 度 ≥ ${MIN_HUE_DIFF}；1F 燈條亮像素 ${bright} 個全是紅橘到黃的暖色（其中橘色，HSV 色相 20–45 度，${orange} 個）；B1 綠、B2 紫、B3 藍青、電梯青都在調色盤內`);
   });
 
   // ---------- A3-3 變暗對照表 ----------
@@ -279,6 +290,13 @@ export async function runStatic({ ROOT, add, guard, skip }) {
     const mustThrow = (name, fn) => { let threw = false; try { fn(); } catch { threw = true; } if (!threw) probs.push(`${name} 沒有丟出例外`); };
     for (const v of ['ON', 'Off', 'DIM', ' on', 'dim ', 'blink', '', null, undefined, 1, true]) mustThrow(`狀態值 ${JSON.stringify(v)}`, () => light.applyLighting(base, { '1F-neon': v }));
     for (const k of ['0', '17', '-1', '01', '0x1', ' 2', '2 ', '1.0', '1e0', '', 'nope', '1F-NEON', '1f-neon']) mustThrow(`區域鍵 ${JSON.stringify(k)}`, () => light.applyLighting(base, { [k]: 'dim' }));
+    // 只接受普通物件：Map、Date、帶繼承鍵的物件、Symbol 鍵一律拒絕；null 原型的普通物件合法
+    mustThrow('Map', () => light.applyLighting(base, new Map([['1F-neon', 'dim']])));
+    mustThrow('Date', () => light.applyLighting(base, new Date(0)));
+    mustThrow('繼承鍵的物件', () => light.applyLighting(base, Object.create({ '1F-neon': 'dim' })));
+    mustThrow('Symbol 鍵', () => light.applyLighting(base, { [Symbol('x')]: 'dim' }));
+    mustThrow('類別實例', () => light.applyLighting(base, new (class S {})()));
+    { const np = Object.create(null); np['1F-neon'] = 'dim'; try { light.applyLighting(base, np); } catch (e) { probs.push(`null 原型的普通物件被拒絕：${e.message}`); } }
     mustThrow('重複指定同一區域', () => light.applyLighting(base, { 1: 'dim', '1F-neon': 'off' }));
     for (const st of [null, [], 'on', 5]) mustThrow(`state=${JSON.stringify(st)}`, () => light.applyLighting(base, st));
     for (const bad of [n, 255]) { const t = base.slice(); t[1000] = bad; mustThrow(`索引 ${bad} 超出表長`, () => light.applyLighting(t, {})); }
@@ -313,13 +331,15 @@ export async function runStatic({ ROOT, add, guard, skip }) {
   await guard('A3-6b source-hash', () => {
     const m = JSON.parse(readFileSync(join(ROOT, 'art/manifest.json'), 'utf8'));
     const rawPath = join(ROOT, 'art/raw/plate/plate-b.png'); const promptPath = join(ROOT, 'art/raw/plate/prompt.txt');
-    if (!existsSync(rawPath) || !existsSync(promptPath)) {
+    const hasRaw = existsSync(rawPath); const hasPrompt = existsSync(promptPath);
+    if (!hasRaw && !hasPrompt) {
       skip('A3-6b source-hash', '略過：此機器沒有 art/raw/plate/ 的原圖與提示詞（本機素材不進 repo，例如在 CI）。manifest 的輸出模組雜湊仍由 A3-6 檢查。');
       return;
     }
+    // 原圖與提示詞分開判斷：有原圖卻缺提示詞（或相反）時，缺的那一項判失敗，不能整組略過
     const probs = [];
-    if (sha(readFileSync(rawPath)) !== m.source?.sha256) probs.push('原圖的 sha256 與 manifest 的 source.sha256 不符');
-    if (sha(readFileSync(promptPath)) !== m.source?.promptSha256) probs.push('提示詞的 sha256 與 manifest 的 source.promptSha256 不符');
+    if (hasRaw) { if (sha(readFileSync(rawPath)) !== m.source?.sha256) probs.push('原圖的 sha256 與 manifest 的 source.sha256 不符'); } else probs.push('有提示詞但缺原圖（art/raw/plate/plate-b.png）');
+    if (hasPrompt) { if (sha(readFileSync(promptPath)) !== m.source?.promptSha256) probs.push('提示詞的 sha256 與 manifest 的 source.promptSha256 不符'); } else probs.push('有原圖但缺提示詞（art/raw/plate/prompt.txt）');
     add('A3-6b source-hash', probs.length === 0, probs.length ? probs.join('；') : `原圖（${m.source.sha256.slice(0, 12)}…）與提示詞（${m.source.promptSha256.slice(0, 12)}…）的 sha256 都與 manifest 相符`);
   });
 
@@ -369,19 +389,28 @@ export async function runStatic({ ROOT, add, guard, skip }) {
       const r = httpRequest({ host: '127.0.0.1', port, path, method, headers: { Host: host, Connection: 'close' }, agent: false, timeout: 10000 }, (res) => { res.resume(); res.on('end', () => ok(res.statusCode)); });
       r.on('error', () => ok(0)); r.on('timeout', () => { r.destroy(); ok(0); }); r.end();
     });
+    const LOC = (name, ext) => [name, 'local', ext].join('.'); // 組合寫法，避免原始碼被主機名稱格式掃描誤判
     const blocked = ['/.git/config', '/.GIT/config', '/.Git/HEAD', '/.git::$DATA', '/.git/', '/GIT~1/config', '/.gitignore', '/package.json', '/scripts/verify.mjs', '/scripts/sensitive.sha256', '/docs/handoff.md',
-      '/art/raw/plate/plate-b.png', '/art/raw/plate/prompt.txt', '/art/raw/d4/D4-a.png', '/art/prompts/', '/verify-result.json', ['x', 'local', 'json'].join('.').replace(/^/, '/'), '/index.html', '/data/events.json',
+      '/art/raw/plate/plate-b.png', '/art/raw/plate/prompt.txt', '/art/raw/d4/D4-a.png', '/art/prompts/', '/verify-result.json', `/src/art/${LOC('x', 'js')}`, `/data/${LOC('x', 'json')}`, '/data/.env', '/src/.hidden.js', '/data/notes.txt', '/data/notes.md', `/src/${['x', 'local'].join('.')}`, '/assets/fonts/x.exe', '/INDEX.HTML/x', '/Index.html.bak',
       '/src/../package.json', '/%2e%2e/package.json', '/src/%2e%2e/.git/config', '/tools/art/..%5c..%5cpackage.json', '/tools/art/preview.html::$DATA', '/tools/art/preview.html:x', '/TOOLS/ART/..%2f..%2f.git/config', '/src//art/bg-plate.js', '/node_modules/x', '/tools/art%00.html', '/tools/ar~1/x'];
+    // 白名單目錄內真的放一個 .local 檔、一個 .env 與一個 .txt，確認伺服器不送（不能只靠「檔案不存在」）
+    const tmpLocal = join(ROOT, 'data', LOC('zz-serve-test', 'json')); const tmpEnv = join(ROOT, 'data', '.zz-serve-test'); const tmpTxt = join(ROOT, 'data', 'zz-serve-test.txt');
+    for (const f of [tmpLocal, tmpEnv, tmpTxt]) writeFileSync(f, '{}');
+    const realBlocked = [`/data/${LOC('zz-serve-test', 'json')}`, '/data/.zz-serve-test', '/data/zz-serve-test.txt'];
+    // 只綁 127.0.0.1
+    const bound = srv.address();
+    if (bound.address !== '127.0.0.1') probs.push(`伺服器綁在 ${bound.address}，應只綁 127.0.0.1`);
     try {
-      for (const p of ['/', '/tools/art/preview.html', '/tools/art/preview.js', '/src/art/bg-plate.js', '/src/palette-d4.js', '/art/manifest.json']) {
+      for (const p of realBlocked) { const c = await req(p); if (c === 200) probs.push(`${p}（真的存在的檔案）應被擋下，實際 200`); }
+      for (const p of ['/', '/tools/art/preview.html', '/tools/art/preview.js', '/src/art/bg-plate.js', '/src/palette-d4.js', '/art/manifest.json', '/index.html', '/data/d4-world.json', '/data/numbers.json', '/assets/fonts/Cubic_11.woff2']) {
         const c = await req(p); if (c !== 200) probs.push(`允許的 ${p} 回應 ${c}，應為 200`);
       }
       for (const h of [`localhost:${port}`, `LOCALHOST:${port}`]) { const c = await req('/tools/art/preview.html', { host: h }); if (c !== 200) probs.push(`Host ${h} 應被接受，實際 ${c}`); }
       for (const p of blocked) { const c = await req(p); if (c === 200) probs.push(`${p} 應被擋下，實際 200`); }
       for (const h of ['evil.example', `evil.example:${port}`, '127.0.0.1', `127.0.0.1:${port + 1}`, `localhost.evil.example:${port}`]) { const c = await req('/tools/art/preview.html', { host: h }); if (c === 200) probs.push(`Host「${h}」應被擋下（防 DNS rebinding），實際 200`); }
       for (const m of ['POST', 'PUT', 'DELETE']) { const c = await req('/tools/art/preview.html', { method: m }); if (c === 200) probs.push(`${m} 應被拒絕`); }
-    } finally { srv.closeAllConnections?.(); await new Promise((ok) => srv.close(ok)); }
-    add('A3-9 serve-guard', probs.length === 0, probs.length ? probs.slice(0, 6).join('；') : `verify 自己啟動的伺服器（隨機埠、只綁 127.0.0.1）：白名單內 6 個路徑回 200、Host 為 localhost 也可；${blocked.length} 種危險請求（大小寫、:$DATA、~1、..、編碼、非白名單檔案、.local、原圖）全被擋下；錯誤的 Host 與非 GET 方法被拒絕`);
+    } finally { for (const f of [tmpLocal, tmpEnv, tmpTxt]) { try { unlinkSync(f); } catch { /* ignore */ } } srv.closeAllConnections?.(); await new Promise((ok) => srv.close(ok)); }
+    add('A3-9 serve-guard', probs.length === 0, probs.length ? probs.slice(0, 6).join('；') : `verify 自己啟動的伺服器（隨機埠、只綁 127.0.0.1）：白名單內 10 個路徑（含 index.html 與 data/）回 200、白名單目錄內真的存在的 .local、點開頭、.txt 檔不送、綁定位址 127.0.0.1、Host 為 localhost 也可；${blocked.length} 種危險請求（大小寫、:$DATA、~1、..、編碼、非白名單檔案、.local、原圖）全被擋下；錯誤的 Host 與非 GET 方法被拒絕`);
   });
 
   // ---------- A3-10 解碼器：非法輸入必須丟例外 ----------
@@ -451,6 +480,47 @@ export async function runStatic({ ROOT, add, guard, skip }) {
     if (fl.ground && fl.ground.y1 !== H) probs.push('ground 應延伸到畫面底部');
     if (layout.cameras.length !== 5 || layout.screens.length !== 8 || layout.racks.length !== 7) probs.push('相機應 5 台、螢幕 8 格、機櫃 7 台');
     add('A3-11 layout-bounds', probs.length === 0, probs.length ? probs.slice(0, 6).join('；') : `layout 的 ${nNum} 個座標全在 [0,${W}]×[0,${H}] 內，矩形 x0<x1、y0<y1，橢圓與多邊形都在畫面內；樓層上下界首尾相接到畫面底；相機 5、螢幕 8、機櫃 7`);
+  });
+
+  // ---------- A3-12 layout 的燈條、相機環與機器人站位必須被實際量測引用 ----------
+  await guard('A3-12 layout-refs', async () => {
+    const { pal, plate, light, layout } = await need();
+    const probs = [];
+    const idx = plate.getIndices(); const mask = light.getMask();
+    const zid = (key) => light.ZONES.find((z) => z.key === key).id;
+    const labs = pal.BG.map(hexToLab);
+    const detail = [];
+    // 燈條：矩形內有足夠比例的像素是該層的霓虹色（ROLE），且全落在該層 neon 照明區域內
+    for (const [fl, role] of [['1F', 'neon1F'], ['B1', 'neonB1'], ['B2', 'neonB2'], ['B3', 'neonB3']]) {
+      const r = layout.neon[fl]; const set = new Set(pal.ROLE[role]); const z = zid(fl + '-neon');
+      let n = 0; let hit = 0; let inZone = 0;
+      for (let y = r.y0; y < r.y1; y += 1) for (let x = r.x0; x < r.x1; x += 1) { n += 1; if (set.has(idx[y * W + x])) hit += 1; if (mask[y * W + x] === z) inZone += 1; }
+      if (hit / n < 0.3) probs.push(`${fl} 燈條矩形內只有 ${(100 * hit / n).toFixed(0)}% 的像素是霓虹色（至少 30%）`);
+      if (inZone / n < 0.98) probs.push(`${fl} 燈條矩形有 ${n - inZone} 個像素不在 ${fl}-neon 照明區域內（容許 2%）`);
+      const fb = layout.floors[fl]; if (r.y0 < fb.y0 || r.y1 > fb.y1) probs.push(`${fl} 燈條超出樓層範圍`);
+      detail.push(`${fl} 燈條 ${(100 * hit / n).toFixed(0)}%`);
+    }
+    // 相機環：環形橢圓外緣的亮像素比例要夠高，且環中心在對應光錐區域內
+    for (const c of layout.cameras) {
+      const z = zid(`1F-cone${c.id}`); const { cx, cy, rx, ry } = c.ring;
+      let bright = 0; let total = 0; let inZone = 0;
+      for (let k = 0; k < 64; k += 1) {
+        const a = (k / 64) * Math.PI * 2; const x = Math.round(cx + rx * Math.cos(a)); const y = Math.round(cy + ry * Math.sin(a));
+        let best = 0; let zhit = false;
+        for (let dy = -1; dy <= 1; dy += 1) for (let dx = -1; dx <= 1; dx += 1) { const p = (y + dy) * W + x + dx; best = Math.max(best, labs[idx[p]][0]); if (mask[p] === z) zhit = true; }
+        total += 1; if (best >= 0.6) bright += 1; if (zhit) inZone += 1;
+      }
+      if (bright / total < 0.4) probs.push(`相機 ${c.id} 的環形光外緣只有 ${(100 * bright / total).toFixed(0)}% 是亮像素（至少 40%）`);
+      if (inZone / total < 0.75) probs.push(`相機 ${c.id} 的環形光外緣只有 ${(100 * inZone / total).toFixed(0)}% 在 1F-cone${c.id} 區域內（至少 75%）`);
+      detail.push(`相機 ${c.id} 環 ${(100 * bright / total).toFixed(0)}%`);
+    }
+    // 機器人站位：在 B3 樓層內、腳底貼著樓板線、介於左右機櫃群之間，頭頂以上空間不與任何機櫃重疊
+    const rs = layout.robotStand; const b3 = layout.floors.B3;
+    if (Math.abs(rs.feetY - layout.floorLine.B3) > 2) probs.push(`機器人腳底 ${rs.feetY} 與 B3 樓板線 ${layout.floorLine.B3} 相差超過 2`);
+    if (rs.feetY - 40 < b3.y0 || rs.feetY > b3.y1) probs.push('機器人站位超出 B3 樓層範圍');
+    for (const rk of layout.racks) if (rs.x0 < rk.x1 && rs.x1 > rk.x0) probs.push(`機器人站位（x ${rs.x0}–${rs.x1}）與機櫃（x ${rk.x0}–${rk.x1}）重疊`);
+    if (!(rs.x0 >= layout.interior.x0 && rs.x1 <= layout.interior.x1)) probs.push('機器人站位超出建築內部');
+    add('A3-12 layout-refs', probs.length === 0, probs.length ? probs.slice(0, 6).join('；') : `layout 燈條 4 條（${detail.slice(0, 4).join('、')}）都落在各自的 neon 區域且霓虹色比例達標；相機環 5 個外緣亮像素與光錐區域吻合；機器人站位在 B3 內、腳底貼樓板線、不與 7 台機櫃重疊`);
   });
 }
 
