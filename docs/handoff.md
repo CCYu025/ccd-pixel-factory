@@ -54,7 +54,7 @@
 
 ## AI 素材管線（分支 `art-pipeline`，2026-12-01 開）
 - 決定見 `docs/adr/0002-ai-image-pipeline.md`：第一級只做畫布外素材（OG 圖、README 主視覺、概念稿）；畫布內紋理是第二級，試點通過才開。
-- 前置：使用者設定 Windows 使用者環境變數 `OPENAI_API_KEY`（設定後重開 VS Code），並確認帳號可用 gpt-image-1（可能需組織驗證）。
+- 後端：Codex CLI（全域安裝、ChatGPT Plus 登入，2026-12-01 實測可產圖），不用 API 金鑰；備案為手動匯入。
 - 順序：V1 PR 先合併 → `art-pipeline` rebase → 協調者實作 `tools/imagegen/`（先 `--dry-run` 與掃描）→ 試點 OG 圖 4 張＋概念稿 4 張（上限 12 張）→ 使用者與顧問審。
 
 ## 偏離分鏡之處（V1）
