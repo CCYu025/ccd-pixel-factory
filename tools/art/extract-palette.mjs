@@ -5,7 +5,7 @@ export const W = 960;
 export const H = 540;
 export const BG_MAX = 56;
 /** k-means 的像素數權重指數（<1 讓稀有的亮色與高光也分得到色）。 */
-export const WEIGHT_EXP = 0.6;
+export const WEIGHT_EXP = 0.65;
 /** 保留色與任何背景色的 OKLab 距離下限（門檻）。 */
 export const RESERVED_MIN_DIST = 0.05;
 /** 警示紅與背景洋紅／粉紅色的色相差下限（度）。洋紅／粉紅的定義：OKLab 色相 300–360 度且彩度 ≥ 0.06。 */
@@ -78,6 +78,9 @@ export function measurePins(rgb, layout) {
   }
   const t = layout.shaft.tubes[0];
   groups.elevator = keep(colMedians(rgb, t.x0, t.x1, 100, 480));
+  // 1F 黃色核心的變暗孿生色（亮度 33%）：調色盤沒有暗黃色時，黃色燈條變暗只能變成棕紅，色相差太多
+  const y = hexToLab(groups.neon1F[0]);
+  groups.neon1FDim = [safeHex(labToHex([y[0] * 0.33, y[1] * 0.67, y[2] * 0.67]))];
   // 跨組去重：距離 < 0.03 的視為同一色
   const seen = [];
   for (const k of Object.keys(groups)) groups[k] = groups[k].filter((h) => { const l = hexToLab(h); if (seen.some((q) => dist(q, l) < 0.03)) return false; seen.push(l); return true; });

@@ -9,7 +9,8 @@ export function unpackBytes(text, byteLength) {
   const out = new Uint8Array(byteLength);
   let acc = 0; let bits = 0; let o = 0;
   for (let i = 0; i < text.length && o < byteLength; i += 1) {
-    const v = LOOKUP[text.charCodeAt(i)];
+    const c = text.charCodeAt(i);
+    const v = c < 128 ? LOOKUP[c] : -1;
     if (v < 0) throw new Error('背景資料含有不合法字元');
     acc = (acc << 6) | v; bits += 6;
     if (bits >= 8) { bits -= 8; out[o] = (acc >> bits) & 255; o += 1; acc &= (1 << bits) - 1; }
@@ -31,12 +32,17 @@ export async function decodePacked(text, packedLength, rawLength) {
   return raw;
 }
 
-/** 解碼 RLE：字串由「索引字元＋長度字元」成對組成，字元為字母表序號。 */
+/** 解碼 RLE：字串由「索引字元＋長度字元」成對組成，字元為字母表序號。字元不合法、長度為奇數、超出或不足總長度都丟例外。 */
 export function decodeRle(text, length) {
+  if (typeof text !== 'string' || text.length % 2 !== 0) throw new Error('RLE 字串長度必須是偶數');
   const out = new Uint8Array(length);
   let o = 0;
-  for (let i = 0; i + 1 < text.length; i += 2) {
-    const v = LOOKUP[text.charCodeAt(i)]; const run = LOOKUP[text.charCodeAt(i + 1)] + 1;
+  for (let i = 0; i < text.length; i += 2) {
+    const c0 = text.charCodeAt(i); const c1 = text.charCodeAt(i + 1);
+    const v = c0 < 128 ? LOOKUP[c0] : -1; const r = c1 < 128 ? LOOKUP[c1] : -1;
+    if (v < 0 || r < 0) throw new Error('RLE 含有不合法字元');
+    const run = r + 1;
+    if (o + run > length) throw new Error('RLE 長度超過預期');
     out.fill(v, o, o + run); o += run;
   }
   if (o !== length) throw new Error('RLE 長度不符');

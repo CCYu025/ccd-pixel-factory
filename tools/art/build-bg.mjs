@@ -6,7 +6,7 @@
 //   art/manifest.json   出處與雜湊（不含絕對路徑與日期）
 //   art/raw/plate/palette-swatch.png 色票與縮圖比較（不進 repo）
 // 零依賴、決定性：連跑兩次輸出的位元組完全相同。
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LAYOUT } from '../../src/art/bg-layout.js';
@@ -14,20 +14,39 @@ import { encodePacked, encodeRle, sha256 } from './encode.mjs';
 import { ALARM_MIN_HUE_DIFF, BG_MAX, PINK_BAND, RESERVED_DEF, RESERVED_MIN_DIST, WEIGHT_EXP, buildPalette, quantize } from './extract-palette.mjs';
 import { chroma, dist, hexToLab, hexToRgb, hue, hueDiff } from './oklab.mjs';
 import { OUT_H, OUT_W, loadPlate } from './plate.mjs';
-import { encodePng } from './png.mjs';
+import { decodePng, encodePng } from './png.mjs';
 import { ZONE_DEFS, buildDimTables, buildMask } from './zones.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const RAW = join(ROOT, 'art', 'raw', 'plate', 'plate-b.png');
-const PROMPT = join(ROOT, 'art', 'raw', 'plate', 'prompt.txt');
 const RLE_LIMIT = 400 * 1024; // RLE 字串超過這個長度就改用 deflate＋字母表編碼
 const W = OUT_W; const H = OUT_H;
 
-const out = (rel, text) => { const p = join(ROOT, rel); mkdirSync(dirname(p), { recursive: true }); writeFileSync(p, text, 'utf8'); return sha256(text.replace(/\r\n/g, '\n')); };
+// 輸出先全部算好放進 pending，最後才一起寫檔；中途任何一步失敗都不會改到任何檔案
+const pending = new Map();
+const out = (rel, text) => { pending.set(rel, text); return sha256(text.replace(/\r\n/g, '\n')); };
 const arr = (list) => `[${list.join(', ')}]`;
 
-// ---------- 1–2. 讀取、裁切、縮小 ----------
+// ---------- 0. 參數與原圖驗證（任何一步失敗都不寫任何檔案） ----------
+process.on('uncaughtException', (e) => { console.error(`錯誤：${e.message}\n（沒有修改任何檔案）`); process.exit(1); });
+const args = process.argv.slice(2);
+const NEW_SOURCE = args.includes('--new-source');
+const srcArg = args.indexOf('--source');
+const RAW = srcArg >= 0 ? resolve(args[srcArg + 1] || '') : join(ROOT, 'art', 'raw', 'plate', 'plate-b.png');
+const PROMPT = join(dirname(RAW), 'prompt.txt');
+if (!existsSync(RAW)) throw new Error(`找不到原圖 ${srcArg >= 0 ? RAW : 'art/raw/plate/plate-b.png'}。原圖是本機素材，不進 repo，請放回該位置後再建置`);
 const rawBuf = readFileSync(RAW);
+if (!existsSync(PROMPT)) throw new Error('找不到同資料夾的 prompt.txt（提示詞），manifest 需要它的雜湊');
+const prevManifest = existsSync(join(ROOT, 'art', 'manifest.json')) ? JSON.parse(readFileSync(join(ROOT, 'art', 'manifest.json'), 'utf8')) : null;
+const rawHash = sha256(rawBuf);
+if (prevManifest && !NEW_SOURCE && prevManifest.source.sha256 !== rawHash) {
+  throw new Error(`原圖的 sha256 與 art/manifest.json 記錄的不同（記錄 ${prevManifest.source.sha256.slice(0, 12)}…，實際 ${rawHash.slice(0, 12)}…）。這不是已定案的空景版。若確定要換新原圖，請加 --new-source 旗標`);
+}
+const probe = decodePng(rawBuf);
+if (probe.width < OUT_W || probe.height < OUT_H) throw new Error(`原圖尺寸 ${probe.width}×${probe.height} 小於 ${OUT_W}×${OUT_H}`);
+if (Math.abs(probe.width / probe.height - 16 / 9) > 0.02) throw new Error(`原圖尺寸 ${probe.width}×${probe.height} 不是 16:9（容許誤差 2%）`);
+if (prevManifest && !NEW_SOURCE && (prevManifest.source.width !== probe.width || prevManifest.source.height !== probe.height)) throw new Error(`原圖尺寸 ${probe.width}×${probe.height} 與 manifest 記錄的 ${prevManifest.source.width}×${prevManifest.source.height} 不同`);
+
+// ---------- 1–2. 讀取、裁切、縮小 ----------
 const plate = loadPlate(RAW);
 console.log(`原圖 ${plate.srcW}×${plate.srcH}，裁切 ${plate.box.w}×${plate.box.h}（左上 ${plate.box.x},${plate.box.y}），面積平均縮到 ${W}×${H}`);
 
@@ -84,6 +103,7 @@ export const PINK_BAND = { hueMin: ${PINK_BAND.hueMin}, hueMax: ${PINK_BAND.hueM
 export const ROLE = {
   ink: 0, // 最暗的背景色
   neon1F: ${roleBg(pinGroups.neon1F)}, // 1F 橘色燈條（亮黃核心與橘）
+  neon1FDim: ${roleBg(pinGroups.neon1FDim)}, // 1F 黃色核心的變暗孿生色
   neonB1: ${roleBg(pinGroups.neonB1)}, // B1 綠
   neonB2: ${roleBg(pinGroups.neonB2)}, // B2 紫
   neonB3: ${roleBg(pinGroups.neonB3)}, // B3 藍青
@@ -171,25 +191,34 @@ export function zonesOfFloor(floor) {
 }
 
 const ZONE_BY_KEY = new Map(ZONES.map((z) => [z.key, z.id]));
-const STATES = ['on', 'dim', 'off'];
 
 /**
- * 套用照明狀態。純函式：輸入索引（長度 W×H）與狀態，輸出新的 Uint8Array；相同輸入永遠得到相同輸出，不修改輸入。
- * state 的鍵是區域編號或區域 key（例如 '1F-cone1'），值是 'on' | 'dim' | 'off'；沒寫的區域視為 'on'。
+ * 套用照明狀態。純函式：輸入索引（長度 W×H，每個值必須小於背景色數）與狀態，輸出新的 Uint8Array；
+ * 相同輸入永遠得到相同輸出，不修改輸入。
+ * state 是物件：鍵是區域 key（例如 '1F-cone1'）或標準寫法的區域編號（'1'…，不接受 '0x1'、' 2'、'0'、'1.0'），
+ * 值只接受小寫的 'on' | 'dim' | 'off'；沒寫的區域視為 'on'。其餘輸入一律丟例外。
  */
 export function applyLighting(indices, state) {
   if (!indices || indices.length !== W * H) throw new RangeError('indices 長度必須是 W×H');
+  if (state !== undefined && (state === null || typeof state !== 'object' || Array.isArray(state))) throw new TypeError('state 必須是物件');
   const tables = new Array(ZONES.length + 1).fill(null);
+  const seen = new Set();
   for (const [k, v] of Object.entries(state || {})) {
-    const id = ZONE_BY_KEY.has(k) ? ZONE_BY_KEY.get(k) : Number(k);
-    if (!Number.isInteger(id) || id < 1 || id > ZONES.length) throw new RangeError(\`未知的照明區域：\${k}\`);
-    if (!STATES.includes(v)) throw new RangeError(\`未知的狀態：\${String(v)}\`);
+    let id = ZONE_BY_KEY.get(k);
+    if (id === undefined) { const n = Number(k); id = Number.isInteger(n) && n >= 1 && n <= ZONES.length && String(n) === k ? n : undefined; }
+    if (id === undefined) throw new RangeError(\`未知的照明區域：\${k}\`);
+    if (seen.has(id)) throw new RangeError(\`照明區域重複指定：\${k}\`);
+    seen.add(id);
+    if (v !== 'on' && v !== 'dim' && v !== 'off') throw new RangeError(\`未知的狀態：\${String(v)}\`);
     tables[id] = v === 'dim' ? DIM : v === 'off' ? OFF : null;
   }
+  const n = DIM.length;
   const out = new Uint8Array(W * H);
   for (let p = 0; p < W * H; p += 1) {
+    const v = indices[p];
+    if (!(v < n)) throw new RangeError('indices 含有超出背景色數的值');
     const t = tables[MASK[p]];
-    out[p] = t ? t[indices[p]] : indices[p];
+    out[p] = t ? t[v] : v;
   }
   return out;
 }
@@ -261,8 +290,14 @@ const hManifest = out('art/manifest.json', `${JSON.stringify(manifest, null, 2)}
   };
   half(null, 8, hSw + 8, (p) => [plate.rgb[p * 3], plate.rgb[p * 3 + 1], plate.rgb[p * 3 + 2]]);
   half(null, 480 + 16, hSw + 8, (p) => palRgb[idx[p]]);
-  mkdirSync(join(ROOT, 'art', 'raw', 'plate'), { recursive: true });
-  writeFileSync(join(ROOT, 'art', 'raw', 'plate', 'palette-swatch.png'), encodePng(wTot, hTot, img));
+  pending.set('art/raw/plate/palette-swatch.png', encodePng(wTot, hTot, img));
+}
+
+// ---------- 全部算完才寫檔 ----------
+for (const [rel, data] of pending) {
+  const p = join(ROOT, rel);
+  mkdirSync(dirname(p), { recursive: true });
+  writeFileSync(p, data);
 }
 
 // ---------- 摘要 ----------

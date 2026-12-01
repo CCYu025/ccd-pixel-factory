@@ -87,7 +87,7 @@ function applyView() {
   if (view.tint) o.drawImage(tintLayer(), 0, 0, W * k, H * k);
   if (view.outline) drawOutlines(o, k);
   const ref = document.getElementById('ref');
-  ref.style.width = `${W * k}px`;
+  if (ref) ref.style.width = `${W * k}px`; // 原圖缺席（例如 CI）時沒有這個元素也不出錯
 }
 
 function refresh() {
@@ -150,8 +150,8 @@ function buildControls() {
 // 本機有主視覺原圖才並排顯示；載入失敗就靜默略過
 function loadRef() {
   const img = document.getElementById('ref');
-  img.addEventListener('load', () => { document.getElementById('refbox').hidden = false; img.style.display = 'block'; applyView(); });
-  img.addEventListener('error', () => { img.remove(); });
+  img.addEventListener('load', () => { document.getElementById('refbox').hidden = false; img.style.display = 'block'; img.hidden = false; applyView(); });
+  img.addEventListener('error', () => { document.getElementById('refbox').hidden = true; img.hidden = true; });
   img.src = '../../art/raw/d4/D4-b.png';
 }
 

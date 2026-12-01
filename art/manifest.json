@@ -26,7 +26,7 @@
     "quantize": {
       "colorSpace": "OKLab",
       "method": "決定性 k-means（固定初始值：加權最遠點，無亂數），霓虹色先量測並固定",
-      "weightExponent": 0.6,
+      "weightExponent": 0.65,
       "bgMax": 56,
       "bgColors": 56,
       "reservedColors": 8,
@@ -43,11 +43,11 @@
   },
   "inputs": {
     "src/art/bg-layout.js": "38f1554746b31b1832b3e3e41f9f97c59d5e1ebbe235d926b7ed04d8cfc169b8",
-    "src/art/codec.js": "5088d4bc55e86e973c0d522d999b6539fc1a092268995d8ee62d5d92e8f9c9ed"
+    "src/art/codec.js": "71274ab411ba3cd79b88ba2f5ef5800e2b171eb917de59d3d36b7c71bf8209ba"
   },
   "outputs": {
-    "src/palette-d4.js": "293dc4f82677f4f29ab6092ef828212c75c6e1537d69f1e8a93d848bf43cbe32",
-    "src/art/bg-plate.js": "1b6944017e5c9a0890dfd52d0c759f1b17648272119058820822175d9f32d6ca",
-    "src/art/bg-light.js": "93a84e1661bc607675c9b4ade70d5d39711836915144d5952d31059e12d6b69f"
+    "src/palette-d4.js": "bb9510e115360f94016b93abe3a9259c5f7a14d06f4c41840c7fd9e00bb795fb",
+    "src/art/bg-plate.js": "7a907450d76fd2f33ab60293b1ad06484db288b5a413867783aa4f23928e1c08",
+    "src/art/bg-light.js": "112bb71d3f214bbee26978e4d22b4238a190981a10206d8572fcda5d87b02449"
   }
 }

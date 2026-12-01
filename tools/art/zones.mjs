@@ -1,6 +1,6 @@
 // 照明區域遮罩與變暗對照表的產生器。
 // 輸入：背景索引（960×540）、背景色碼、佈局量測；輸出：每個像素的區域編號，以及 DIM／OFF 對照表。
-import { chroma, dist, hexToLab, hue } from './oklab.mjs';
+import { chroma, dist, hexToLab, hue, hueDiff } from './oklab.mjs';
 
 const W = 960;
 const H = 540;
@@ -123,21 +123,27 @@ export function buildMask(idx, bgHex, L) {
   return mask;
 }
 
+/** 變暗後保留色相的規則：原色彩度 ≥ HUE_MIN_CHROMA 時，DIM 結果色的色相差 ≤ maxDiff 度、OFF 結果色 ≤ maxDiffOff 度（且結果色彩度 ≥ HUE_RESULT_CHROMA，色相才有意義）。 */
+export const DIM_HUE = { minChroma: 0.08, maxDiff: 30, maxDiffOff: 45, resultChroma: 0.012 };
+
 /**
  * 變暗對照表：DIM[i]、OFF[i] 是「亮度約為原來 45%、15%」的最近背景色。
- * 規則：只能映射到背景色；亮度（OKLab L）不增；OFF 的亮度不高於 DIM。
- * 目標色 = (L×f, a×g, b×g)，g = f 的平方根（變暗時彩度縮得比亮度少，保留色相）；
- * 在合格的候選中挑 OKLab 距離最小者（亮度誤差加權 2 倍）。
+ * 規則：只能映射到背景色；亮度（OKLab L）不增；OFF 的亮度不高於 DIM；
+ * 原色彩度夠高時，結果色的色相要接近原色（橘色不能變暗成青色）。
+ * 目標色 = (L×f, a×g, b×g)，g = f 的平方根；在合格的候選中挑加權距離最小者（亮度誤差加權 2 倍）。
+ * 註：調色盤最暗的幾色亮度已接近底，所以暗色的 DIM 與 OFF 可能是同一色（暗色無法再更暗），這是預期的。
  */
 export function buildDimTables(bgHex) {
   const labs = bgHex.map(hexToLab);
-  const pick = (i, f, cap) => {
+  const pick = (i, f, cap, maxDiff) => {
     const [Li, ai, bi] = labs[i];
     const g = Math.sqrt(f);
     const t = [Li * f, ai * g, bi * g];
+    const needHue = chroma(labs[i]) >= DIM_HUE.minChroma;
     let best = i; let bd = Infinity;
     for (let k = 0; k < labs.length; k += 1) {
       if (labs[k][0] > cap + 1e-12) continue;
+      if (needHue && (chroma(labs[k]) < DIM_HUE.resultChroma || hueDiff(hue(labs[k]), hue(labs[i])) > maxDiff)) continue;
       const d = Math.hypot(2 * (labs[k][0] - t[0]), labs[k][1] - t[1], labs[k][2] - t[2]);
       if (d < bd - 1e-12) { bd = d; best = k; }
     }
@@ -145,8 +151,8 @@ export function buildDimTables(bgHex) {
   };
   const DIM = []; const OFF = [];
   for (let i = 0; i < labs.length; i += 1) {
-    DIM.push(pick(i, 0.45, labs[i][0]));
-    OFF.push(pick(i, 0.15, labs[DIM[i]][0]));
+    DIM.push(pick(i, 0.45, labs[i][0], DIM_HUE.maxDiff));
+    OFF.push(pick(i, 0.15, labs[DIM[i]][0], DIM_HUE.maxDiffOff));
   }
   return { DIM, OFF, labs, dist, ratioDim: DIM.map((d, i) => (labs[i][0] > 0 ? labs[d][0] / labs[i][0] : 1)), ratioOff: OFF.map((d, i) => (labs[i][0] > 0 ? labs[d][0] / labs[i][0] : 1)) };
 }

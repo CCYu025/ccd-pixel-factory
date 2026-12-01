@@ -691,7 +691,8 @@ await guard('L1-4d workflow-guard', () => {
 // ============================================================
 // A3：D4-b 固定背景資料（ADR 0003 第 1 期；靜態檢查，瀏覽器端的 A3-7 在下方）
 // ============================================================
-await runStatic({ ROOT, add, guard });
+const skip = (id, detail) => { if (!ONLY || ONLY.test(id)) checks.push({ id, pass: true, skipped: true, detail }); };
+await runStatic({ ROOT, add, guard, skip });
 
 // ============================================================
 // 瀏覽器相關
