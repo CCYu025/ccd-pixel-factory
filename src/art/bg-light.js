@@ -54,9 +54,12 @@ export function applyLighting(indices, state) {
     if (proto !== Object.prototype && proto !== null) throw new TypeError('state 必須是普通物件');
     if (Object.getOwnPropertySymbols(state).length) throw new TypeError('state 不得有 Symbol 鍵');
   }
+  // 複製自有可列舉的字串鍵，防止誤用。這不是防止惡意呼叫。
+  const snapshot = Object.create(null);
+  for (const [key, value] of Object.entries(state ?? snapshot)) snapshot[key] = value;
   const tables = new Array(ZONES.length + 1).fill(null);
   const seen = new Set();
-  for (const [k, v] of Object.entries(state || {})) {
+  for (const [k, v] of Object.entries(snapshot)) {
     let id = ZONE_BY_KEY.get(k);
     if (id === undefined) { const n = Number(k); id = Number.isInteger(n) && n >= 1 && n <= ZONES.length && String(n) === k ? n : undefined; }
     if (id === undefined) throw new RangeError(`未知的照明區域：${k}`);
