@@ -21,6 +21,18 @@ export async function runD4(ctx) {
   const open = (q, opts, fn) => withPage(q, opts, async (pg) => { await pg.eval(installSrc); return fn(pg); });
   const sha = (arr) => createHash('sha256').update(Buffer.from(arr)).digest('hex');
 
+  await guard('D4-clock source', () => {
+    const sources = readdirSync(join(ROOT, 'src/d4'), { recursive: true, withFileTypes: true });
+    const hits = [];
+    for (const file of sources.filter((entry) => entry.isFile())) {
+      const lines = readFileSync(join(file.parentPath, file.name), 'utf8').split('\n');
+      lines.forEach((line, i) => {
+        if (/\b(?:(?:Date|performance)\s*\.|Math\s*\.\s*random\b)/.test(line)) hits.push(file.name + ':' + (i + 1));
+      });
+    }
+    add('D4-clock source', hits.length === 0, hits.join('、') || 'D4 原始碼無非決定性時鐘或亂數');
+  });
+
   // ---------- D4-data：示範時間軸資料 ----------
   await guard('D4-data demo-timeline', () => {
     const probs = [];
@@ -202,7 +214,8 @@ export async function runD4(ctx) {
     const r = await pg.eval(`(() => {
       const o = { run: { n: 0, min: 1e9, max: -1 }, slow: { n: 0, min: 1e9, max: -1 }, stop: { n: 0, blank: 0, off: 0 }, bad: [], mismatch: 0, minDigit: __dv.ly.SPEED_PANEL.dw + 'x' + __dv.ly.SPEED_PANEL.dh };
       const segs = __pf.doc.segments;
-      for (let t = 0; t < 180; t += 0.25) {
+      for (const offset of [0, 3600, 86400]) for (let local = 0; local < (offset === 0 ? 180 : __pf.doc.cycle); local += 0.25) {
+        const t = offset + local;
         __pf.renderAt(t); const d = __dv.grab(); const F = __pf.world.at(t); const r = __dv.decode(d);
         if (r.bad) o.bad.push('t=' + t + ' 有 ' + r.bad + ' 個線段探測點既不是亮也不是暗');
         if (F.state === 'stop') { o.stop.n++; if (r.s === '') o.stop.blank++; if (r.on === 0 && r.off === 21) o.stop.off++; continue; }
@@ -242,6 +255,47 @@ export async function runD4(ctx) {
         for (let p = 0; p < 960 * 540; p++) { if (__dv.mask[p] !== id) continue; const x = p % 960; const y = (p / 960) | 0;
           if (__dv.inRect(x, y, turn) || __dv.inRect(x, y, belt) || __dv.inRect(x, y, feeder)) { coneSkip++; continue; }
           cone++; if (__dv.col(d, p * 4) === __dv.PAL[__dv.lt.OFF[__dv.base[p]]]) coneOk++; } }
+      const stop = __pf.doc.segments.find((s) => s.state === 'stop');
+      const screen = [];
+      const pixels = new Set();
+      for (const cell of __dv.ly.B1_CELLS) {
+        for (let y = cell.y0; y < cell.y1; y++) for (let x = cell.x0; x < cell.x1; x++) pixels.add(y * 960 + x);
+      }
+      for (let p = 0; p < __dv.mask.length; p++) if (__dv.mask[p] === __dv.zid['B1-screen']) pixels.add(p);
+      for (const p of pixels) screen.push([p, __dv.PAL[__dv.lt.OFF[__dv.base[p]]]]);
+      const probes = new Set();
+      for (const path of [__dv.ly.PATH_A, __dv.ly.PATH_B]) for (let j = 1; j < path.length; j++) {
+        const [x0, y0] = path[j - 1]; const [x1, y1] = path[j];
+        const steps = Math.ceil(Math.hypot(x1 - x0, y1 - y0));
+        for (let i = 0; i <= steps; i++) {
+          const x = Math.round(x0 + (x1 - x0) * i / steps);
+          const y = Math.round(y0 + (y1 - y0) * i / steps);
+          for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) probes.add((y + dy) * 960 + x + dx);
+        }
+      }
+      const regions = Object.entries({ turn, belt, feeder, bins, arm });
+      const reference = {};
+      o.scan = { frames: 0, motion: null, screen: null, dots: null, regions: {} };
+      const world = __pf.world;
+      const before = world.at(stop.from - 1 / 12).m;
+      for (let i = 0; stop.from + i / 12 < stop.to; i++) {
+        const t = stop.from + i / 12;
+        __pf.renderAt(t);
+        const frame = __dv.grab();
+        o.scan.frames++;
+        if (Math.abs(world.at(t).m - before - 1 / 12) > 1e-9) o.scan.motion ??= t;
+        for (const [name, region] of regions) {
+          const hash = __dv.fnv(frame, region.x0, region.y0, region.x1, region.y1);
+          reference[name] ??= hash;
+          if (hash !== reference[name]) o.scan.regions[name] ??= t;
+        }
+        if (screen.some(([p, expected]) => __dv.col(frame, p * 4) !== expected)) o.scan.screen ??= t;
+        const white = __dv.PAL[55]; const cyan = __dv.PAL[53];
+        for (const p of probes) {
+          if (__dv.col(frame, p * 4) === white && [-960, -1, 1, 960].every((dp) => __dv.col(frame, (p + dp) * 4) === cyan)) o.scan.dots ??= t;
+        }
+      }
+      if (Math.abs(world.at(stop.to).m - before - 1 / 12) > 1e-9) o.scan.motion ??= stop.to;
       o.cone = { n: cone, ok: coneOk, skip: coneSkip };
       // B1 螢幕區域只有 OFF 對應色
       const sid = __dv.zid['B1-screen']; let sn = 0; let sok = 0; let photoLike = 0;
@@ -255,11 +309,15 @@ export async function runD4(ctx) {
       return o;
     })()`);
     for (const [n, ok] of Object.entries(r.same)) if (!ok) probs.push(`stop 時 ${n} 區域逐像素有變化（相鄰兩格或停機期間前後不同）`);
+    for (const [name, t] of Object.entries(r.scan.regions)) probs.push(`stop 時 ${name} t=${t} 像素有變化`);
+    if (r.scan.motion !== null) probs.push(`停機動作時鐘中斷，t=${r.scan.motion}`);
+    if (r.scan.screen !== null) probs.push(`B1 出現非 OFF 像素，t=${r.scan.screen}`);
+    if (r.scan.dots !== null) probs.push(`停機管線出現資料光點，t=${r.scan.dots}`);
     if (r.cone.n < 2000 || r.cone.ok !== r.cone.n) probs.push(`stop 時光錐區域 ${r.cone.n} 個像素中只有 ${r.cone.ok} 個等於 OFF 對應色`);
     if (r.screen.n < 10000 || r.screen.ok !== r.screen.n) probs.push(`stop 時 B1 螢幕區域 ${r.screen.n} 個像素中只有 ${r.screen.ok} 個是 OFF 對應色（出現畫面像素）`);
     if (r.neon.n < 20000 || r.neon.ok !== r.neon.n) probs.push(`stop 時 1F 燈條區域 ${r.neon.n} 個像素中只有 ${r.neon.ok} 個是 DIM 對應色`);
     if (r.speed.s !== '' || r.speed.on) probs.push(`stop 時速度表沒有熄滅（解碼 ${r.speed.s}，亮線段 ${r.speed.on}）`);
-    add('D4-state stop', probs.length === 0, probs.length ? probs.join('；') : `stop（${stopSeg.from}–${stopSeg.to} 秒，取 t=${T}、t 加六十分之一秒、t 加十二分之一秒、t=${T2}）：轉盤、輸送帶、送料盤、料箱、分揀臂區域四張畫面逐像素相同；光錐區域 ${r.cone.n} 個像素全等於 OFF 對應色（另排除機台範圍 ${r.cone.skip} 個）；B1 螢幕區域 ${r.screen.n} 個像素全是 OFF 對應色（沒有照片像素）；1F 燈條 ${r.neon.n} 個像素全是 DIM 對應色；速度表熄滅`);
+    add('D4-state stop', probs.length === 0, probs.length ? probs.join('；') : `stop（${stopSeg.from}–${stopSeg.to} 秒，取 t=${T}、t 加六十分之一秒、t 加十二分之一秒、t=${T2}）：另掃 ${r.scan.frames} 格（12fps）：機台區域全程雜湊相同，B1 全為 OFF，兩條線無資料光點，動作時鐘原地恢復；光錐區域 ${r.cone.n} 個像素全等於 OFF 對應色（另排除機台範圍 ${r.cone.skip} 個）；B1 螢幕區域 ${r.screen.n} 個像素全是 OFF 對應色（沒有照片像素）；1F 燈條 ${r.neon.n} 個像素全是 DIM 對應色；速度表熄滅`);
   }));
 
   // ---------- 狀態對應畫面：run（轉盤變化、B1 換圖、速度 805–850）與 slow（零件稀疏） ----------
