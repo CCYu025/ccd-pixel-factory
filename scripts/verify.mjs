@@ -9,6 +9,7 @@ import { Browser, Page } from './lib/cdp.mjs';
 import { validate } from './lib/validate.mjs';
 import { entriesFromTerms, loadLocalTerms, parseHashFile, scanRepo, scanText } from './lib/scan.mjs';
 import { previewCheck, runStatic } from './lib/a3-art.mjs';
+import { runD4 } from './lib/d4-checks.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
@@ -20,7 +21,8 @@ const add = (id, pass, detail) => checks.push({ id, pass: !!pass, detail });
 const WATCHDOG_MS = 300000;
 let watchdogBrowser = null;
 setTimeout(() => {
-  add('watchdog', false, `verify 超過 ${WATCHDOG_MS / 1000} 秒仍未結束，視為卡住並中止`);
+  const lastId = checks.length ? checks[checks.length - 1].id : '（尚無完成的檢查）';
+  add('watchdog', false, `verify 超過 ${WATCHDOG_MS / 1000} 秒仍未結束，視為卡住並中止；最後一個完成的檢查：${lastId}`);
   const result = { pass: false, checks };
   try { writeFileSync(join(ROOT, 'verify-result.json'), JSON.stringify(result, null, 2)); } catch { /* ignore */ }
   console.log(JSON.stringify(result, null, 2));
@@ -1621,6 +1623,9 @@ try {
     add('V-J verdict-headturn', probs.length === 0, probs.length ? probs.join('；') : `判決拍 ${r.frames} 格：頭部依序出現 左轉、右轉、抬頭（姿勢 ${[...set].join('／')}），機器人區域 ${r.hashes} 種畫面；兩側沒有震動線；判決鏡 ×${r.scales[0]} 畫面內紅色像素 0`);
   }));
 
+
+  // ---------- D4-*：?d4 模式（第 2a 期）。預設網頁的檢查不變；這裡只針對 ?d4 ----------
+  await runD4({ ROOT, add, guard, withPage, json, numbers, SEG_INV, flash: { mkDet, analyzeAll, WCAG_CASES, DET_SRC, COMPACT_SRC, COMPACT_LIMIT, GW, GH, BW, AREA_PX, FPS_W }, allRequests, allFailed, origin });
 
   // ---------- 引擎行為：delta 夾住、reduced-motion、?static ----------
   await guard('E-1 delta-clamp', () => withPage('', { width: 1280, height: 720 }, async (pg) => {
