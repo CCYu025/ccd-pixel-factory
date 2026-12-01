@@ -209,12 +209,20 @@ export function checkAmbient(doc, numbers, render) {
   let mostWindows = 0;
   let changed = 0;
   let firstWindow;
+  let mostRainPixels = 0;
+  const changingWindows = new Set();
   for (let i = 0; i <= Math.max(windowFrames, weatherFrames); i++) {
     const t = i / fps;
     const clear = dryComp.render(t).indices;
     if (i <= weatherFrames) {
       const frame = render(t).indices;
-      for (let p = RAIN.y0 * W; p < RAIN.y1 * W; p++) if (frame[p] !== clear[p]) colors.add(frame[p]);
+      let rainPixels = 0;
+      for (let p = RAIN.y0 * W; p < RAIN.y1 * W; p++) {
+        if (frame[p] === clear[p]) continue;
+        colors.add(frame[p]);
+        rainPixels++;
+      }
+      mostRainPixels = Math.max(mostRainPixels, rainPixels);
       const clearParts = dryComp.render(t, { omitParts: true }).indices;
       if (last) {
         skyMeter.sample(last, frame, lastDry, clear, t);
@@ -224,7 +232,12 @@ export function checkAmbient(doc, numbers, render) {
       last = frame;
     }
     if (lastDry) {
-      const count = windows.filter((pixels) => pixels.some((p) => lastDry[p] !== clear[p])).length;
+      let count = 0;
+      windows.forEach((pixels, id) => {
+        if (!pixels.some((p) => lastDry[p] !== clear[p])) return;
+        changingWindows.add(id);
+        count++;
+      });
       if (count) changed++;
       if (count > 1) firstWindow ??= t;
       mostWindows = Math.max(count, mostWindows);
@@ -234,13 +247,14 @@ export function checkAmbient(doc, numbers, render) {
   const peakText = ({ delta, t, x, y }) => `${delta.toFixed(5)}（t=${t?.toFixed(3)}，${x},${y}）`;
   const sky = skyMeter.peak();
   const parts = machineMeter.peak();
-  const { rainStreaks, rainStreaksMax } = doc.ambient;
+  const { rainStreaks, rainStreaksMax, rainLen } = doc.ambient;
+  const pixelLimit = rainStreaksMax * rainLen;
   const allowed = new Set([1, 2, 4, 5, 6, 8, 11, 12, 16, 17, 18, 19, 20, 22, 24, 25, 28, 30, 32, 33, 36, 37]);
   const invalid = [...colors].filter((color) => !allowed.has(color));
   return {
     flash: { pass: sky.delta < 0.1 && parts.delta < 0.1, detail: `60fps、縮半後 5×5 區塊最大亮度差：雨絲 ${peakText(sky)}、零件 ${peakText(parts)}，須小於 0.1` },
-    windows: { pass: changed >= windows.length && mostWindows <= 1, detail: `連續 ${Math.max(windowFrames, weatherFrames) + 1} 格，${changed} 次變化，最多同時 ${mostWindows} 格${firstWindow === undefined ? '' : `，首例 t=${firstWindow}`}` },
-    rain: { pass: Number.isInteger(rainStreaks) && rainStreaks > 0 && Number.isInteger(rainStreaksMax) && rainStreaks <= rainStreaksMax && colors.size > 0 && invalid.length === 0,
-      detail: `雨絲 ${rainStreaks}/${rainStreaksMax} 條，實際色位 ${[...colors].sort((a, b) => a - b).join('、')}，未允許色位 ${invalid.join('、') || '無'}` },
+    windows: { pass: windows.length > 0 && changingWindows.size === windows.length && mostWindows <= 1, detail: `連續 ${Math.max(windowFrames, weatherFrames) + 1} 格，${changed} 次變化（${changingWindows.size}/${windows.length} 個窗戶），最多同時 ${mostWindows} 格${firstWindow === undefined ? '' : `，首例 t=${firstWindow}`}` },
+    rain: { pass: Number.isInteger(rainStreaks) && rainStreaks > 0 && Number.isInteger(rainStreaksMax) && rainStreaks <= rainStreaksMax && mostRainPixels <= pixelLimit && colors.size > 0 && invalid.length === 0,
+      detail: `雨絲 ${rainStreaks}/${rainStreaksMax} 條，單格雨絲像素最多 ${mostRainPixels}/${pixelLimit}，實際色位 ${[...colors].sort((a, b) => a - b).join('、')}，未允許色位 ${invalid.join('、') || '無'}` },
   };
 }

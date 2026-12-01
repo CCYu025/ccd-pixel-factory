@@ -230,7 +230,6 @@ export async function runD4(ctx) {
     const NV = (k) => numbers[k].value;
     const r = await pg.eval(`(() => {
       const o = { run: { n: 0, min: 1e9, max: -1 }, slow: { n: 0, min: 1e9, max: -1 }, stop: { n: 0, blank: 0, off: 0 }, bad: [], mismatch: 0, minDigit: __dv.ly.SPEED_PANEL.dw + 'x' + __dv.ly.SPEED_PANEL.dh };
-      const segs = __pf.doc.segments;
       for (const offset of [0, 3600, 86400]) for (let local = 0; local < (offset === 0 ? 180 : __pf.doc.cycle); local += 0.25) {
         const t = offset + local;
         __pf.renderAt(t); const d = __dv.grab(); const F = __pf.world.at(t); const r = __dv.decode(d);
@@ -249,7 +248,7 @@ export async function runD4(ctx) {
     if (r.slow.min < NV('speed.lowMin') || r.slow.max > NV('speed.lowMax')) probs.push(`slow 解碼 ${r.slow.min}–${r.slow.max} 超出 ${NV('speed.lowMin')}–${NV('speed.lowMax')}`);
     if (r.run.max - r.run.min < 5 || r.slow.max - r.slow.min < 5) probs.push('速度沒有浮動（檢查失效）');
     if (r.stop.blank !== r.stop.n || r.stop.off !== r.stop.n) probs.push(`stop 時速度表沒有全部熄滅（解碼為空 ${r.stop.blank}／${r.stop.n}、21 個線段全暗 ${r.stop.off}／${r.stop.n}）`);
-    add('D4-seg speed-decode', probs.length === 0, probs.length ? probs.join('；') : `逐格解碼畫面上的七段字（每位 ${r.minDigit}，線段亮＝segOn、暗＝segOff；run ${r.run.n} 格、slow ${r.slow.n} 格、stop ${r.stop.n} 格，每 0.25 秒取樣、涵蓋兩個循環）：run ${r.run.min}–${r.run.max} 落在 [${NV('speed.floatMin')}, ${NV('speed.floatMax')}]；slow ${r.slow.min}–${r.slow.max} 落在 [${NV('speed.lowMin')}, ${NV('speed.lowMax')}]；stop 全部熄滅；畫面與資料逐格一致`);
+    add('D4-seg speed-decode', probs.length === 0, probs.length ? probs.join('；') : `逐格解碼畫面上的七段字（每位 ${r.minDigit}，線段亮＝segOn、暗＝segOff；run ${r.run.n} 格、slow ${r.slow.n} 格、stop ${r.stop.n} 格，每 0.25 秒取樣，自起始取兩個循環，自 3600 秒及 86400 秒各取一個循環）：run ${r.run.min}–${r.run.max} 落在 [${NV('speed.floatMin')}, ${NV('speed.floatMax')}]；slow ${r.slow.min}–${r.slow.max} 落在 [${NV('speed.lowMin')}, ${NV('speed.lowMax')}]；stop 全部熄滅；畫面與資料逐格一致`);
   }));
 
   // ---------- 狀態對應畫面：stop ----------
@@ -312,7 +311,10 @@ export async function runD4(ctx) {
           if (__dv.col(frame, p * 4) === white && [-960, -1, 1, 960].every((dp) => __dv.col(frame, (p + dp) * 4) === cyan)) o.scan.dots ??= t;
         }
       }
-      if (Math.abs(world.at(stop.to).m - before - 1 / 12) > 1e-9) o.scan.motion ??= stop.to;
+      for (const i of [0, 1]) {
+        const t = stop.to + i / 12;
+        if (Math.abs(world.at(t).m - before - (i + 1) / 12) > 1e-9) o.scan.motion ??= t;
+      }
       o.cone = { n: cone, ok: coneOk, skip: coneSkip };
       // B1 螢幕區域只有 OFF 對應色
       const sid = __dv.zid['B1-screen']; let sn = 0; let sok = 0; let photoLike = 0;
@@ -380,7 +382,7 @@ export async function runD4(ctx) {
       o.run = avg(${r0}, 'run'); o.slow = avg(${s0}, 'slow');
       const b = (t0, st) => { let s = 0; const n = 108; for (let k = 0; k < n; k++) s += __dv.diffCount(t0 + k / 12, st, { x0: 622, x1: 735, y0: 179, y1: 186 }); return s / n; };
       o.beltRun = b(${r0}, 'run'); o.beltSlow = b(${s0}, 'slow');
-      // 轉盤旋轉速度不變：run 與 slow 的零件環旋轉角速度相同（取 data）
+      // 記錄資料設定。畫出的角速度由 D4-turn-rate 另行量測。
       o.period = __pf.doc.machine.turntablePeriod;
       // 速度
       __pf.renderAt(${s0} + 1); o.speed = __dv.decode(__dv.grab()).s;
