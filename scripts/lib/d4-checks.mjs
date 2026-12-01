@@ -268,7 +268,7 @@ export async function runD4(ctx) {
     const runSeg = seg('run'); const T = runSeg.from + 10;
     const r = await pg.eval(`(() => {
       const L = __dv.ly.L; const T = ${T}; const o = {};
-      const turn = { x0: L.turntable.cx - L.turntable.rx, x1: L.turntable.cx + L.turntable.rx + 45, y0: L.turntable.cy - L.turntable.ry - 16, y1: L.turntable.cy + L.turntable.ry + 6 };
+      const turn = { x0: L.turntable.cx - L.turntable.rx, x1: L.turntable.cx + L.turntable.rx + 1, y0: L.turntable.cy - L.turntable.ry - 16, y1: L.turntable.cy + L.turntable.ry + 6 };
       const belt = { x0: 619, x1: 738, y0: 178, y1: 230 };
       const h = (t, r) => { __pf.renderAt(t); return __dv.fnv(__dv.grab(), r.x0, r.y0, r.x1, r.y1); };
       let tc = 0; let bc = 0; for (let k = 0; k < 24; k++) { if (h(T + k / 12, turn) !== h(T + (k + 1) / 12, turn)) tc++; if (h(T + k / 12, belt) !== h(T + (k + 1) / 12, belt)) bc++; }
@@ -300,7 +300,7 @@ export async function runD4(ctx) {
     const r0 = runSeg.to - 9; const s0 = slowSeg.to - 9; // 兩段各取最後 9 秒（零件從送料盤到轉盤有時間差，取段尾才反映該狀態）
     const r = await pg.eval(`(() => {
       const L = __dv.ly.L; const o = {};
-      const turn = { x0: L.turntable.cx - L.turntable.rx, x1: L.turntable.cx + L.turntable.rx + 45, y0: L.turntable.cy - L.turntable.ry - 16, y1: L.turntable.cy + L.turntable.ry + 6 };
+      const turn = { x0: L.turntable.cx - L.turntable.rx, x1: L.turntable.cx + L.turntable.rx + 1, y0: L.turntable.cy - L.turntable.ry - 16, y1: L.turntable.cy + L.turntable.ry + 6 };
       const avg = (t0, st) => { let s = 0; const n = 108; for (let k = 0; k < n; k++) s += __dv.diffCount(t0 + k / 12, st, turn); return s / n; };
       o.run = avg(${r0}, 'run'); o.slow = avg(${s0}, 'slow');
       const b = (t0, st) => { let s = 0; const n = 108; for (let k = 0; k < n; k++) s += __dv.diffCount(t0 + k / 12, st, { x0: 622, x1: 735, y0: 179, y1: 186 }); return s / n; };
