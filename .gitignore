@@ -5,3 +5,4 @@ screenshots/
 *.local.*
 .DS_Store
 Thumbs.db
+art/raw/
