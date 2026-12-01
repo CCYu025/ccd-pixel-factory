@@ -6,6 +6,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { installD4 } from './d4-page.mjs';
+import { checkAmbient, checkAnnotation, checkPhotoShapes, checkTurnRate, motionRenderer } from './d4-motion-checks.mjs';
 
 export async function runD4(ctx) {
   const { ROOT, add, guard, withPage, json, numbers, SEG_INV, flash, allRequests, allFailed, origin, serveHits } = ctx;
@@ -31,6 +32,22 @@ export async function runD4(ctx) {
       });
     }
     add('D4-clock source', hits.length === 0, hits.join('、') || 'D4 原始碼無非決定性時鐘或亂數');
+  });
+
+  const render = motionRenderer(doc, numbers);
+  for (const [id, check] of [
+    ['D4-turn-rate', () => checkTurnRate(doc, render)],
+    ['D4-photo-shapes', checkPhotoShapes],
+    ['D4-B2 annotation', () => checkAnnotation(doc, render)],
+  ]) await guard(id, () => { const result = check(); add(id, result.pass, result.detail); });
+
+  await guard('D4-ambient', () => {
+    const result = checkAmbient(doc, numbers, render);
+    for (const [id, check] of [
+      ['D4-motion-light', result.flash],
+      ['D4-rain', result.rain],
+      ['D4-window-step', result.windows],
+    ]) add(id, check.pass, check.detail);
   });
 
   // ---------- D4-data：示範時間軸資料 ----------
@@ -376,7 +393,7 @@ export async function runD4(ctx) {
     if (!(r.slow < r.run * THRESH)) probs.push(`slow 轉盤零件像素數 ${r.slow.toFixed(0)} 不小於 run（${r.run.toFixed(0)}）的 ${THRESH * 100}%`);
     if (!(r.beltSlow < r.beltRun * THRESH)) probs.push(`slow 輸送帶零件像素數 ${r.beltSlow.toFixed(0)} 不小於 run（${r.beltRun.toFixed(0)}）的 ${THRESH * 100}%`);
     const v = Number(r.speed); if (!(v >= numbers['speed.lowMin'].value && v <= numbers['speed.lowMax'].value)) probs.push(`slow 時速度表解碼 ${r.speed}，不在 ${numbers['speed.lowMin'].value}–${numbers['speed.lowMax'].value}`);
-    add('D4-state slow', probs.length === 0, probs.length ? probs.join('；') : `slow 對照 run（各取段尾 9 秒、108 格平均；零件像素＝與背景不同的像素數）：轉盤 ${r.slow.toFixed(0)} 對 ${r.run.toFixed(0)}（${(100 * r.slow / r.run).toFixed(0)}%）、輸送帶 ${r.beltSlow.toFixed(0)} 對 ${r.beltRun.toFixed(0)}；門檻＝低於 run 的 ${THRESH * 100}%；轉盤轉速不變（週期 ${r.period} 秒，同一份資料）；slow 速度表 ${r.speed}`);
+    add('D4-state slow', probs.length === 0, probs.length ? probs.join('；') : `slow 對照 run（各取段尾 9 秒、108 格平均；零件像素＝與背景不同的像素數）：轉盤 ${r.slow.toFixed(0)} 對 ${r.run.toFixed(0)}（${(100 * r.slow / r.run).toFixed(0)}%）、輸送帶 ${r.beltSlow.toFixed(0)} 對 ${r.beltRun.toFixed(0)}；門檻＝低於 run 的 ${THRESH * 100}%；資料設定週期 ${r.period} 秒；slow 速度表 ${r.speed}`);
   }));
 
   // ---------- D4-flicker：週期性明滅登記 ----------

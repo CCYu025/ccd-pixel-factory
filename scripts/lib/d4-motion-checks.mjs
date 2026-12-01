@@ -1,0 +1,246 @@
+import { createCompositor } from '../../src/d4/compose.js';
+import { B1_CELLS, B2_GLASS, L, RAIN, TURN } from '../../src/d4/layout.js';
+import { drawPhoto, PHOTO_KINDS } from '../../src/d4/photos.js';
+import { createD4World, rnd } from '../../src/d4/state.js';
+import { RGB } from '../../src/palette-d4.js';
+import { W } from '../../src/art/bg-plate.js';
+
+const FPS = 12;
+const TAU = 2 * Math.PI;
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
+function turnAngles(frame) {
+  const { cx, cy, a, b } = TURN;
+  const angles = [];
+  for (let y = cy - b; y <= cy + b; y++) for (let x = cx - a; x <= cx + a; x++) {
+    const p = y * W + x;
+    const shade = frame[p - W] === 55 ? [55, 47, 33] : [22, 34, 22];
+    if (![0, 1, 2].every((row) => [-2, -1, 0, 1, 2].every((dx) =>
+      frame[p + (row - 1) * W + dx] === shade[row === 0 && dx > 0 ? 1 : row]))) continue;
+    const nx = (x - cx) / a;
+    const ny = (y - cy) / b;
+    if (Math.abs(nx) > 0.85 || Math.abs(nx * nx + ny * ny - 1) > 0.13) continue;
+    // x 的解析度高於 y。上下半圈由 y 判定，角度由 x 反推。
+    angles.push(Math.sign(ny) * Math.acos(nx));
+  }
+  return angles;
+}
+
+export function checkTurnRate(doc, render) {
+  const limit = 0.05; // rad/s，約為現行角速度的 6.4%
+  const out = {};
+  for (const state of ['run', 'slow']) {
+    const seg = doc.segments.find((s) => s.state === state && s.to - s.from >= 9);
+    const rates = [];
+    const dt = 3 / FPS;
+    for (let i = 0; i < (9 - dt) * FPS; i++) {
+      const t = seg.to - 9 + i / FPS;
+      const first = turnAngles(render(t).indices);
+      const second = turnAngles(render(t + dt).indices);
+      for (const angle of first) {
+        // 兩格之間只接受唯一、互為最近且落在同半圈的零件。
+        const near = second.filter((next) => Math.sign(next) === Math.sign(angle) && Math.abs(wrap(next - angle)) < 0.4);
+        if (near.length !== 1 || first.filter((prev) => Math.abs(wrap(near[0] - prev)) < 0.4).length !== 1) continue;
+        rates.push(wrap(near[0] - angle) / dt);
+      }
+    }
+    rates.sort((a, b) => a - b);
+    out[state] = { rate: rates[rates.length >> 1] ?? 0, n: rates.length };
+  }
+  const delta = Math.abs(out.run.rate - out.slow.rate);
+  return {
+    pass: out.run.n >= 20 && out.slow.n >= 20 && out.run.rate > 0 && out.slow.rate > 0 && delta < limit,
+    detail: `run ${out.run.rate.toFixed(4)} rad/s（${out.run.n} 條軌跡），slow ${out.slow.rate.toFixed(4)} rad/s（${out.slow.n} 條軌跡），差 ${delta.toFixed(4)}，須小於 ${limit} rad/s`,
+  };
+}
+
+const rectOf = (g) => ({ x: 0, y: 0, w: g.x1 - g.x0, h: g.y1 - g.y0 });
+const photoBackground = (y, h) => [13, 19, 13, 3][Math.floor(4 * y / h)];
+
+function partOutline(kind, x, y) {
+  const disc = (dx, dy, r) => dx * dx + dy * dy <= r * r + r * 0.6;
+  const rect = (left, top, right, bottom) => left <= x && x <= right && top <= y && y <= bottom;
+  switch (kind) {
+    case 0: return disc(x, y, 10) || disc(x - 1, y - 1, 10);
+    case 1: return Math.abs(y) <= 9 && Math.abs(x) <= 11 - Math.round(Math.max(0, Math.abs(y) - 4) * 2.2);
+    case 2: return rect(-15, -6, -8, 5) || rect(-7, -3, 14, 2);
+    case 3: return rect(-16, -10, 14, 8) || rect(-15, -9, 15, 9);
+    case 4: return disc(x, y, 9) || ((Math.abs(x) <= 1 && Math.abs(Math.abs(y) - 10) <= 1) ||
+      (Math.abs(y) <= 1 && Math.abs(Math.abs(x) - 10) <= 1) ||
+      (Math.abs(Math.abs(x) - 7) <= 1 && Math.abs(Math.abs(y) - 7) <= 1));
+    case 5: return rect(-16, -4, 14, 3) || rect(-15, -3, 15, 4);
+    default: throw new Error(`缺少照片輪廓 ${kind}`);
+  }
+}
+
+export function checkPhotoShapes() {
+  let frames = 0;
+  let bad = 0;
+  let first;
+  const palettes = new Set([3, 8, 27, 33, 47, 55]);
+  for (const [name, glasses, jxMax, jyMax] of [['B1', B1_CELLS, 3, 2], ['B2', [B2_GLASS], 4, 1]]) {
+    for (const glass of glasses) {
+      const rect = rectOf(glass);
+      const { w, h } = rect;
+      for (let kind = 0; kind < PHOTO_KINDS; kind++) for (let jx = -jxMax; jx <= jxMax; jx++) for (let jy = -jyMax; jy <= jyMax; jy++) {
+        const photo = new Uint8Array(w * h);
+        drawPhoto(photo, w, rect, kind, jx, jy);
+        frames++;
+        let foreground = 0;
+        let stray = 0;
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+          const c = photo[y * w + x];
+          if (c === photoBackground(y, h)) continue;
+          foreground++;
+          if (!palettes.has(c) || !partOutline(kind, x - (w >> 1) - jx, y - (h >> 1) - jy)) stray++;
+        }
+        if (foreground > 0 && stray === 0) continue;
+        bad++;
+        first ??= `${name} kind=${kind} jitter=(${jx},${jy})，輪廓外或未允許像素 ${stray}，前景 ${foreground}`;
+      }
+    }
+  }
+  return { pass: bad === 0, detail: bad ? `${bad}/${frames} 組失敗，首例 ${first}` : `${frames} 組照片只含背景色帶與零件輪廓` };
+}
+
+export function checkAnnotation(doc, render) {
+  const { period, boxAt } = doc.annotate;
+  if (!(period > boxAt && boxAt > 0 && period <= doc.cycle)) return { pass: false, detail: 'B2 週期或 boxAt 無效' };
+  const { w, h } = rectOf(B2_GLASS);
+  const { x0, y0 } = B2_GLASS;
+  let frames = 0;
+  let changes = 0;
+  let prior;
+  let firstBad;
+  for (let cycle = 0; cycle * period < doc.cycle; cycle++) {
+    const photo = new Uint8Array(w * h);
+    const rawX = Math.floor(rnd(doc.seed, cycle, 6) * 9) - 4;
+    const jx = (rawX & 1) === (cycle & 1) ? rawX : rawX + (rawX === 4 ? -1 : 1);
+    const jy = Math.floor(rnd(doc.seed, cycle, 7) * 3) - 1;
+    drawPhoto(photo, w, { x: 0, y: 0, w, h }, Math.floor(rnd(doc.seed, cycle, 8) * PHOTO_KINDS), jx, jy);
+    if (prior && photo.some((color, i) => color !== prior[i])) changes++;
+    prior = photo;
+    const bx = (w >> 1) + jx - 19;
+    const by = (h >> 1) + jy - 13;
+    const boxed = photo.slice();
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if ((x >= bx && x < bx + 38 && (y === by || y === by + 25)) ||
+          (y >= by && y < by + 26 && (x === bx || x === bx + 37))) boxed[y * w + x] = 52;
+    }
+    const start = cycle * period;
+    const offsets = new Set([0, boxAt, ...Array.from({ length: Math.ceil(period * FPS) }, (_, i) => i / FPS)]);
+    for (const offset of offsets) {
+      const t = start + offset;
+      const frame = render(t).indices;
+      const expected = offset < boxAt ? photo : boxed;
+      frames++;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const want = expected[y * w + x];
+        const got = frame[(y0 + y) * W + x0 + x];
+        if (got !== want) firstBad ??= `t=${t.toFixed(3)}，(${x},${y}) 預期色 ${want}、實際 ${got}`;
+      }
+    }
+  }
+  return { pass: !firstBad && changes === Math.ceil(doc.cycle / period) - 1, detail: firstBad ?? `${frames} 格，依週期換圖 ${changes} 次，boxAt 後出現色 52 的完整可見黃框` };
+}
+
+export function motionRenderer(doc, numbers) {
+  return createCompositor({ doc, world: createD4World({ doc, numbers }) }).render;
+}
+
+const lin = (c) => {
+  const s = c / 255;
+  return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+};
+const luminance = RGB.map(([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b));
+
+function lightMeter(bounds, block) {
+  const { x0, y0, x1, y1 } = bounds;
+  const cols = x1 - x0;
+  const rows = y1 - y0;
+  const stride = cols + 1;
+  const integral = new Float64Array(stride * (rows + 1));
+  let peak = { delta: 0 };
+  return {
+    sample(old, now, oldBase, nowBase, t) {
+      for (let y = 0; y < rows; y++) {
+        let sum = 0;
+        const start = (y0 + y) * W + x0;
+        const row = (y + 1) * stride;
+        for (let x = 0; x < cols; x++) {
+          const p = start + x;
+          if (old[p] !== now[p] || oldBase[p] !== nowBase[p]) {
+            sum += luminance[now[p]] - luminance[nowBase[p]] - (luminance[old[p]] - luminance[oldBase[p]]);
+          }
+          integral[row + x + 1] = sum + integral[row - stride + x + 1];
+        }
+      }
+      for (let y = block; y <= rows; y++) for (let x = block; x <= cols; x++) {
+        const p = y * stride + x;
+        const q = p - block * stride;
+        const delta = Math.abs(integral[p] - integral[p - block] - integral[q] + integral[q - block]) / (block * block);
+        if (delta > peak.delta) peak = { delta, t, x: x0 + x - block, y: y0 + y - block };
+      }
+    },
+    peak: () => peak,
+  };
+}
+
+export function checkAmbient(doc, numbers, render) {
+  const dry = { ...doc, ambient: { ...doc.ambient, rainStreaks: 0 } };
+  const dryWorld = createD4World({ doc: dry, numbers });
+  const dryComp = createCompositor({ doc: dry, world: dryWorld });
+  const windows = dryComp.info.windowPixels;
+  const machine = {
+    x0: L.feeder.x0, y0: L.feeder.y0,
+    x1: L.binNg.x1, y1: Math.max(L.binOk.y1, L.conveyor.y1, L.feeder.y1),
+  };
+  // ADR 0003：先 2×2 平均縮半，再量 5×5。原解析度的 10×10 平均等價，
+  // 並掃描每個起點，含落在縮半格線之間的區塊。
+  const skyMeter = lightMeter(RAIN, 10);
+  const machineMeter = lightMeter(machine, 10);
+  const colors = new Set();
+  const fps = 60;
+  const windowFrames = Math.ceil(2 * windows.length * doc.ambient.windowEvery * fps);
+  const weatherFrames = Math.ceil(doc.cycle * fps);
+  let last;
+  let lastDry;
+  let lastClearParts;
+  let mostWindows = 0;
+  let changed = 0;
+  let firstWindow;
+  for (let i = 0; i <= Math.max(windowFrames, weatherFrames); i++) {
+    const t = i / fps;
+    const clear = dryComp.render(t).indices;
+    if (i <= weatherFrames) {
+      const frame = render(t).indices;
+      for (let p = RAIN.y0 * W; p < RAIN.y1 * W; p++) if (frame[p] !== clear[p]) colors.add(frame[p]);
+      const clearParts = dryComp.render(t, { omitParts: true }).indices;
+      if (last) {
+        skyMeter.sample(last, frame, lastDry, clear, t);
+        machineMeter.sample(lastDry, clear, lastClearParts, clearParts, t);
+      }
+      lastClearParts = clearParts;
+      last = frame;
+    }
+    if (lastDry) {
+      const count = windows.filter((pixels) => pixels.some((p) => lastDry[p] !== clear[p])).length;
+      if (count) changed++;
+      if (count > 1) firstWindow ??= t;
+      mostWindows = Math.max(count, mostWindows);
+    }
+    lastDry = clear;
+  }
+  const peakText = ({ delta, t, x, y }) => `${delta.toFixed(5)}（t=${t?.toFixed(3)}，${x},${y}）`;
+  const sky = skyMeter.peak();
+  const parts = machineMeter.peak();
+  const { rainStreaks, rainStreaksMax } = doc.ambient;
+  const allowed = new Set([1, 2, 4, 5, 6, 8, 11, 12, 16, 17, 18, 19, 20, 22, 24, 25, 28, 30, 32, 33, 36, 37]);
+  const invalid = [...colors].filter((color) => !allowed.has(color));
+  return {
+    flash: { pass: sky.delta < 0.1 && parts.delta < 0.1, detail: `60fps、縮半後 5×5 區塊最大亮度差：雨絲 ${peakText(sky)}、零件 ${peakText(parts)}，須小於 0.1` },
+    windows: { pass: changed >= windows.length && mostWindows <= 1, detail: `連續 ${Math.max(windowFrames, weatherFrames) + 1} 格，${changed} 次變化，最多同時 ${mostWindows} 格${firstWindow === undefined ? '' : `，首例 t=${firstWindow}`}` },
+    rain: { pass: Number.isInteger(rainStreaks) && rainStreaks > 0 && Number.isInteger(rainStreaksMax) && rainStreaks <= rainStreaksMax && colors.size > 0 && invalid.length === 0,
+      detail: `雨絲 ${rainStreaks}/${rainStreaksMax} 條，實際色位 ${[...colors].sort((a, b) => a - b).join('、')}，未允許色位 ${invalid.join('、') || '無'}` },
+  };
+}

@@ -48,6 +48,7 @@
   "racks": { "ledPeriods": [1, 1.4, 2, 3.1], "ledsPerRack": 6 },
   "ambient": {
     "rainStreaks": 70,
+    "rainStreaksMax": 100,
     "rainSpeed": [40, 70],
     "rainLen": 3,
     "puddleSlots": 4,
