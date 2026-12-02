@@ -61,6 +61,12 @@ const ringColors = PALETTE.map((hex) => {
   const shade = Math.min(5, Math.max(0, Math.floor((lightness - 0.28) * 12)));
   return [steelStart + 4 + shade, steelStart + 4 + shade + Number(shade >= 2)];
 });
+// 20×12 轉盤環共用的迎光上緣，座標固定在精靈圖上。
+const ringHighlights = new Map([
+  [8, steelStart + STEEL.indexOf('#a9aeb8')],
+  [9, steelStart + STEEL.indexOf('#d3d4de')],
+]);
+
 export function createCompositor({ doc, world }) {
   const seed = doc.seed;
   const M = doc.machine; const TL = world.timeline;
@@ -195,8 +201,11 @@ const exists = (j) => { const u = (((j * 0.6180339887498949) % 1) + 1) % 1; retu
       const light = mask[(Math.round(y) - 16) * W + Math.round(x)];
       const underCone = light >= zoneId['1F-cone1'] && light <= zoneId['1F-cone5'];
       for (let sy = 0; sy < sprite.h; sy += 1) for (let sx = 0; sx < sprite.w; sx += 1) {
-        const color = sprite.indices[sy * sprite.w + sx];
-        if (color !== TRANSPARENT) set(px + sx, py + sy, ringColors[color][Number(underCone)]);
+        const p = sy * sprite.w + sx;
+        const color = sprite.indices[p];
+        if (color === TRANSPARENT) continue;
+        const highlight = underCone && variants === rings ? ringHighlights.get(p) : undefined;
+        set(px + sx, py + sy, highlight ?? ringColors[color][Number(underCone)]);
       }
     };
     for (const { j, age } of partsAt(m, 0, D1)) {
