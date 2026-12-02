@@ -128,7 +128,8 @@ const exists = (j) => { const u = (((j * 0.6180339887498949) % 1) + 1) % 1; retu
         const y0 = ((rnd(seed, i, 12) * band + v * t) % band) - A.rainLen + RAIN.y0;
         for (let k = 0; k < A.rainLen; k += 1) {
           const y = Math.floor(y0) + k; if (y < RAIN.y0 || y >= RAIN.y1) continue;
-          const p = y * W + x; if (LABS[buf[p]][0] > 0.5) continue; buf[p] = LIGHTEN[buf[p]];
+          const p = y * W + x; const color = buf[p]; const lighter = LIGHTEN[color];
+          if (LABS[color][0] <= 0.5 && LABS[lighter][0] <= 0.52) buf[p] = lighter;
         }
       }
     }

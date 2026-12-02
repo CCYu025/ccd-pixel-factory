@@ -362,6 +362,15 @@ export function checkAmbient(doc, numbers, render) {
   const skyMeter = lightMeter(RAIN, 10);
   const machineMeter = lightMeter(machine, 10);
   const colors = new Set();
+  const speedLimit = 70;
+  const columns = new Uint16Array(W);
+  for (let i = 0; i < doc.ambient.rainStreaks; i++) columns[Math.floor(rnd(doc.seed, i, 10) * W)]++;
+  const tops = new Int16Array(W);
+  const bottoms = new Int16Array(W);
+  const priorTop = new Int16Array(W).fill(-1);
+  const priorBottom = new Int16Array(W);
+  let speedSamples = 0;
+  let maxAdvance = 0;
   const fps = 60;
   const windowFrames = Math.ceil(2 * windows.length * doc.ambient.windowEvery * fps);
   const weatherFrames = Math.ceil(doc.cycle * fps);
@@ -379,12 +388,27 @@ export function checkAmbient(doc, numbers, render) {
     if (i <= weatherFrames) {
       const frame = render(t).indices;
       let rainPixels = 0;
+      tops.fill(-1);
       for (let p = RAIN.y0 * W; p < RAIN.y1 * W; p++) {
         if (frame[p] === clear[p]) continue;
         colors.add(frame[p]);
+        const x = p % W;
+        if (columns[x] === 1) {
+          const y = Math.floor(p / W);
+          if (tops[x] === -1) tops[x] = y;
+          bottoms[x] = y;
+        }
         rainPixels++;
       }
       mostRainPixels = Math.max(mostRainPixels, rainPixels);
+      for (let x = 0; x < W; x++) {
+        if (tops[x] < 0 || priorTop[x] < 0 || bottoms[x] < priorTop[x]) continue;
+        // 可見端點因底色遮蔽而縮短，以兩格可見區間的最短下移距離當下界。
+        maxAdvance = Math.max(maxAdvance, tops[x] - priorBottom[x]);
+        speedSamples++;
+      }
+      priorTop.set(tops);
+      priorBottom.set(bottoms);
       const clearParts = dryComp.render(t, { omitParts: true }).indices;
       if (last) {
         skyMeter.sample(last, frame, lastDry, clear, t);
@@ -413,13 +437,19 @@ export function checkAmbient(doc, numbers, render) {
   const streakLimit = 100;
   const lengthLimit = 3;
   const pixelLimit = 300;
-  const allowed = new Set([1, 2, 4, 5, 6, 8, 11, 12, 16, 17, 18, 19, 20, 22, 24, 25, 28, 30, 32, 33, 36, 37]);
+  // 固定白名單：底色 OKLab L ≤ 0.50，向上選 ΔL 0.03–0.12 色相最接近的一階，
+  // 且亮化後 L ≤ 0.52。色位 36、37 的 L 均超過 0.55。
+  const allowed = new Set([1, 2, 4, 5, 6, 8, 11, 12, 16, 17, 18, 19, 20, 22, 23, 24, 25, 28, 29, 30, 32, 33, 34, 35]);
+  const speeds = doc.ambient.rainSpeed;
+  const configuredSpeed = speeds.length === 2 && speeds.every((speed) => Number.isFinite(speed) && speed > 0 && speed <= speedLimit);
+  const advanceLimit = Math.ceil(speedLimit / fps);
   const invalid = [...colors].filter((color) => !allowed.has(color));
   return {
     flash: { pass: sky.delta < 0.1 && parts.delta < 0.1, detail: `60fps、縮半後 5×5 區塊最大亮度差：雨絲 ${peakText(sky)}、零件 ${peakText(parts)}，須小於 0.1` },
     windows: { pass: windows.length > 0 && changingWindows.size === windows.length && mostWindows <= 1, detail: `連續 ${Math.max(windowFrames, weatherFrames) + 1} 格，${changed} 次變化（${changingWindows.size}/${windows.length} 個窗戶），最多同時 ${mostWindows} 格${firstWindow === undefined ? '' : `，首例 t=${firstWindow}`}` },
     rain: { pass: Number.isInteger(rainStreaks) && rainStreaks > 0 && Number.isInteger(rainStreaksMax) && rainStreaks <= rainStreaksMax &&
-      rainStreaksMax <= streakLimit && Number.isInteger(rainLen) && rainLen > 0 && rainLen <= lengthLimit && mostRainPixels <= pixelLimit && colors.size > 0 && invalid.length === 0,
-      detail: `雨絲 ${rainStreaks} 條（設定上限 ${rainStreaksMax}、規格上限 ${streakLimit}），長度 ${rainLen}/${lengthLimit}，單格雨絲像素最多 ${mostRainPixels}/${pixelLimit}，實際色位 ${[...colors].sort((a, b) => a - b).join('、')}，未允許色位 ${invalid.join('、') || '無'}` },
+      rainStreaksMax <= streakLimit && Number.isInteger(rainLen) && rainLen > 0 && rainLen <= lengthLimit && mostRainPixels <= pixelLimit && colors.size > 0 && invalid.length === 0 &&
+      configuredSpeed && speedSamples > 0 && maxAdvance <= advanceLimit,
+      detail: `雨絲 ${rainStreaks} 條（設定上限 ${rainStreaksMax}、規格上限 ${streakLimit}），長度 ${rainLen}/${lengthLimit}，單格雨絲像素最多 ${mostRainPixels}/${pixelLimit}，實際色位 ${[...colors].sort((a, b) => a - b).join('、')}，未允許色位 ${invalid.join('、') || '無'}；白名單凍結自 OKLab L ≤ 0.50 的底色向上選 ΔL 0.03–0.12、色相最接近且 L ≤ 0.52 的輸出；雨速設定 ${speeds.join('–')}，上限 ${speedLimit} px/s；${speedSamples} 組相鄰格中下移距離的最大下界 ${maxAdvance}/${advanceLimit} px` },
   };
 }
