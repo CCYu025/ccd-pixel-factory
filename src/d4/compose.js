@@ -5,10 +5,27 @@
 import { BG, RGB, ROLE } from '../palette-d4.js';
 import { W, H, getIndices } from '../art/bg-plate.js';
 import { DIM, OFF, applyLighting, getMask, ZONES } from '../art/bg-light.js';
+import { rings, smallRings, stackedRings, racks, TRANSPARENT } from '../art/sprites.js';
 import { SEG } from '../pixel.js';
 import { rnd } from './state.js';
 import { drawPhoto, boxOf, PHOTO_KINDS } from './photos.js';
 import { L, PATH_A, PATH_B, BOWL, CHUTE, TURN, BELT, ARM, BIN, SPEED_PANEL, CAR, RAIN, PUDDLE, B2_GLASS, B1_CELLS } from './layout.js';
+
+// 相鄰遮罩像素屬於同一顆 LED，共用頻率、顏色與相位。
+const rackLights = racks.map(({ w, leds }) => {
+  const pending = new Set(leds);
+  const groups = [];
+  while (pending.size) {
+    const first = pending.values().next().value;
+    pending.delete(first);
+    const group = [first];
+    for (const p of group) {
+      for (const q of [p - w, p + w, p - 1, p + 1]) if (pending.delete(q)) group.push(q);
+    }
+    groups.push(group);
+  }
+  return groups;
+});
 
 const TAU = Math.PI * 2;
 const lerp = (a, b, u) => a + (b - a) * u;
@@ -160,25 +177,34 @@ const exists = (j) => { const u = (((j * 0.6180339887498949) % 1) + 1) % 1; retu
       }
     }
     // 4c 零件
-    const part = (x, y, ng) => { // 5×3
+    const part = (x, y, id, variants = smallRings, protectCone = false) => {
       if (omitParts) return;
-      const c1 = ng ? 22 : 55; const c2 = ng ? 34 : 47; const c3 = ng ? 22 : 33; const px = Math.round(x) - 2; const py = Math.round(y) - 1;
-      fill(px, py, 3, 1, c1); fill(px + 3, py, 2, 1, c2); fill(px, py + 1, 5, 1, c2); fill(px, py + 2, 5, 1, c3);
+      const sprite = variants[Math.floor(rnd(seed, id, 9) * variants.length)];
+      const px = Math.round(x) - (sprite.w >> 1); const py = Math.round(y) - (sprite.h >> 1);
+      for (let sy = 0; sy < sprite.h; sy += 1) for (let sx = 0; sx < sprite.w; sx += 1) {
+        const color = sprite.indices[sy * sprite.w + sx];
+        const p = (py + sy) * W + px + sx;
+        const cone = mask[p] >= zoneId['1F-cone1'] && mask[p] <= zoneId['1F-cone5'];
+        const bright = LABS[base[p]][0] >= (protectCone && cone ? 0.49 : 0.56);
+        if (color !== TRANSPARENT && !bright) set(px + sx, py + sy, color);
+      }
     };
-    // 送料盤螺旋、斜槽
     for (const { j, age } of partsAt(m, 0, D1)) {
       const u = age / D1; const psiEnd = 0.9; const psi = psiEnd - TAU * 1.25 * (1 - u); const R = 0.45 + 0.55 * u;
-      part(BOWL.cx + BOWL.rx * R * Math.cos(psi), BOWL.cy + BOWL.ry * R * Math.sin(psi) - u * 2, isNg(j));
+      part(BOWL.cx + BOWL.rx * R * Math.cos(psi), BOWL.cy + BOWL.ry * R * Math.sin(psi) - u * 2, j);
     }
-    for (const { j, age } of partsAt(m, D1, D2)) { const [x, y] = polyAt(CHUTE, (age - D1) / M.chuteSec); part(x, y, isNg(j)); }
+    for (const { j, age } of partsAt(m, D1, D2)) { const [x, y] = polyAt(CHUTE, (age - D1) / M.chuteSec); part(x, y, j); }
     // 轉盤：勻速旋轉，零件隨盤
-    for (const { j, age } of partsAt(m, D2, D3)) {
-      const psi = Math.PI + (TAU * (age - D2)) / M.turntablePeriod;
-      part(TURN.cx + TURN.a * Math.cos(psi), TURN.cy + TURN.b * Math.sin(psi), isNg(j)); info.tableParts += 1;
-    }
+    const table = partsAt(m, D2, D3).map(({ j, age }) => {
+      const angle = Math.PI + TAU * (age - D2) / M.turntablePeriod;
+      return { j, x: TURN.cx + TURN.a * Math.cos(angle), y: TURN.cy + TURN.b * Math.sin(angle) };
+    });
+    table.sort((a, b) => a.y - b.y);
+    for (const p of table) part(p.x, p.y, p.j, rings, true);
+    info.tableParts = table.length;
     // 轉盤 → 輸送帶 → 分揀臂
-    for (const { j, age } of partsAt(m, D3, D4)) { const u = (age - D3) / M.transferSec; part(lerp(TURN.cx + TURN.a, BELT.x0, u), lerp(TURN.cy, BELT.y, u) - Math.sin(u * Math.PI) * 4, isNg(j)); }
-    for (const { j, age } of partsAt(m, D4, D5)) part(lerp(BELT.x0, BELT.x1, (age - D4) / M.beltSec), BELT.y, isNg(j));
+    for (const { j, age } of partsAt(m, D3, D4)) { const u = (age - D3) / M.transferSec; part(lerp(TURN.cx + TURN.a, BELT.x0, u), lerp(TURN.cy, BELT.y, u) - Math.sin(u * Math.PI) * 4, j); }
+    for (const { j, age } of partsAt(m, D4, D5)) part(lerp(BELT.x0, BELT.x1, (age - D4) / M.beltSec), BELT.y, j);
     // 分揀臂：靜止在待命位，有零件到達時伸到皮帶尾端夾起、擺到料箱上方放下、回位
     let tip = ARM.rest; let held = null; let falling = null;
     const act = partsAt(m, D5, D5 + M.armSec)[0];
@@ -187,7 +213,7 @@ const exists = (j) => { const u = (((j * 0.6180339887498949) % 1) + 1) % 1; retu
       const mix = (a, b, u) => [lerp(a[0], b[0], smooth(u)), lerp(a[1], b[1], smooth(u))];
       if (f < 0.25) { tip = mix(ARM.rest, ARM.pick, f / 0.25); held = f > 0.2 ? [tip[0], tip[1] + 3] : [BELT.x1, BELT.y]; }
       else if (f < 0.65) { tip = mix(ARM.pick, target, (f - 0.25) / 0.4); held = [tip[0], tip[1] + 3]; }
-      else if (f < 0.8) { tip = target; falling = { u: (f - 0.65) / 0.15, target, ng: isNg(act.j) }; }
+      else if (f < 0.8) { tip = target; falling = { u: (f - 0.65) / 0.15, target }; }
       else tip = mix(target, ARM.rest, (f - 0.8) / 0.2);
     }
     {
@@ -196,8 +222,8 @@ const exists = (j) => { const u = (((j * 0.6180339887498949) % 1) + 1) % 1; retu
       for (let i = 0; i <= n; i += 1) { const x = Math.round(lerp(px0, tx, i / n)); const y = Math.round(lerp(py0, ty, i / n)); set(x, y, 33); set(x, y + 1, 27); set(x + 1, y, 33); }
       fill(Math.round(tx) - 1, Math.round(ty) - 1, 3, 3, 27); set(Math.round(tx), Math.round(ty), 55);
       fill(px0 - 2, py0 - 2, 5, 5, 27); set(px0, py0, 47);
-      if (held) part(held[0], held[1], act && isNg(act.j));
-      if (falling) part(falling.target[0], lerp(falling.target[1] + 3, BIN.ok.floor - 4, falling.u), falling.ng);
+      if (held) part(held[0], held[1], act.j);
+      if (falling) part(falling.target[0], lerp(falling.target[1] + 3, BIN.ok.floor - 4, falling.u), act.j);
     }
     // 料箱：逐漸堆高（循環開始歸零）
     {
@@ -211,7 +237,7 @@ const exists = (j) => { const u = (((j * 0.6180339887498949) % 1) + 1) % 1; retu
         const b = BIN[key]; const rows = Math.min(M.binRows[key], Math.floor(cnt[key] / M.binPerRow[key]));
         for (let r = 0; r < rows; r += 1) {
           const wd = (b.x1 - b.x0) - 6 * r - 8; const x0 = b.x0 + 4 + 3 * r;
-          for (let i = 0; i < wd; i += 1) set(x0 + i, b.floor - 1 - r, key === 'ok' ? ((i + r) % 3 === 0 ? ROLE.okGreen : 47) : ((i + r) % 3 === 0 ? 34 : ROLE.ngDark));
+          for (let i = 6; i + 6 <= wd; i += 12) part(x0 + i, b.floor + 1 - 2 * r, r * 16 + i, stackedRings);
         }
       }
       // 不良品箱前板的打叉（暗紅）
@@ -268,13 +294,27 @@ const exists = (j) => { const u = (((j * 0.6180339887498949) % 1) + 1) % 1; retu
 
     // 6 B3 機櫃 LED：每顆自己的週期，≤ 2 次／秒
     {
-      const R = doc.racks; const ON = [50, 53, 44];
+      const periods = doc.racks.ledPeriods;
       L.racks.forEach((rk, ri) => {
-        for (let k = 0; k < R.ledsPerRack; k += 1) {
-          const id = ri * 16 + k; const P = R.ledPeriods[Math.floor(rnd(seed, id, 40) * R.ledPeriods.length)]; const ph = rnd(seed, id, 41) * P;
-          const on = half(t + ph, P); const x = rk.x0 + 8 + (k % 3) * 8; const y = rk.y0 + 7 + Math.floor(k / 3) * 5;
-          fill(x, y, 2, 2, on ? ON[Math.floor(rnd(seed, id, 42) * ON.length)] : 5);
+        const rack = racks[ri % racks.length];
+        const width = rk.x1 - rk.x0;
+        const flip = ri >= racks.length;
+        for (let y = 0; y < rack.h; y += 1) for (let x = 0; x < width; x += 1) {
+          const sx = Math.floor(x * rack.w / width);
+          set(rk.x0 + x, rk.y0 + y, rack.indices[y * rack.w + (flip ? rack.w - 1 - sx : sx)]);
         }
+        rackLights[ri % racks.length].forEach((pixels, k) => {
+          const id = ri * rack.w * rack.h + k;
+          const P = periods[Math.floor(rnd(seed, id, 40) * periods.length)];
+          if (!half(t + rnd(seed, id, 41) * P, P)) return;
+          const color = rnd(seed, id, 42) < 0.5 ? 42 : 37;
+          for (const p of pixels) {
+            const x = p % rack.w;
+            const sx = flip ? rack.w - 1 - x : x;
+            const offset = Math.ceil(sx * width / rack.w);
+            if (Math.floor(offset * rack.w / width) === sx) set(rk.x0 + offset, rk.y0 + Math.floor(p / rack.w), color);
+          }
+        });
       });
     }
 
