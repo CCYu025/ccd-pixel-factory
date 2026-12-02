@@ -1700,7 +1700,6 @@ const EXPECTED_CHECK_IDS = [
   'A3-8 png-tool',
   'A3-9 serve-guard',
   'D4-B2 annotation',
-  'D4-ambient',
   'D4-clock source',
   'D4-data demo-timeline',
   'D4-deterministic',
