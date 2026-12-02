@@ -9,6 +9,19 @@ import { pathToFileURL } from 'node:url';
 import { installD4 } from './d4-page.mjs';
 import { checkAnnotation, checkConeContinuity, checkPhotoShapes, checkRingCoverage, checkTurnRate, motionRenderer } from './d4-motion-checks.mjs';
 
+const RACK_RECTS = [[248, 293], [298, 342], [348, 393], [661, 705], [711, 755], [761, 805], [811, 855]]
+  .map(([x0, x1]) => [x0, 440, x1, 498]);
+
+function reservedRackPixel(frame, racks) {
+  const reserved = __dv.PAL.slice(48, 56);
+  for (const [x0, y0, x1, y1] of racks) {
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+      const index = reserved.indexOf(__dv.col(frame, (y * 960 + x) * 4));
+      if (index >= 0) return [x, y, index + 48];
+    }
+  }
+}
+
 export async function runD4(ctx) {
   const { ROOT, add, guard, selected, withPage, withIsolatedPage, json, numbers, SEG_INV, flash, allRequests, allFailed, origin, serveHits } = ctx;
   const pal = await import(pathToFileURL(join(ROOT, 'src/palette-d4.js')).href);
@@ -346,6 +359,7 @@ export async function runD4(ctx) {
         if (zone >= __dv.zid['1F-cone1'] && zone <= __dv.zid['1F-cone5']) lightPixels.cone.push(p);
         if (zone === nid) lightPixels.neon.push(p);
       }
+      const reservedInRack = (${reservedRackPixel.toString()});
       const rackChanges = L.racks.map(() => false);
       const ledColors = [__dv.PAL[37], __dv.PAL[42]];
       const reference = {};
@@ -357,6 +371,7 @@ export async function runD4(ctx) {
         __pf.renderAt(t);
         const frame = __dv.grab();
         o.scan.frames++;
+        o.reservedRack ??= reservedInRack(frame, ${JSON.stringify(RACK_RECTS)});
         L.racks.forEach((rack, ri) => {
           if (rackChanges[ri]) return;
           for (let y = rack.y0; y < rack.y1; y++) for (let x = rack.x0; x < rack.x1; x++) {
@@ -410,6 +425,7 @@ export async function runD4(ctx) {
     })()`);
     for (const [n, ok] of Object.entries(r.same)) if (!ok) probs.push(`stop 時 ${n} 區域逐像素有變化（相鄰兩格或停機期間前後不同）`);
     for (const [name, t] of Object.entries(r.scan.regions)) probs.push(`stop 時 ${name} t=${t} 像素有變化`);
+    if (r.reservedRack) probs.push(`機櫃出現保留色：${r.reservedRack}`);
     if (r.rackChanges.some((changed) => !changed)) probs.push('停機時有機櫃的 LED 沒有明滅');
     if (r.scan.motion !== null) probs.push(`停機動作時鐘中斷，t=${r.scan.motion}`);
     if (r.scan.screen !== null) probs.push(`B1 出現非 OFF 像素，t=${r.scan.screen}`);
@@ -435,7 +451,8 @@ export async function runD4(ctx) {
       o.turnChanged = tc; o.beltChanged = bc;
       // B1 螢幕牆換圖：每十二分之一秒取 B1 螢幕區域雜湊，數有幾種；8 格各自是否有照片
       const g = __dv.ly.B1_CELLS; const set = new Set(); const cellH = g.map(() => new Set());
-      for (let k = 0; k < 12 * 20; k++) { __pf.renderAt(T + k / 12); const d = __dv.grab(); const all = g.map((c, i) => { const v = __dv.fnv(d, c.x0, c.y0, c.x1, c.y1); cellH[i].add(v); return v; }); set.add(all.join()); }
+      const reservedInRack = (${reservedRackPixel.toString()});
+      for (let k = 0; k < 12 * 20; k++) { __pf.renderAt(T + k / 12); const d = __dv.grab(); o.reservedRack ??= reservedInRack(d, ${JSON.stringify(RACK_RECTS)}); const all = g.map((c, i) => { const v = __dv.fnv(d, c.x0, c.y0, c.x1, c.y1); cellH[i].add(v); return v; }); set.add(all.join()); }
       o.wallStates = set.size; o.cellsWithPhotos = cellH.filter((s) => s.size >= 2).length;
       // 一次只換一格：相鄰取樣中變化的格數
       let multi = 0; let prev = null;
@@ -446,6 +463,7 @@ export async function runD4(ctx) {
       __pf.renderAt(T); const d2 = __dv.grab(); const sid = __dv.zid['B1-screen']; let diff = 0; for (let p = 0; p < 960 * 540; p++) if (__dv.mask[p] === sid && __dv.col(d2, p * 4) !== __dv.PAL[__dv.lt.OFF[__dv.base[p]]]) diff++; o.screenOn = diff;
       return o;
     })()`);
+    if (r.reservedRack) probs.push(`機櫃出現保留色：${r.reservedRack}`);
     if (r.turnChanged < 20) probs.push(`run 時轉盤區域相鄰兩格（十二分之一秒）只有 ${r.turnChanged}/24 次有變化`);
     if (r.beltChanged < 20) probs.push(`run 時輸送帶區域相鄰兩格只有 ${r.beltChanged}/24 次有變化`);
     if (r.wallStates < 6) probs.push(`run 時 20 秒內 B1 螢幕牆只有 ${r.wallStates} 種畫面（沒有輪播）`);
