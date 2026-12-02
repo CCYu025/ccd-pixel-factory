@@ -35,8 +35,9 @@ setTimeout(() => {
 }, WATCHDOG_MS);
 // VERIFY_ONLY=正規表示式：只跑符合的檢查（突變測試時加速用；CI 與一般使用不設定）
 const ONLY = process.env.VERIFY_ONLY ? new RegExp(process.env.VERIFY_ONLY) : null;
+const selected = (id) => !ONLY || ONLY.test(id);
 async function guard(id, fn) {
-  if (ONLY && !ONLY.test(id)) return;
+  if (!selected(id)) return;
   const first = checks.length;
   const parent = active;
   active = { id, start: performance.now() };
@@ -726,6 +727,15 @@ const collect = (pg) => { allRequests.push(...pg.requests); allFailed.push(...pg
 async function withPage(query, opts, fn) {
   const pg = await Page.open(browser, `${origin}/index.html${query}`, opts);
   try { return await fn(pg); } finally { collect(pg); await pg.close(); }
+}
+
+async function withIsolatedPage(query, opts, fn) {
+  const { browserContextId } = await browser.send('Target.createBrowserContext', { disposeOnDetach: true });
+  try {
+    return await withPage(query, { ...opts, browserContextId }, fn);
+  } finally {
+    await browser.send('Target.disposeBrowserContext', { browserContextId });
+  }
 }
 
 const GRAB = `(() => { const c = document.getElementById('c'); return c.getContext('2d').getImageData(0, 0, c.width, c.height).data; })()`;
@@ -1644,7 +1654,7 @@ try {
 
 
   // ---------- D4-*：?d4 模式（第 2a 期）。預設網頁的檢查不變；這裡只針對 ?d4 ----------
-  await runD4({ ROOT, add, guard, withPage, json, numbers, SEG_INV, flash: { mkDet, analyzeAll, WCAG_CASES, DET_SRC, COMPACT_SRC, COMPACT_LIMIT, GW, GH, BW, AREA_PX, FPS_W }, allRequests, allFailed, origin });
+  await runD4({ ROOT, add, guard, selected, withPage, withIsolatedPage, json, numbers, SEG_INV, flash: { mkDet, analyzeAll, WCAG_CASES, DET_SRC, COMPACT_SRC, COMPACT_LIMIT, GW, GH, BW, AREA_PX, FPS_W }, allRequests, allFailed, origin });
 
   // ---------- 引擎行為：delta 夾住、reduced-motion、?static ----------
   await guard('E-1 delta-clamp', () => withPage('', { width: 1280, height: 720 }, async (pg) => {

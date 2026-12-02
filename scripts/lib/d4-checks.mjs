@@ -10,7 +10,7 @@ import { installD4 } from './d4-page.mjs';
 import { checkAnnotation, checkPhotoShapes, checkTurnRate, motionRenderer } from './d4-motion-checks.mjs';
 
 export async function runD4(ctx) {
-  const { ROOT, add, guard, withPage, json, numbers, SEG_INV, flash, allRequests, allFailed, origin, serveHits } = ctx;
+  const { ROOT, add, guard, selected, withPage, withIsolatedPage, json, numbers, SEG_INV, flash, allRequests, allFailed, origin, serveHits } = ctx;
   const pal = await import(pathToFileURL(join(ROOT, 'src/palette-d4.js')).href);
   const lay = await import(pathToFileURL(join(ROOT, 'src/d4/layout.js')).href);
   const stateMod = await import(pathToFileURL(join(ROOT, 'src/d4/state.js')).href);
@@ -55,6 +55,17 @@ export async function runD4(ctx) {
       worker.once('exit', (code) => complete({ error: new Error(`環境掃描執行緒未回傳結果（結束碼 ${code}）`) }));
     });
   });
+
+  let pendingFlash;
+  const flashId = 'D4-flash wcag';
+  if (selected(flashId)) {
+    const start = performance.now();
+    const complete = (outcome) => ({ ...outcome, ms: Math.round(performance.now() - start) });
+    pendingFlash = checkFlash().then(
+      (result) => complete({ result }),
+      (error) => complete({ error }),
+    );
+  }
 
   // ---------- D4-data：示範時間軸資料 ----------
   await guard('D4-data demo-timeline', () => {
@@ -495,14 +506,21 @@ export async function runD4(ctx) {
   }));
 
   // ---------- D4-flash 光敏：沿用 V-D wcag-flash 的演算法與門檻，分析一個完整示範循環（60fps） ----------
-  await guard('D4-flash wcag', async () => {
+  async function checkFlash() {
     const { mkDet, analyzeAll, WCAG_CASES, DET_SRC, COMPACT_SRC, COMPACT_LIMIT, GW, GH, BW, AREA_PX, FPS_W } = flash;
     const probs = [];
     const selfTest = [];
     for (const [name, fn, shouldFail] of WCAG_CASES) { const a = fn(); if (a.bad !== shouldFail) probs.push(`D4 光敏自測：${name} 應${shouldFail ? '失敗' : '通過'}`); selfTest.push(a.bad ? '失敗' : '通過'); }
     const t0 = Date.now();
     const N = Math.round(doc.cycle * FPS_W);
-    const res = await open(Q, OPT, async (pg) => Promise.race([new Promise((_, rej) => setTimeout(() => rej(new Error('D4 光敏量測逾時（200 秒）')), 200000)), pg.eval(`(() => {
+    const res = await withIsolatedPage(Q, OPT, async (pg) => {
+      await pg.eval(installSrc);
+      let timer;
+      try {
+        const timeout = new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('D4 光敏量測逾時（200 秒）')), 200000);
+        });
+        const scan = pg.eval(`(() => {
       const PALc = ${JSON.stringify(PALI)};
       const lin = (c) => { const s = c / 255; return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); };
       // Canvas RGBA is read as packed pixels. Keep the RGB lookup in that byte order.
@@ -557,7 +575,12 @@ export async function runD4(ctx) {
       }
       const cp = compact(det, ${COMPACT_LIMIT});
       return { ev: { g: cp.g, r: cp.r }, overflow: cp.overflow, nonPal: np };
-    })()`)]));
+    })()`);
+        return await Promise.race([scan, timeout]);
+      } finally {
+        clearTimeout(timer);
+      }
+    });
     const dec = (list) => { const o = {}; for (const { a, bs } of list) for (const b of bs) o[b] = a; return o; };
     const ev = { g: dec(res.ev.g), r: dec(res.ev.r) };
     if (res.nonPal.count > 0) probs.push(`非調色盤像素 ${res.nonPal.count} 個（量測失效）`);
@@ -566,7 +589,13 @@ export async function runD4(ctx) {
     if (a.g.bad) probs.push(`一般閃爍：任意 1 秒內超過 3 次，合併面積 ${a.g.worst} 像素 > ${AREA_PX}（x=${a.g.where[0]} y=${a.g.where[1]}，約第 ${a.g.where[2]} 秒）`);
     if (a.r.bad) probs.push(`紅色閃爍：合併面積 ${a.r.worst} 像素 > ${AREA_PX}`);
     const sec = Math.round((Date.now() - t0) / 1000);
-    add('D4-flash wcag', probs.length === 0, probs.length ? probs.join('；') : `一個完整示範循環 ${doc.cycle} 秒（${N} 格，60fps）：960×540 輸出以 10×10 區塊平均（等同先 2×2 平均縮成 480×270、再取 5×5 區塊）共 ${GW}×${GH} 格，沿用 V-D 演算法與門檻（1 秒內超過 3 次閃爍且合併面積 >${AREA_PX} 像素，以 480×270 計）：一般閃爍最大面積 ${a.g.worst} 像素（${a.g.hot} 個區塊曾超過 3 次／秒）、紅色 ${a.r.worst} 像素；非調色盤像素 0；耗時 ${sec} 秒；自測 ${WCAG_CASES.length} 例結果正確`);
+    return { pass: probs.length === 0, detail: probs.length ? probs.join('；') : `一個完整示範循環 ${doc.cycle} 秒（${N} 格，60fps）：960×540 輸出以 10×10 區塊平均（等同先 2×2 平均縮成 480×270、再取 5×5 區塊）共 ${GW}×${GH} 格，沿用 V-D 演算法與門檻（1 秒內超過 3 次閃爍且合併面積 >${AREA_PX} 像素，以 480×270 計）：一般閃爍最大面積 ${a.g.worst} 像素（${a.g.hot} 個區塊曾超過 3 次／秒）、紅色 ${a.r.worst} 像素；非調色盤像素 0；耗時 ${sec} 秒；自測 ${WCAG_CASES.length} 例結果正確` };
+  }
+
+  if (pendingFlash) await guard(flashId, async () => {
+    const { result, error, ms } = await pendingFlash;
+    if (error) { add(flashId, false, error.message, ms); return; }
+    add(flashId, result.pass, result.detail, ms);
   });
 
   if (ambient) await guard('D4-ambient', async () => {

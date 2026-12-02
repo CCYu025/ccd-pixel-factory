@@ -122,8 +122,8 @@ export class Browser {
 }
 
 export class Page {
-  static async open(browser, url, { width, height, mobile = false, reducedMotion = false } = {}) {
-    const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' });
+  static async open(browser, url, { width, height, mobile = false, reducedMotion = false, browserContextId } = {}) {
+    const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank', browserContextId });
     const { sessionId } = await browser.send('Target.attachToTarget', { targetId, flatten: true });
     const pg = new Page(browser, targetId, sessionId);
     const s = (m, p) => browser.send(m, p, sessionId);
