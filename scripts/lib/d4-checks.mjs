@@ -314,11 +314,19 @@ export async function runD4(ctx) {
       const lengthB = lengths.reduce((sum, length) => sum + length, 0);
       const regions = Object.entries({ turn, belt, feeder, bins, arm });
       const panel = __dv.ly.SPEED_PANEL;
+      const panelWidth = panel.digits * panel.dw + (panel.digits - 1) * panel.gap + 2 * panel.pad;
+      const panelHeight = panel.dh + 2 * panel.pad;
       const panelPixels = [];
-      for (let y = panel.y - panel.pad; y < panel.y + panel.dh + panel.pad; y++) {
-        for (let x = panel.x - panel.pad; x < panel.x + panel.digits * (panel.dw + panel.gap) + panel.pad; x++) panelPixels.push(y * 960 + x);
+      for (let y = panel.y; y < panel.y + panelHeight; y++) {
+        for (let x = panel.x; x < panel.x + panelWidth; x++) panelPixels.push(y * 960 + x);
       }
-      const lighting = { cone: [conePixels, __dv.lt.OFF], neon: [neonPixels, __dv.lt.DIM] };
+      const hasChanged = (frame, p) => __dv.col(frame, p * 4) !== __dv.col(d, p * 4);
+      const lightPixels = { cone: [], neon: [] };
+      for (let p = 0; p < __dv.mask.length; p++) {
+        const zone = __dv.mask[p];
+        if (zone >= __dv.zid['1F-cone1'] && zone <= __dv.zid['1F-cone5']) lightPixels.cone.push(p);
+        if (zone === nid) lightPixels.neon.push(p);
+      }
       const reference = {};
       o.scan = { frames: 0, motion: null, screen: null, dotsA: null, dotsB: null, activeB: 0, regions: {} };
       const world = __pf.world;
@@ -335,11 +343,12 @@ export async function runD4(ctx) {
           if (hash !== reference[name]) o.scan.regions[name] ??= t;
         }
         if (screen.some(([p, expected]) => __dv.col(frame, p * 4) !== expected)) o.scan.screen ??= t;
-        for (const [name, [positions, table]] of Object.entries(lighting)) {
-          if (positions.some((p) => __dv.col(frame, p * 4) !== __dv.PAL[table[__dv.base[p]]])) o.scan.regions[name] ??= t;
+        for (const [name, positions] of Object.entries(lightPixels)) {
+          // 完整遮罩含固定機台圖層。對照首張停機畫面，另驗未覆蓋的像素為 OFF 或 DIM。
+          if (positions.some((p) => hasChanged(frame, p))) o.scan.regions[name] ??= t;
         }
         const speed = __dv.decode(frame);
-        if (speed.s || speed.on || panelPixels.some((p) => __dv.col(frame, p * 4) !== __dv.col(d, p * 4))) o.scan.regions.speed ??= t;
+        if (speed.s || speed.on || panelPixels.some((p) => hasChanged(frame, p))) o.scan.regions.speed ??= t;
         const white = __dv.PAL[55]; const cyan = __dv.PAL[53];
         const isDot = (p) => __dv.col(frame, p * 4) === white && [-960, -1, 1, 960].every((dp) => __dv.col(frame, (p + dp) * 4) === cyan);
         if (probes[0].some(isDot)) o.scan.dotsA ??= t;
