@@ -1,4 +1,4 @@
-﻿// 一鍵驗證：npm run verify
+// 一鍵驗證：npm run verify
 // 輸出 JSON（{pass, checks:[{id, pass, detail, ms}]}）到 stdout，並寫入 verify-result.json；結束碼反映結果。
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -1685,11 +1685,23 @@ await guard('P-1 no-dependencies', () => {
 
 await checkSprites({ guard, add, skip });
 
+await guard('A3-readme-disclosure', () => {
+  const lines = read('README.md').split(/\r?\n/);
+  const start = lines.findIndex((line) => /^##\s+AI 生成素材揭露\s*$/.test(line));
+  const following = lines.slice(start + 1);
+  const end = following.findIndex((line) => /^#{1,2}\s/.test(line));
+  const body = following.slice(0, end < 0 ? following.length : end).join('\n');
+  const required = ['ChatGPT', 'art/prompts/', '金屬環', '檢測照片', '機櫃'];
+  const missing = start < 0 ? ['AI 生成素材揭露'] : required.filter((term) => !body.includes(term));
+  add('A3-readme-disclosure', missing.length === 0, missing.length ? 'README 揭露缺少 ' + missing.join('、') : 'README 有 AI 素材揭露與提示詞位置');
+});
+
 const EXPECTED_CHECK_IDS = [
   'A3-1 bg-plate',
   'A3-10 codec-errors',
   'A3-11 layout-bounds',
   'A3-12 layout-refs',
+  'A3-readme-disclosure',
   'A3-2 palette-d4',
   'A3-3 dim-tables',
   'A3-4 light-mask',
