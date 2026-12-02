@@ -56,6 +56,7 @@ export async function runStatic({ ROOT, add, guard, skip }) {
     if (idx.length !== W * H) probs.push(`索引長度 ${idx.length}，應為 ${W * H}`);
     let max = 0; let over = 0; const used = new Set();
     for (const v of idx) { if (v > max) max = v; if (v >= pal.BG.length) over += 1; used.add(v); }
+    if ([...used].some((i) => pal.STEEL.includes(pal.PALETTE[i]))) probs.push('背景使用物件灰');
     if (over) probs.push(`有 ${over} 個索引 ≥ BG 長度 ${pal.BG.length}（保留色像素必須為 0）`);
     if (plate.getIndices() === idx) probs.push('getIndices 沒有回傳新的複本');
     { const m1 = plate.getIndices(); m1[0] = (m1[0] + 1) % pal.BG.length; if (plate.getIndices()[0] === m1[0]) probs.push('修改 getIndices 的回傳值會影響之後的結果（沒有回傳複本）'); }
@@ -67,10 +68,11 @@ export async function runStatic({ ROOT, add, guard, skip }) {
     const { pal, plate, layout, light } = await need();
     const probs = [];
     const { BG, RESERVED, PALETTE, ROLE } = pal;
-    if (PALETTE.length > 64) probs.push(`PALETTE ${PALETTE.length} 色，超過 64`);
+    if (PALETTE.length > 76) probs.push(`PALETTE ${PALETTE.length} 色，超過 76`);
     if (RESERVED.length !== 8) probs.push(`RESERVED 應恰好 8 色，實際 ${RESERVED.length}`);
     if (RESERVED.map((r) => r.role).join() !== ROLES.join()) probs.push(`保留色角色應為 ${ROLES.join('、')}`);
-    if (PALETTE.length !== BG.length + RESERVED.length || PALETTE.some((h, i) => h !== (i < BG.length ? BG[i] : RESERVED[i - BG.length].hex))) probs.push('PALETTE 不是 BG 接上 RESERVED');
+    const expected = [...BG, ...RESERVED.map((r) => r.hex), ...pal.STEEL];
+    if (PALETTE.length !== expected.length || PALETTE.some((h, i) => h !== expected[i])) probs.push('PALETTE 須依序包含 BG、RESERVED 和物件灰');
     if (new Set(PALETTE).size !== PALETTE.length) probs.push('PALETTE 有重複色');
     if (!PALETTE.every((h) => /^#[0-9a-f]{6}$/.test(h))) probs.push('色碼格式錯誤');
     const bgLab = BG.map(hexToLab); const resLab = RESERVED.map((r) => hexToLab(r.hex));

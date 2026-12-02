@@ -8,6 +8,8 @@
 - 方向、規格與交接：見 `docs/`。
 
 ## AI 生成素材揭露
+
+D4 模式的金屬環、檢測照片與機櫃正面由 ChatGPT 圖片生成（透過 Codex CLI），提示詞收錄於 `art/prompts/`。畫面使用去背、縮小並量化的索引素材，物件移動、螢幕換圖與 LED 明滅由程式控制。
 - `src/art/bg-plate.js`（背景索引資料）、`src/palette-d4.js`（主視覺調色盤）、`src/art/bg-light.js`（照明遮罩）都由 AI 生成的背景圖轉換而來。
   - 背景圖用 OpenAI 的圖片生成功能產生，經 Codex CLI 呼叫。
   - 轉換時縮放到 960×540、量化到固定調色盤，並移除中繼資料。

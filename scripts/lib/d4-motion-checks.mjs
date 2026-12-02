@@ -1,49 +1,68 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import { createCompositor } from '../../src/d4/compose.js';
-import { B1_CELLS, B2_GLASS, L, RAIN, TURN } from '../../src/d4/layout.js';
+import { B1_CELLS, B2_GLASS, L, RAIN } from '../../src/d4/layout.js';
 import { drawPhoto, PHOTO_KINDS } from '../../src/d4/photos.js';
 import { createD4World, rnd } from '../../src/d4/state.js';
-import { RGB } from '../../src/palette-d4.js';
+import { PALETTE, RGB, STEEL } from '../../src/palette-d4.js';
 import { W, getIndices } from '../../src/art/bg-plate.js';
-import { DIM, OFF } from '../../src/art/bg-light.js';
+import { DIM, OFF, getMask } from '../../src/art/bg-light.js';
 
 const FPS = 12;
 const TAU = 2 * Math.PI;
+const TURN = { cx: 455, cy: 192, a: 112, b: 9 };
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
-function turnAngles(frame) {
+function turnRings(frame, base) {
   const { cx, cy, a, b } = TURN;
-  const angles = [];
-  for (let y = cy - b; y <= cy + b; y++) for (let x = cx - a; x <= cx + a; x++) {
+  const points = new Set();
+  for (let y = cy - b - 6; y <= cy + b + 6; y++) for (let x = cx - a - 10; x <= cx + a + 10; x++) {
     const p = y * W + x;
-    const shade = frame[p - W] === 55 ? [55, 47, 33] : [22, 34, 22];
-    if (![0, 1, 2].every((row) => [-2, -1, 0, 1, 2].every((dx) =>
-      frame[p + (row - 1) * W + dx] === shade[row === 0 && dx > 0 ? 1 : row]))) continue;
-    const nx = (x - cx) / a;
-    const ny = (y - cy) / b;
-    if (Math.abs(nx) > 0.85 || Math.abs(nx * nx + ny * ny - 1) > 0.13) continue;
-    // x 的解析度高於 y。上下半圈由 y 判定，角度由 x 反推。
-    angles.push(Math.sign(ny) * Math.acos(nx));
+    if (frame[p] !== base[p]) points.add(p);
   }
-  return angles;
+  const rings = [];
+  while (points.size) {
+    const p = points.values().next().value;
+    points.delete(p);
+    const component = [p];
+    for (let i = 0; i < component.length; i++) {
+      for (const d of [-1, 1, -W, W]) if (points.delete(component[i] + d)) component.push(component[i] + d);
+    }
+    const xs = component.map((i) => i % W);
+    const ys = component.map((i) => Math.floor(i / W));
+    const minX = Math.min(...xs); const maxX = Math.max(...xs);
+    const minY = Math.min(...ys); const maxY = Math.max(...ys);
+    if (maxX - minX !== 19 || maxY - minY !== 11) continue;
+    const nx = (Math.ceil((minX + maxX) / 2) - cx) / a;
+    const ny = (Math.ceil((minY + maxY) / 2) - cy) / b;
+    if (Math.abs(nx) > 0.85 || Math.abs(nx * nx + ny * ny - 1) > 0.13) continue;
+    const highlight = component.filter((i) => frame[i] === 74 || frame[i] === 75)
+      .map((i) => (Math.floor(i / W) - minY) * 20 + i % W - minX).sort((a, b) => a - b).join(',');
+    rings.push({ angle: Math.sign(ny) * Math.acos(nx), x: minX + 10, y: minY + 6, highlight });
+  }
+  return rings;
 }
 
 export function checkTurnRate(doc, render) {
   const limit = 0.02; // rad/s
+  const meanGapLimit = 0.05; // rad/s
   const varianceLimit = 0.01; // rad²/s²
   const out = {};
   for (const state of ['run', 'slow']) {
     const seg = doc.segments.find((s) => s.state === state && s.to - s.from >= 9);
-    const angles = Array.from({ length: 9 * FPS }, (_, i) => turnAngles(render(seg.to - 9 + i / FPS).indices));
+    const angles = Array.from({ length: 9 * FPS }, (_, i) => {
+      const t = seg.to - 9 + i / FPS;
+      return turnRings(render(t).indices, render(t, { omitParts: true }).indices).map(({ angle }) => angle);
+    });
     const measure = (gap) => {
       const rates = [];
+      const maxDisplacement = gap === 1 ? 0.15 : 0.4;
       for (let i = 0; i + gap < angles.length; i++) {
         const first = angles[i];
         const second = angles[i + gap];
         for (const angle of first) {
           // 只接受同半圈內互相唯一配對的零件。
-          const near = second.filter((next) => Math.sign(next) === Math.sign(angle) && Math.abs(wrap(next - angle)) < 0.4);
-          if (near.length !== 1 || first.filter((prev) => Math.abs(wrap(near[0] - prev)) < 0.4).length !== 1) continue;
+          const near = second.filter((next) => Math.sign(next) === Math.sign(angle) && Math.abs(wrap(next - angle)) < maxDisplacement);
+          if (near.length !== 1 || first.filter((prev) => Math.abs(wrap(near[0] - prev)) < maxDisplacement).length !== 1) continue;
           rates.push(wrap(near[0] - angle) * FPS / gap);
         }
       }
@@ -53,214 +72,72 @@ export function checkTurnRate(doc, render) {
     const adjacent = measure(1);
     const mean = adjacent.reduce((sum, rate) => sum + rate, 0) / adjacent.length;
     const variance = adjacent.reduce((sum, rate) => sum + (rate - mean) ** 2, 0) / adjacent.length;
-    out[state] = { rate: rates[rates.length >> 1] ?? 0, n: rates.length, adjacent: adjacent.length, variance };
+    out[state] = { rate: rates[rates.length >> 1] ?? 0, n: rates.length, adjacent: adjacent.length, mean, variance };
   }
   const delta = Math.abs(out.run.rate - out.slow.rate);
+  const meanGaps = [out.run, out.slow].map(({ rate, mean }) => Math.abs(rate - mean));
   const varianceDelta = Math.abs(out.run.variance - out.slow.variance);
   return {
     pass: out.run.n >= 20 && out.slow.n >= 20 && out.run.rate > 0 && out.slow.rate > 0 && delta < limit &&
-      out.run.adjacent >= 20 && out.slow.adjacent >= 20 && varianceDelta < varianceLimit,
-    detail: `run ${out.run.rate.toFixed(4)} rad/s（${out.run.n} 條軌跡），slow ${out.slow.rate.toFixed(4)} rad/s（${out.slow.n} 條軌跡），差 ${delta.toFixed(4)}，須小於 ${limit} rad/s；相鄰格角速度變異度 run ${out.run.variance.toFixed(4)}、slow ${out.slow.variance.toFixed(4)}，差 ${varianceDelta.toFixed(4)}，須小於 ${varianceLimit} rad²/s²`,
+      out.run.adjacent >= 20 && out.slow.adjacent >= 20 && varianceDelta < varianceLimit && meanGaps.every((gap) => gap < meanGapLimit),
+    detail: `run ${out.run.rate.toFixed(4)} rad/s（${out.run.n} 條軌跡），slow ${out.slow.rate.toFixed(4)} rad/s（${out.slow.n} 條軌跡），差 ${delta.toFixed(4)}，須小於 ${limit} rad/s；相鄰格角速度變異度 run ${out.run.variance.toFixed(4)}、slow ${out.slow.variance.toFixed(4)}，差 ${varianceDelta.toFixed(4)}，須小於 ${varianceLimit} rad²/s²；相鄰格平均與三格中位角速度之差 run ${meanGaps[0].toFixed(4)}、slow ${meanGaps[1].toFixed(4)}，須小於 ${meanGapLimit} rad/s`,
   };
 }
 
-const rectOf = (g) => ({ x: 0, y: 0, w: g.x1 - g.x0, h: g.y1 - g.y0 });
-const photoBackground = (y, h) => [13, 19, 13, 3][Math.floor(4 * y / h)];
-
-function partOutline(kind, x, y) {
-  const disc = (dx, dy, r) => dx * dx + dy * dy <= r * r + r * 0.6;
-  const rect = (left, top, right, bottom) => left <= x && x <= right && top <= y && y <= bottom;
-  switch (kind) {
-    case 0: return disc(x, y, 10) || disc(x - 1, y - 1, 10);
-    case 1: return Math.abs(y) <= 9 && Math.abs(x) <= 11 - Math.round(Math.max(0, Math.abs(y) - 4) * 2.2);
-    case 2: return rect(-15, -6, -8, 5) || rect(-7, -3, 14, 2);
-    case 3: return rect(-16, -10, 14, 8) || rect(-15, -9, 15, 9);
-    case 4: return disc(x, y, 9) || ((Math.abs(x) <= 1 && Math.abs(Math.abs(y) - 10) <= 1) ||
-      (Math.abs(y) <= 1 && Math.abs(Math.abs(x) - 10) <= 1) ||
-      (Math.abs(Math.abs(x) - 7) <= 1 && Math.abs(Math.abs(y) - 7) <= 1));
-    case 5: return rect(-16, -4, 14, 3) || rect(-15, -3, 15, 4);
-    default: throw new Error(`缺少照片輪廓 ${kind}`);
-  }
-}
-
-// 固定的零件像素樣板，相對中心左 16、上 11；點代表背景，字母對應材質色。
-const PART_COLORS = { o: 3, s: 8, m: 27, l: 33, r: 47, g: 55 };
-const PART_ROWS = [
-  `................................
-..............mmmmm.............
-...........mmmmmmmmmmm..........
-..........mmmmlllllmmmm.........
-.........mmmlllllllllmmm........
-........mmmrrrrrllllllmmm.......
-.......mmmrglllllllllllmmm......
-.......mmrlllllooollllllmms.....
-.......mmllllooooooollllmms.....
-......mmlllllooooooolllllmm.....
-......mmllllooooooooollllmms....
-......mmllllooooooooollllmms....
-......mmllllooooooooollllmms....
-......mmlllllooooooolllllmms....
-.......mmllllooooooollllmmss....
-.......mmllllllooollllllmms.....
-.......mmmlllllllllllllmmms.....
-........mmmlllllllllllmmmss.....
-.........mmmlllllllllmmmss......
-..........mmmmlllllmmmmss.......
-...........mmmmmmmmmmmss........
-............ssmmmmmssss.........
-...............sssss............`,
-  `................................
-................................
-................l...............
-..............lllll.............
-............lllllllll...........
-.........lllllllllllllll........
-.......glllllllooollllllll......
-.....mrrrrrrmooooooommmmmmmm....
-.....mmmmmmmooooooooommmmmmm....
-.....mmmmmmmooooooooommmmmmm....
-.....mmmmmmooooooooooommmmmm....
-.....mmmmmmooooooooooommmmmm....
-.....mmmmmmooooooooooommmmmm....
-.....mmmmmmmooooooooommmmmmm....
-.....mmmmmmmooooooooommmmmmm....
-.....mmmmmmmmooooooommmmmmmm....
-.......mmmmmmmmooommmmmmmm......
-.........mmmmmmmmmmmmmmm........
-............mmmmmmmmm...........
-..............mmmmm.............
-................m...............
-................................
-................................`,
-  `................................
-................................
-................................
-................................
-................................
-.llllllll.......................
-.llglllll.......................
-.mmmmmmmm.......................
-.mmmmmmmmrrrrrrrrrrrrrrrrrrrrrr.
-.mmmmmmmmllmllmllmllmllmllmllll.
-.mmmmmmmmllmllmllmllmllmllmllll.
-.mmmmmmmmllmllmllmllmllmllmllll.
-.mmmmmmmmllmllmllmllmllmllmllll.
-.mmmmmmmmllmllmllmllmllmllmllll.
-.mmmmmmmm.......................
-.mmmmmmmm.......................
-.mmmmmmmm.......................
-................................
-................................
-................................
-................................
-................................
-................................`,
-  `................................
-lrrrrrrrrllllllllllllllllllllll.
-llllllllllllllllllllllllllllllls
-mmgmmmmmmmmmmmmmmmmmmmmmmmmmmmms
-mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmms
-mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmms
-mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmms
-mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmms
-mmmmmmmooommmmmmmmmmmooommmmmmms
-mmmmmmooooommmmmmmmmooooommmmmms
-mmmmmooooooommmmmmmooooooommmmms
-mmmmmooooooommmmmmmooooooommmmms
-mmmmmooooooommmmmmmooooooommmmms
-mmmmmmooooommmmmmmmmooooommmmmms
-mmmmmmmooommmmmmmmmmmooommmmmmms
-mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmms
-mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmms
-mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmms
-mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmms
-mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmms
-.sssssssssssssssssssssssssssssss
-................................
-................................`,
-  `...............lll..............
-...............lll..............
-..............mmmmm.............
-........lll.mmmmmmmmm.lll.......
-........llmmmmmmmmmmmmmll.......
-........lmmmrmmlllmmmmmml.......
-.........mmgmlllllllmmmm........
-........mmmmlllllllllmmmm.......
-........mmmlllllllllllmmm.......
-.......mmmmllllooollllmmmm......
-.....llmmmllllooooollllmmmll....
-.....llmmmllllooooollllmmmll....
-.....llmmmllllooooollllmmmll....
-.......mmmmllllooollllmmmm......
-........mmmlllllllllllmmm.......
-........mmmmlllllllllmmmm.......
-.........mmmmlllllllmmmm........
-........lmmmmmmlllmmmmmml.......
-........llmmmmmmmmmmmmmll.......
-........lll.mmmmmmmmm.lll.......
-..............mmmmm.............
-...............lll..............
-...............lll..............`,
-  `................................
-................................
-................................
-................................
-................................
-................................
-................................
-mmgggggggggggggggggggggggggggmm.
-mmrrrrrrrrrrrrrrrrrrrrrrrrrrrmms
-mmlllllllllllllllllllllllllllmms
-mmlllllllllllllllllllllllllllmms
-mmlllllllllllllllllllllllllllmms
-mmlllllllllllllllllllllllllllmms
-mmlllllllllllllllllllllllllllmms
-mmlllllllllllllllllllllllllllmms
-.sssssssssssssssssssssssssssssss
-................................
-................................
-................................
-................................
-................................
-................................
-................................`,
-].map((part) => part.split('\n'));
-
-export function checkPhotoShapes() {
-  let frames = 0;
-  let bad = 0;
-  let first;
-  const palettes = new Set([3, 8, 27, 33, 47, 55]);
-  for (const [name, glasses, jxMax, jyMax] of [['B1', B1_CELLS, 3, 2], ['B2', [B2_GLASS], 4, 1]]) {
-    for (const glass of glasses) {
-      const rect = rectOf(glass);
-      const { w, h } = rect;
-      for (let kind = 0; kind < PHOTO_KINDS; kind++) for (let jx = -jxMax; jx <= jxMax; jx++) for (let jy = -jyMax; jy <= jyMax; jy++) {
-        const photo = new Uint8Array(w * h);
-        drawPhoto(photo, w, rect, kind, jx, jy);
-        frames++;
-        let foreground = 0;
-        let stray = 0;
-        let structure = 0;
-        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-          const c = photo[y * w + x];
-          const dx = x - (w >> 1) - jx;
-          const dy = y - (h >> 1) - jy;
-          const expected = PART_COLORS[PART_ROWS[kind][dy + 11]?.[dx + 16]] ?? photoBackground(y, h);
-          if (c !== expected) structure++;
-          if (c === photoBackground(y, h)) continue;
-          foreground++;
-          if (!palettes.has(c) || !partOutline(kind, dx, dy)) stray++;
+function checkRingHighlights(render) {
+  const mask = getMask();
+  const inCone = ({ x, y }) => {
+    const zone = mask[(y - 16) * W + x];
+    return zone >= 2 && zone <= 6;
+  };
+  const fps = 24;
+  let compared = 0;
+  let lit = 0;
+  for (const start of [12, 35, 62, 82]) {
+    let previous = [];
+    for (let i = 0; i <= fps * 2; i++) {
+      const t = start + i / fps;
+      const current = turnRings(render(t).indices, render(t, { omitParts: true }).indices);
+      for (const ring of current) {
+        const near = (other) => Math.abs(wrap(ring.angle - other.angle)) < 0.15;
+        const matches = previous.filter(near);
+        if (matches.length !== 1) continue;
+        const before = matches[0];
+        if (current.filter((other) => Math.abs(wrap(before.angle - other.angle)) < 0.15).length !== 1) continue;
+        // 進出固定光錐會切換明暗，只比較同一照明條件的相鄰格。
+        if (inCone(ring) !== inCone(before)) continue;
+        compared++;
+        if (inCone(ring)) lit++;
+        if (ring.highlight !== before.highlight) {
+          return { pass: false, detail: `t=${t.toFixed(3)} 環高光相對位置 ${before.highlight || '無'} → ${ring.highlight || '無'}` };
         }
-        if (foreground > 0 && stray === 0 && structure === 0) continue;
-        bad++;
-        first ??= `${name} kind=${kind} jitter=(${jx},${jy})，輪廓外或未允許像素 ${stray}，前景 ${foreground}，結構不符 ${structure} 像素`;
       }
+      previous = current;
     }
   }
-  return { pass: bad === 0, detail: bad ? `${bad}/${frames} 組失敗，首例 ${first}` : `${frames} 組照片符合背景色帶、零件輪廓與固定內部像素樣板` };
+  return { pass: compared > 0 && lit > 0, detail: `相鄰格比較 ${compared} 對轉盤環（${lit} 對在光錐內）` };
 }
 
+export function checkRingCoverage(render) {
+  // 固定示範時間與工件數。這批 20×12 樣本的完整金屬面應遠高於每顆 60 像素。
+  const samples = [[12, 10], [16, 10], [18, 10], [28, 8], [35, 3], [40, 2], [48, 3], [82, 10]];
+  const measurements = samples.map(([t, parts]) => {
+    const { indices } = render(t);
+    let steel = 0;
+    for (let y = 177; y <= 206; y++) for (let x = 333; x <= 576; x++) {
+      const color = indices[y * 960 + x];
+      if (color >= 64 && color <= 75) steel++;
+    }
+    return { t, average: steel / parts };
+  });
+  const highlights = checkRingHighlights(render);
+  return {
+    pass: highlights.pass && measurements.every(({ average }) => average >= 110),
+    detail: '固定樣本每顆轉盤工件至少 110 個物件灰像素，實測 ' +
+      measurements.map(({ t, average }) => `t=${t}：${average.toFixed(1)}`).join('、') + '；' + highlights.detail,
+  };
+}
+const rectOf = (g) => ({ x: 0, y: 0, w: g.x1 - g.x0, h: g.y1 - g.y0 });
 export function checkAnnotation(doc, render) {
   const { period, boxAt } = doc.annotate;
   if (!(period > boxAt && boxAt > 0 && period <= doc.cycle)) return { pass: false, detail: 'B2 週期或 boxAt 無效' };
@@ -318,6 +195,59 @@ const lin = (c) => {
 };
 const luminance = RGB.map(([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b));
 
+export function checkConeContinuity(render) {
+  const samples = [[12, 'run'], [16, 'run'], [35, 'slow']];
+  const results = samples.map(([t, state]) => measureConeContinuity(render, t, state));
+  return { pass: results.every(({ pass }) => pass), detail: results.map(({ detail }) => detail).join('；') };
+}
+
+function measureConeContinuity(render, t, state) {
+  const limit = 0.15;
+  const steelStart = PALETTE.length - STEEL.length;
+  const { indices, info } = render(t);
+  const plate = L.turntable;
+  const results = L.cameras.map(({ id, ring, cone: [a, b, c, d] }) => {
+    const top = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    const bottom = [(c[0] + d[0]) / 2, (c[1] + d[1]) / 2];
+    // 略過燈罩的亮邊，沿光錐中軸往下取樣至盤面上緣。
+    // 中央燈罩的底圖亮邊比橢圓下緣再低兩列。
+    const headEdge = ring.cy + ring.ry;
+    const start = Math.max(Math.ceil(top[1]), headEdge + (id === 2 ? 3 : 0));
+    let previous;
+    let pairs = 0;
+    let maxDrop = 0;
+    let edge;
+    for (let y = start; y <= Math.floor(bottom[1]); y++) {
+      const u = (y - top[1]) / (bottom[1] - top[1]);
+      const x = Math.round(top[0] + u * (bottom[0] - top[0]));
+      if (((x - plate.cx) / plate.rx) ** 2 + ((y - plate.cy) / plate.ry) ** 2 <= 1) break;
+      const color = indices[y * W + x];
+      if (color >= steelStart) {
+        previous = undefined;
+        continue;
+      }
+      const current = luminance[color];
+      if (previous !== undefined) {
+        pairs++;
+        const drop = previous - current;
+        if (drop > maxDrop) {
+          maxDrop = drop;
+          edge = [x, y];
+        }
+      }
+      previous = current;
+    }
+    return { id, pairs, maxDrop, edge };
+  });
+  return {
+    pass: info.state === state && results.length === 5 &&
+      results.every(({ pairs, maxDrop }) => pairs > 0 && maxDrop < limit),
+    detail: 't=' + t + '（' + info.state + '），五道光錐中心線的相鄰非工件像素對與最大向下亮度降幅（須小於 ' + limit + '）｜' +
+      results.map(({ id, pairs, maxDrop, edge }) =>
+        '光錐 ' + id + '：' + pairs + ' 對，' + maxDrop.toFixed(5) + (edge ? '（' + edge.join('、') + '）' : '')).join('；'),
+  };
+}
+
 function lightMeter(bounds, block) {
   const { x0, y0, x1, y1 } = bounds;
   const cols = x1 - x0;
@@ -326,7 +256,7 @@ function lightMeter(bounds, block) {
   const integral = new Float64Array(stride * (rows + 1));
   let peak = { delta: 0 };
   return {
-    sample(old, now, oldBase, nowBase, t) {
+    sample(old, now, oldBase, nowBase, t, lightingCut = false) {
       for (let y = 0; y < rows; y++) {
         let sum = 0;
         const start = (y0 + y) * W + x0;
@@ -334,7 +264,9 @@ function lightMeter(bounds, block) {
         for (let x = 0; x < cols; x++) {
           const p = start + x;
           if (old[p] !== now[p] || oldBase[p] !== nowBase[p]) {
-            sum += luminance[now[p]] - luminance[nowBase[p]] - (luminance[old[p]] - luminance[oldBase[p]]);
+            const oldBackground = lightingCut ? nowBase[p] : oldBase[p];
+            const oldLayer = old[p] === oldBase[p] ? 0 : luminance[old[p]] - luminance[oldBackground];
+            sum += luminance[now[p]] - luminance[nowBase[p]] - oldLayer;
           }
           integral[row + x + 1] = sum + integral[row - stride + x + 1];
         }
@@ -385,6 +317,7 @@ export function checkAmbient(doc, numbers, render) {
   let last;
   let lastDry;
   let lastClearParts;
+  let lastStopped;
   let mostWindows = 0;
   let changed = 0;
   let firstWindow;
@@ -419,11 +352,14 @@ export function checkAmbient(doc, numbers, render) {
       priorTop.set(tops);
       priorBottom.set(bottoms);
       const clearParts = dryComp.render(t, { omitParts: true }).indices;
+      const stopped = dryWorld.at(t).state === 'stop';
       if (last) {
         skyMeter.sample(last, frame, lastDry, clear, t);
-        machineMeter.sample(lastDry, clear, lastClearParts, clearParts, t);
+        // 停機切換前後以同一底色比較零件，排除一次性的光源變化。
+        machineMeter.sample(lastDry, clear, lastClearParts, clearParts, t, stopped !== lastStopped);
       }
       lastClearParts = clearParts;
+      lastStopped = stopped;
       last = frame;
     }
     if (lastDry) {

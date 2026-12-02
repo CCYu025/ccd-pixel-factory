@@ -7,7 +7,19 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { installD4 } from './d4-page.mjs';
-import { checkAnnotation, checkPhotoShapes, checkTurnRate, motionRenderer } from './d4-motion-checks.mjs';
+import { checkAnnotation, checkConeContinuity, checkRingCoverage, checkTurnRate, motionRenderer } from './d4-motion-checks.mjs';
+
+import { checkPhotoShapes, dataTextFrames, RACK_RECTS, TEXT_RECTS, TEXT_TIMES } from './d4-text-check.mjs';
+
+function reservedRackPixel(frame, racks) {
+  const reserved = __dv.PAL.slice(56, 64);
+  for (const [x0, y0, x1, y1] of racks) {
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+      const index = reserved.indexOf(__dv.col(frame, (y * 960 + x) * 4));
+      if (index >= 0) return [x, y, index + 56];
+    }
+  }
+}
 
 export async function runD4(ctx) {
   const { ROOT, add, guard, selected, withPage, withIsolatedPage, json, numbers, SEG_INV, flash, allRequests, allFailed, origin, serveHits } = ctx;
@@ -38,11 +50,36 @@ export async function runD4(ctx) {
   const render = motionRenderer(doc, numbers);
   for (const [id, check] of [
     ['D4-turn-rate', () => checkTurnRate(doc, render)],
-    ['D4-photo-shapes', checkPhotoShapes],
+    ['D4-cone-continuity', () => checkConeContinuity(render)],
+    ['D4-ring-coverage', () => checkRingCoverage(render)],
     ['D4-B2 annotation', () => checkAnnotation(doc, render)],
   ]) await guard(id, () => { const result = check(); add(id, result.pass, result.detail); });
 
   let ambient;
+  await guard('D4-photo-shapes', () => open(Q, OPT, async (pg) => {
+    const runtime = await pg.eval(`(() => {
+      const palette = new Map(__dv.PAL.map((color, index) => [color, index]));
+      return ${JSON.stringify(TEXT_TIMES)}.flatMap((t) => {
+        __pf.renderAt(t);
+        const frame = __dv.grab();
+        return ${JSON.stringify(TEXT_RECTS)}.map(([x0, y0, x1, y1], i) => {
+          const w = x1 - x0;
+          const h = y1 - y0;
+          const indices = [];
+          for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+            indices.push(palette.get(__dv.col(frame, (y * 960 + x) * 4)) ?? 127);
+          }
+          return { w, h, indices, kind: i < 9 ? 'photo' : 'rack', annotation: i === 8, label: 't=' + t + ' 區域 ' + i };
+        });
+      });
+    })()`);
+    const root = new URL('../../', import.meta.url);
+    const manifest = json('art/manifest.json');
+    const data = checkPhotoShapes(dataTextFrames(), root, manifest);
+    const screen = checkPhotoShapes(runtime, root, manifest);
+    add('D4-photo-shapes', data.pass && screen.pass, '資料：' + data.detail + '；畫布：' + screen.detail);
+  }));
+
   await guard('D4-ambient', () => {
     const start = performance.now();
     const worker = new Worker(new URL('./d4-motion-checks.mjs', import.meta.url), {
@@ -344,6 +381,9 @@ export async function runD4(ctx) {
         if (zone >= __dv.zid['1F-cone1'] && zone <= __dv.zid['1F-cone5']) lightPixels.cone.push(p);
         if (zone === nid) lightPixels.neon.push(p);
       }
+      const reservedInRack = (${reservedRackPixel.toString()});
+      const rackChanges = L.racks.map(() => false);
+      const ledColors = [__dv.PAL[37], __dv.PAL[42]];
       const reference = {};
       o.scan = { frames: 0, motion: null, screen: null, dotsA: null, dotsB: null, activeB: 0, regions: {} };
       const world = __pf.world;
@@ -353,6 +393,15 @@ export async function runD4(ctx) {
         __pf.renderAt(t);
         const frame = __dv.grab();
         o.scan.frames++;
+        o.reservedRack ??= reservedInRack(frame, ${JSON.stringify(RACK_RECTS)});
+        L.racks.forEach((rack, ri) => {
+          if (rackChanges[ri]) return;
+          for (let y = rack.y0; y < rack.y1; y++) for (let x = rack.x0; x < rack.x1; x++) {
+            const p = (y * 960 + x) * 4;
+            const a = __dv.col(d, p); const b = __dv.col(frame, p);
+            if (a !== b && (a === __dv.PAL[8] || b === __dv.PAL[8]) && (ledColors.includes(a) || ledColors.includes(b))) rackChanges[ri] = true;
+          }
+        });
         if (Math.abs(world.at(t).m - before - 1 / 12) > 1e-9) o.scan.motion ??= t;
         for (const [name, region] of regions) {
           const hash = __dv.fnv(frame, region.x0, region.y0, region.x1, region.y1);
@@ -386,6 +435,7 @@ export async function runD4(ctx) {
         const t = stop.to + i / 12;
         if (Math.abs(world.at(t).m - before - (i + 1) / 12) > 1e-9) o.scan.motion ??= t;
       }
+      o.rackChanges = rackChanges;
       o.cone = { n: cone, ok: coneOk, skip: coneSkip };
       // B1 螢幕區域只有 OFF 對應色
       const sid = __dv.zid['B1-screen']; let sn = 0; let sok = 0; let photoLike = 0;
@@ -397,6 +447,8 @@ export async function runD4(ctx) {
     })()`);
     for (const [n, ok] of Object.entries(r.same)) if (!ok) probs.push(`stop 時 ${n} 區域逐像素有變化（相鄰兩格或停機期間前後不同）`);
     for (const [name, t] of Object.entries(r.scan.regions)) probs.push(`stop 時 ${name} t=${t} 像素有變化`);
+    if (r.reservedRack) probs.push(`機櫃出現保留色：${r.reservedRack}`);
+    if (r.rackChanges.some((changed) => !changed)) probs.push('停機時有機櫃的 LED 沒有明滅');
     if (r.scan.motion !== null) probs.push(`停機動作時鐘中斷，t=${r.scan.motion}`);
     if (r.scan.screen !== null) probs.push(`B1 出現非 OFF 像素，t=${r.scan.screen}`);
     if (r.scan.dotsA !== null) probs.push(`停機時路徑 A 出現資料光點，t=${r.scan.dotsA}`);
@@ -421,7 +473,8 @@ export async function runD4(ctx) {
       o.turnChanged = tc; o.beltChanged = bc;
       // B1 螢幕牆換圖：每十二分之一秒取 B1 螢幕區域雜湊，數有幾種；8 格各自是否有照片
       const g = __dv.ly.B1_CELLS; const set = new Set(); const cellH = g.map(() => new Set());
-      for (let k = 0; k < 12 * 20; k++) { __pf.renderAt(T + k / 12); const d = __dv.grab(); const all = g.map((c, i) => { const v = __dv.fnv(d, c.x0, c.y0, c.x1, c.y1); cellH[i].add(v); return v; }); set.add(all.join()); }
+      const reservedInRack = (${reservedRackPixel.toString()});
+      for (let k = 0; k < 12 * 20; k++) { __pf.renderAt(T + k / 12); const d = __dv.grab(); o.reservedRack ??= reservedInRack(d, ${JSON.stringify(RACK_RECTS)}); const all = g.map((c, i) => { const v = __dv.fnv(d, c.x0, c.y0, c.x1, c.y1); cellH[i].add(v); return v; }); set.add(all.join()); }
       o.wallStates = set.size; o.cellsWithPhotos = cellH.filter((s) => s.size >= 2).length;
       // 一次只換一格：相鄰取樣中變化的格數
       let multi = 0; let prev = null;
@@ -432,6 +485,7 @@ export async function runD4(ctx) {
       __pf.renderAt(T); const d2 = __dv.grab(); const sid = __dv.zid['B1-screen']; let diff = 0; for (let p = 0; p < 960 * 540; p++) if (__dv.mask[p] === sid && __dv.col(d2, p * 4) !== __dv.PAL[__dv.lt.OFF[__dv.base[p]]]) diff++; o.screenOn = diff;
       return o;
     })()`);
+    if (r.reservedRack) probs.push(`機櫃出現保留色：${r.reservedRack}`);
     if (r.turnChanged < 20) probs.push(`run 時轉盤區域相鄰兩格（十二分之一秒）只有 ${r.turnChanged}/24 次有變化`);
     if (r.beltChanged < 20) probs.push(`run 時輸送帶區域相鄰兩格只有 ${r.beltChanged}/24 次有變化`);
     if (r.wallStates < 6) probs.push(`run 時 20 秒內 B1 螢幕牆只有 ${r.wallStates} 種畫面（沒有輪播）`);
@@ -447,7 +501,18 @@ export async function runD4(ctx) {
     const r = await pg.eval(`(() => {
       const L = __dv.ly.L; const o = {};
       const turn = { x0: L.turntable.cx - L.turntable.rx, x1: L.turntable.cx + L.turntable.rx + 1, y0: L.turntable.cy - L.turntable.ry - 16, y1: L.turntable.cy + L.turntable.ry + 6 };
-      const avg = (t0, st) => { let s = 0; const n = 108; for (let k = 0; k < n; k++) s += __dv.diffCount(t0 + k / 12, st, turn); return s / n; };
+      const steel = new Set(__dv.PAL.slice(64, 76));
+      const avg = (t0) => {
+        let pixels = 0;
+        for (let k = 0; k < 108; k++) {
+          __pf.renderAt(t0 + k / 12);
+          const frame = __dv.grab();
+          for (let y = turn.y0; y < turn.y1; y++) for (let x = turn.x0; x < turn.x1; x++) {
+            if (steel.has(__dv.col(frame, (y * 960 + x) * 4))) pixels++;
+          }
+        }
+        return pixels / 108;
+      };
       o.run = avg(${r0}, 'run'); o.slow = avg(${s0}, 'slow');
       const b = (t0, st) => { let s = 0; const n = 108; for (let k = 0; k < n; k++) s += __dv.diffCount(t0 + k / 12, st, { x0: 622, x1: 735, y0: 179, y1: 186 }); return s / n; };
       o.beltRun = b(${r0}, 'run'); o.beltSlow = b(${s0}, 'slow');
@@ -464,7 +529,7 @@ export async function runD4(ctx) {
     if (!(r.slow < r.run * THRESH)) probs.push(`slow 轉盤零件像素數 ${r.slow.toFixed(0)} 不小於 run（${r.run.toFixed(0)}）的 ${THRESH * 100}%`);
     if (!(r.beltSlow < r.beltRun * THRESH)) probs.push(`slow 輸送帶零件像素數 ${r.beltSlow.toFixed(0)} 不小於 run（${r.beltRun.toFixed(0)}）的 ${THRESH * 100}%`);
     const v = Number(r.speed); if (!(v >= numbers['speed.lowMin'].value && v <= numbers['speed.lowMax'].value)) probs.push(`slow 時速度表解碼 ${r.speed}，不在 ${numbers['speed.lowMin'].value}–${numbers['speed.lowMax'].value}`);
-    add('D4-state slow', probs.length === 0, probs.length ? probs.join('；') : `slow 對照 run（各取段尾 9 秒、108 格平均；零件像素＝與背景不同的像素數）：轉盤 ${r.slow.toFixed(0)} 對 ${r.run.toFixed(0)}（${(100 * r.slow / r.run).toFixed(0)}%）、輸送帶 ${r.beltSlow.toFixed(0)} 對 ${r.beltRun.toFixed(0)}；門檻＝低於 run 的 ${THRESH * 100}%；資料設定週期 ${r.period} 秒；slow 速度表 ${r.speed}`);
+    add('D4-state slow', probs.length === 0, probs.length ? probs.join('；') : `slow 對照 run（各取段尾 9 秒、108 格平均；轉盤以物件灰計數）：轉盤 ${r.slow.toFixed(0)} 對 ${r.run.toFixed(0)}（${(100 * r.slow / r.run).toFixed(0)}%）、輸送帶 ${r.beltSlow.toFixed(0)} 對 ${r.beltRun.toFixed(0)}；門檻＝低於 run 的 ${THRESH * 100}%；資料設定週期 ${r.period} 秒；slow 速度表 ${r.speed}`);
   }));
 
   // ---------- D4-flicker：週期性明滅登記 ----------
@@ -492,17 +557,36 @@ export async function runD4(ctx) {
     }
     // 量測：每顆機櫃 LED 逐格取樣 12 秒，任意 1 秒內變化次數 ≤ 4（＝2Hz 閃爍）
     const led = await pg.eval(`(() => {
-      const L = __dv.ly.L; const R = __pf.doc.racks; const out = []; const pos = [];
-      L.racks.forEach((rk) => { for (let k = 0; k < R.ledsPerRack; k++) pos.push([rk.x0 + 8 + (k % 3) * 8, rk.y0 + 7 + Math.floor(k / 3) * 5]); });
+      const L = __dv.ly.L; const pos = [];
+      for (const rk of L.racks) for (let y = rk.y0; y < rk.y1; y++) for (let x = rk.x0; x < rk.x1; x++) pos.push([x, y]);
       const series = pos.map(() => []);
       for (let i = 0; i < 12 * 60; i++) { __pf.renderAt(2 + i / 60); const d = __dv.grab(); pos.forEach(([x, y], n) => series[n].push(__dv.col(d, (y * 960 + x) * 4))); }
-      let worst = 0; let changing = 0;
-      series.forEach((s) => { const ch = []; for (let i = 1; i < s.length; i++) if (s[i] !== s[i - 1]) ch.push(i); if (ch.length) changing++; for (const c of ch) worst = Math.max(worst, ch.filter((x) => x >= c && x < c + 60).length); });
+      let worst = 0; const active = new Set();
+      const off = __dv.PAL[8]; const on = new Set([__dv.PAL[37], __dv.PAL[42]]);
+      series.forEach((s, n) => {
+        const ch = [];
+        const [x, y] = pos[n];
+        for (let i = 1; i < s.length; i++) {
+          if (s[i] === s[i - 1]) continue;
+          ch.push(i);
+          if ((s[i] === off && on.has(s[i - 1])) || (s[i - 1] === off && on.has(s[i]))) active.add(y * 960 + x);
+        }
+        for (const c of ch) worst = Math.max(worst, ch.filter((x) => x >= c && x < c + 60).length);
+      });
+      let changing = 0;
+      for (const p of active) {
+        changing++;
+        const lamp = [p];
+        active.delete(p);
+        for (const q of lamp) for (const next of [q - 1, q + 1, q - 960, q + 960]) {
+          if (active.delete(next)) lamp.push(next);
+        }
+      }
       return { n: pos.length, worst, changing };
     })()`);
     if (led.worst > 4) probs.push(`機櫃 LED 在任意 1 秒內變化 ${led.worst} 次（>4 次，即超過 2 次閃爍）`);
-    if (led.changing < led.n * 0.9) probs.push(`只有 ${led.changing}/${led.n} 顆 LED 有明滅（檢查失效）`);
-    add('D4-flicker registry', probs.length === 0, probs.length ? probs.slice(0, 5).join('；') : `d4-world.json 登記的 ${KEYS.length} 個週期性明滅，頻率皆 ≤2Hz（${rows.join('、')}），實際使用的週期都不比登記的快；src/d4 靜態掃描沒有寫死頻率的明暗切換；機櫃 LED ${led.n} 顆逐格量測 12 秒，任意 1 秒內最多變化 ${led.worst} 次（≤4，即 ≤2Hz），${led.changing} 顆有明滅`);
+    if (led.changing < 107) probs.push(`只有 ${led.changing} 顆 LED 有明滅（檢查失效）`);
+    add('D4-flicker registry', probs.length === 0, probs.length ? probs.slice(0, 5).join('；') : `d4-world.json 登記的 ${KEYS.length} 個週期性明滅，頻率皆 ≤2Hz（${rows.join('、')}），實際使用的週期都不比登記的快；src/d4 靜態掃描沒有寫死頻率的明暗切換；機櫃 ${led.n} 個像素逐格量測 12 秒，任意 1 秒內最多變化 ${led.worst} 次（≤4，即 ≤2Hz），${led.changing} 顆 LED 有明滅`);
   }));
 
   // ---------- D4-flash 光敏：沿用 V-D wcag-flash 的演算法與門檻，分析一個完整示範循環（60fps） ----------

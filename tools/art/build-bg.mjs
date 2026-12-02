@@ -9,6 +9,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { STEEL } from '../../src/art/steel.js';
 import { LAYOUT } from '../../src/art/bg-layout.js';
 import { encodePacked, encodeRle, sha256 } from './encode.mjs';
 import { ALARM_MIN_HUE_DIFF, BG_MAX, PINK_BAND, RESERVED_DEF, RESERVED_MIN_DIST, WEIGHT_EXP, buildPalette, quantize } from './extract-palette.mjs';
@@ -56,8 +57,8 @@ console.log(`原圖 ${plate.srcW}×${plate.srcH}，裁切 ${plate.box.w}×${plat
 // ---------- 3. 調色盤 ----------
 const { bg, pinGroups, uc } = buildPalette(plate.rgb, LAYOUT);
 const bgLab = bg.map(hexToLab);
-const PALETTE = [...bg, ...RESERVED_DEF.map((r) => r.hex)];
-if (PALETTE.length > 64) throw new Error(`調色盤 ${PALETTE.length} 色，超過 64`);
+const PALETTE = [...bg, ...RESERVED_DEF.map((r) => r.hex), ...STEEL];
+if (PALETTE.length > 76) throw new Error(`調色盤 ${PALETTE.length} 色，超過 76`);
 
 // 規則檢查（建置期，verify 會再獨立檢查一次）
 const resLab = RESERVED_DEF.map((r) => hexToLab(r.hex));
@@ -88,7 +89,10 @@ export const RESERVED = [
 ${RESERVED_DEF.map((r) => `  { role: '${r.role}', name: '${r.name}', hex: '${r.hex}' },`).join('\n')}
 ];
 
-export const PALETTE = [...BG, ...RESERVED.map((r) => r.hex)];
+import { STEEL } from './art/steel.js';
+
+export { STEEL };
+export const PALETTE = [...BG, ...RESERVED.map((r) => r.hex), ...STEEL];
 
 export const RGB = PALETTE.map((h) => [
   parseInt(h.slice(1, 3), 16),
@@ -274,6 +278,7 @@ const manifest = {
   inputs: { 'src/art/bg-layout.js': hText('src/art/bg-layout.js'), 'src/art/codec.js': hText('src/art/codec.js') },
   outputs: { 'src/palette-d4.js': hPalette, 'src/art/bg-plate.js': hPlate, 'src/art/bg-light.js': hLight },
 };
+if (prevManifest?.sprites) manifest.sprites = prevManifest.sprites;
 const hManifest = out('art/manifest.json', `${JSON.stringify(manifest, null, 2)}\n`);
 
 // ---------- 8. 色票與縮圖比較（art/raw，不提交） ----------
@@ -287,7 +292,7 @@ const hManifest = out('art/manifest.json', `${JSON.stringify(manifest, null, 2)}
   const put = (x, y, c) => { const i = (y * wTot + x) * 3; img[i] = c[0]; img[i + 1] = c[1]; img[i + 2] = c[2]; };
   PALETTE.forEach((h, k) => {
     const c = hexToRgb(h); const x0 = gap + (k % cols) * (sw + gap); const y0 = gap + Math.floor(k / cols) * (sw + gap);
-    const reserved = k >= bg.length;
+    const reserved = k >= bg.length && k < bg.length + RESERVED_DEF.length;
     for (let y = 0; y < sw; y += 1) for (let x = 0; x < sw; x += 1) {
       // 保留色的格子加白色外框，方便辨認
       const edge = reserved && (x < 2 || y < 2 || x >= sw - 2 || y >= sw - 2);

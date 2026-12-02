@@ -1,4 +1,4 @@
-﻿// 一鍵驗證：npm run verify
+// 一鍵驗證：npm run verify
 // 輸出 JSON（{pass, checks:[{id, pass, detail, ms}]}）到 stdout，並寫入 verify-result.json；結束碼反映結果。
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -9,6 +9,7 @@ import { Browser, Page } from './lib/cdp.mjs';
 import { validate } from './lib/validate.mjs';
 import { entriesFromTerms, loadLocalTerms, parseHashFile, scanRepo, scanText } from './lib/scan.mjs';
 import { previewCheck, runStatic } from './lib/a3-art.mjs';
+import { checkSprites } from './lib/d4-sprite-checks.mjs';
 import { runD4 } from './lib/d4-checks.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -1681,6 +1682,121 @@ await guard('P-1 no-dependencies', () => {
   const keys = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'].filter((k) => pkg[k] && Object.keys(pkg[k]).length);
   add('P-1 no-dependencies', keys.length === 0 && !existsSync(join(ROOT, 'node_modules')), keys.length ? `有依賴欄位：${keys.join('、')}` : 'package.json 無任何依賴，也沒有 node_modules');
 });
+
+await checkSprites({ guard, add, skip });
+
+await guard('A3-readme-disclosure', () => {
+  const lines = read('README.md').split(/\r?\n/);
+  const start = lines.findIndex((line) => /^##\s+AI 生成素材揭露\s*$/.test(line));
+  const following = lines.slice(start + 1);
+  const end = following.findIndex((line) => /^#{1,2}\s/.test(line));
+  const body = following.slice(0, end < 0 ? following.length : end).join('\n');
+  const required = ['ChatGPT', 'art/prompts/', '金屬環', '檢測照片', '機櫃'];
+  const missing = start < 0 ? ['AI 生成素材揭露'] : required.filter((term) => !body.includes(term));
+  add('A3-readme-disclosure', missing.length === 0, missing.length ? 'README 揭露缺少 ' + missing.join('、') : 'README 有 AI 素材揭露與提示詞位置');
+});
+
+const EXPECTED_CHECK_IDS = [
+  'A3-1 bg-plate',
+  'A3-10 codec-errors',
+  'A3-11 layout-bounds',
+  'A3-12 layout-refs',
+  'A3-readme-disclosure',
+  'A3-2 palette-d4',
+  'A3-3 dim-tables',
+  'A3-4 light-mask',
+  'A3-5 apply-lighting',
+  'A3-6 manifest',
+  'A3-6b source-hash',
+  'A3-7 preview-render',
+  'A3-8 png-tool',
+  'A3-9 serve-guard',
+  'D4-B2 annotation',
+  'D4-clock source',
+  'D4-data demo-timeline',
+  'D4-deterministic',
+  'D4-fit viewport',
+  'D4-flash wcag',
+  'D4-flicker registry',
+  'D4-geometry sprite-layout',
+  'D4-motion-light',
+  'D4-palette',
+  'D4-paths data-lines',
+  'D4-perf render-time',
+  'D4-photo-shapes',
+  'D4-ring-coverage',
+  'D4-cone-continuity',
+  'D4-rain',
+  'D4-seg speed-decode',
+  'D4-sprite-colors',
+  'D4-sprite-manifest',
+  'D4-sprite-rebuild',
+  'D4-state run',
+  'D4-state slow',
+  'D4-state stop',
+  'D4-turn-rate',
+  'D4-ui text-input-requests',
+  'D4-window-step',
+  'E-1 delta-clamp',
+  'E-2 reduced-motion',
+  'L1-1 events-schema',
+  'L1-10 config',
+  'L1-12 kiosk',
+  'L1-13 amber-role',
+  'L1-2 scoreboard',
+  'L1-3a tier-source',
+  'L1-3b scene-bare-digits',
+  'L1-4 deidentify',
+  'L1-4b local-names',
+  'L1-4c scanner-selftest',
+  'L1-4d workflow-guard',
+  'L1-5 viewport',
+  'L1-6 palette',
+  'L1-7 fonts',
+  'L1-7b no-external-requests',
+  'L1-8a static-deterministic',
+  'L1-8b kiosk-soak',
+  'L1-9 motion',
+  'L1-S15 numbers-audit',
+  'L1-S19 terms',
+  'P-1 no-dependencies',
+  'V-1 world-schema',
+  'V-2 honest-scripts',
+  'V-3 schedule-routine',
+  'V-4 floating-numbers-data',
+  'V-5 world-pure',
+  'V-6 causal-frame',
+  'V-A no-interaction',
+  'V-B visible-text',
+  'V-C floating-numbers-pixels',
+  'V-D beacon',
+  'V-D elements-strict',
+  'V-D wcag-flash',
+  'V-D2 flicker-design',
+  'V-E camera-scale',
+  'V-F e21-and-bubbles',
+  'V-G static-deterministic',
+  'V-H reduced-motion',
+  'V-I aria',
+  'V-J engineer-visible',
+  'V-J recovery-order',
+  'V-J verdict-headturn',
+  'V-J verdict-limit',
+  'V-K routine-bubbles',
+];
+if (!process.env.VERIFY_ONLY) {
+  await guard('verify-check-ids', () => {
+    const unexpected = checks.map((row) => row.id);
+    const missing = EXPECTED_CHECK_IDS.filter((id) => {
+      const i = unexpected.indexOf(id);
+      if (i < 0) return true;
+      unexpected.splice(i, 1);
+      return false;
+    });
+    const pass = !missing.length && !unexpected.length;
+    add('verify-check-ids', pass, pass ? '檢查清單與預期完全相符' : '缺少：' + missing.join('、') + '；多出：' + unexpected.join('、'));
+  });
+}
 
 const pass = checks.every((c) => c.pass);
 const result = { pass, ms: Math.round(performance.now() - started), checks };
