@@ -3,7 +3,8 @@ import { B1_CELLS, B2_GLASS, L, RAIN, TURN } from '../../src/d4/layout.js';
 import { drawPhoto, PHOTO_KINDS } from '../../src/d4/photos.js';
 import { createD4World, rnd } from '../../src/d4/state.js';
 import { RGB } from '../../src/palette-d4.js';
-import { W } from '../../src/art/bg-plate.js';
+import { W, getIndices } from '../../src/art/bg-plate.js';
+import { DIM, OFF } from '../../src/art/bg-light.js';
 
 const FPS = 12;
 const TAU = 2 * Math.PI;
@@ -353,6 +354,12 @@ export function checkAmbient(doc, numbers, render) {
   const dryWorld = createD4World({ doc: dry, numbers });
   const dryComp = createCompositor({ doc: dry, world: dryWorld });
   const windows = dryComp.info.windowPixels;
+  const base = getIndices();
+  const levels = [base, DIM, OFF];
+  const windowStates = windows.map(() => ({ level: 0, stable: 0, transitions: 0 }));
+  let missingDim;
+  const windowLevel = (pixels, frame) => levels.findIndex((table, level) =>
+    pixels.every((p) => frame[p] === (level === 0 ? table[p] : table[base[p]])));
   const machine = {
     x0: L.feeder.x0, y0: L.feeder.y0,
     x1: L.binNg.x1, y1: Math.max(L.binOk.y1, L.conveyor.y1, L.feeder.y1),
@@ -421,12 +428,26 @@ export function checkAmbient(doc, numbers, render) {
       let count = 0;
       windows.forEach((pixels, id) => {
         if (!pixels.some((p) => lastDry[p] !== clear[p])) return;
+        const record = windowStates[id];
+        const level = windowLevel(pixels, clear);
+        if (level === 0 || level === 2) {
+          if (record.level !== 1 || level === record.stable) missingDim ??= { t, id };
+          record.stable = level;
+          record.transitions++;
+        } else if (level !== 1 || record.level === 1) missingDim ??= { t, id };
+        record.level = level;
         changingWindows.add(id);
         count++;
       });
       if (count) changed++;
       if (count > 1) firstWindow ??= t;
       mostWindows = Math.max(count, mostWindows);
+    } else {
+      windows.forEach((pixels, id) => {
+        const level = windowLevel(pixels, clear);
+        if (level === 2 || level === -1) missingDim ??= { t, id };
+        windowStates[id].level = level;
+      });
     }
     lastDry = clear;
   }
@@ -446,7 +467,8 @@ export function checkAmbient(doc, numbers, render) {
   const invalid = [...colors].filter((color) => !allowed.has(color));
   return {
     flash: { pass: sky.delta < 0.1 && parts.delta < 0.1, detail: `60fps、縮半後 5×5 區塊最大亮度差：雨絲 ${peakText(sky)}、零件 ${peakText(parts)}，須小於 0.1` },
-    windows: { pass: windows.length > 0 && changingWindows.size === windows.length && mostWindows <= 1, detail: `連續 ${Math.max(windowFrames, weatherFrames) + 1} 格，${changed} 次變化（${changingWindows.size}/${windows.length} 個窗戶），最多同時 ${mostWindows} 格${firstWindow === undefined ? '' : `，首例 t=${firstWindow}`}` },
+    windows: { pass: windows.length > 0 && changingWindows.size === windows.length && mostWindows <= 1 && !missingDim &&
+      windowStates.every(({ transitions }) => transitions >= 2), detail: `連續 ${Math.max(windowFrames, weatherFrames) + 1} 格，${changed} 次變化（${changingWindows.size}/${windows.length} 個窗戶），最多同時 ${mostWindows} 格${firstWindow === undefined ? '' : `，首例 t=${firstWindow}`}；${missingDim ? `窗 ${missingDim.id} 於 t=${missingDim.t} 未依序經過 DIM` : '每次亮滅均經過 DIM'}` },
     rain: { pass: Number.isInteger(rainStreaks) && rainStreaks > 0 && Number.isInteger(rainStreaksMax) && rainStreaks <= rainStreaksMax &&
       rainStreaksMax <= streakLimit && Number.isInteger(rainLen) && rainLen > 0 && rainLen <= lengthLimit && mostRainPixels <= pixelLimit && colors.size > 0 && invalid.length === 0 &&
       configuredSpeed && speedSamples > 0 && maxAdvance <= advanceLimit,
