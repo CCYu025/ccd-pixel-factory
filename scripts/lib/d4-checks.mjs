@@ -7,10 +7,9 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { installD4 } from './d4-page.mjs';
-import { checkAnnotation, checkConeContinuity, checkPhotoShapes, checkRingCoverage, checkTurnRate, motionRenderer } from './d4-motion-checks.mjs';
+import { checkAnnotation, checkConeContinuity, checkRingCoverage, checkTurnRate, motionRenderer } from './d4-motion-checks.mjs';
 
-const RACK_RECTS = [[248, 293], [298, 342], [348, 393], [661, 705], [711, 755], [761, 805], [811, 855]]
-  .map(([x0, x1]) => [x0, 440, x1, 498]);
+import { checkPhotoShapes, dataTextFrames, RACK_RECTS, TEXT_RECTS, TEXT_TIMES } from './d4-text-check.mjs';
 
 function reservedRackPixel(frame, racks) {
   const reserved = __dv.PAL.slice(56, 64);
@@ -53,11 +52,34 @@ export async function runD4(ctx) {
     ['D4-turn-rate', () => checkTurnRate(doc, render)],
     ['D4-cone-continuity', () => checkConeContinuity(render)],
     ['D4-ring-coverage', () => checkRingCoverage(render)],
-    ['D4-photo-shapes', checkPhotoShapes],
     ['D4-B2 annotation', () => checkAnnotation(doc, render)],
   ]) await guard(id, () => { const result = check(); add(id, result.pass, result.detail); });
 
   let ambient;
+  await guard('D4-photo-shapes', () => open(Q, OPT, async (pg) => {
+    const runtime = await pg.eval(`(() => {
+      const palette = new Map(__dv.PAL.map((color, index) => [color, index]));
+      return ${JSON.stringify(TEXT_TIMES)}.flatMap((t) => {
+        __pf.renderAt(t);
+        const frame = __dv.grab();
+        return ${JSON.stringify(TEXT_RECTS)}.map(([x0, y0, x1, y1], i) => {
+          const w = x1 - x0;
+          const h = y1 - y0;
+          const indices = [];
+          for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+            indices.push(palette.get(__dv.col(frame, (y * 960 + x) * 4)) ?? 127);
+          }
+          return { w, h, indices, kind: i < 9 ? 'photo' : 'rack', annotation: i === 8, label: 't=' + t + ' 區域 ' + i };
+        });
+      });
+    })()`);
+    const root = new URL('../../', import.meta.url);
+    const manifest = json('art/manifest.json');
+    const data = checkPhotoShapes(dataTextFrames(), root, manifest);
+    const screen = checkPhotoShapes(runtime, root, manifest);
+    add('D4-photo-shapes', data.pass && screen.pass, '資料：' + data.detail + '；畫布：' + screen.detail);
+  }));
+
   await guard('D4-ambient', () => {
     const start = performance.now();
     const worker = new Worker(new URL('./d4-motion-checks.mjs', import.meta.url), {
