@@ -198,7 +198,9 @@ export function checkConeContinuity(render) {
     const top = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
     const bottom = [(c[0] + d[0]) / 2, (c[1] + d[1]) / 2];
     // 略過燈罩的亮邊，沿光錐中軸往下取樣至盤面上緣。
-    const start = Math.max(Math.ceil(top[1]), ring.cy + ring.ry + (id === 2 ? 3 : 1));
+    // 中央燈罩的底圖亮邊比橢圓下緣再低兩列。
+    const headEdge = ring.cy + ring.ry;
+    const start = Math.max(Math.ceil(top[1]), headEdge + (id === 2 ? 3 : 0));
     let previous;
     let pairs = 0;
     let maxDrop = 0;
