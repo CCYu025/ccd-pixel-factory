@@ -317,7 +317,6 @@ export function checkAmbient(doc, numbers, render) {
   const weatherFrames = Math.ceil(doc.cycle * fps);
   let last;
   let lastDry;
-  let lastMachine;
   let lastClearParts;
   let lastStopped;
   let mostWindows = 0;
@@ -327,7 +326,7 @@ export function checkAmbient(doc, numbers, render) {
   const changingWindows = new Set();
   for (let i = 0; i <= Math.max(windowFrames, weatherFrames); i++) {
     const t = i / fps;
-    const clear = dryComp.render(t).indices;
+    const clear = dryComp.render(t, { omitActors: true }).indices;
     if (i <= weatherFrames) {
       const frame = render(t).indices;
       let rainPixels = 0;
@@ -353,15 +352,13 @@ export function checkAmbient(doc, numbers, render) {
       }
       priorTop.set(tops);
       priorBottom.set(bottoms);
-      const machineFrame = dryComp.render(t, { omitActors: true }).indices;
       const clearParts = dryComp.render(t, { omitParts: true, omitActors: true }).indices;
       const stopped = dryWorld.at(t).state === 'stop';
       if (last) {
         skyMeter.sample(last, frame, lastDry, clear, t);
         // 停機切換前後以同一底色比較零件，排除一次性的光源變化。
-        machineMeter.sample(lastMachine, machineFrame, lastClearParts, clearParts, t, stopped !== lastStopped);
+        machineMeter.sample(lastDry, clear, lastClearParts, clearParts, t, stopped !== lastStopped);
       }
-      lastMachine = machineFrame;
       lastClearParts = clearParts;
       lastStopped = stopped;
       last = frame;
