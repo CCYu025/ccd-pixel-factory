@@ -198,11 +198,44 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
     const [actor] = actorsAt(1.5, small);
     assert.deepEqual(Object.keys(actor).sort(), ['facing', 'floor', 'frame', 'id', 'pose', 'x', 'y']);
     assert.deepEqual(actorsAt(1.5, small), actorsAt(1.5, small));
-    assert.throws(() => actorsAt(0, { actors: { ...small.actors, script: [{ actor: 'demo', action: 'missing' }] } }), /未知人物動作/);
-    assert.throws(() => actorsAt(0, { actors: { ...small.actors, script: [{ actor: 'missing', action: 'idle' }] } }), /未知人物/);
-    assert.doesNotMatch(read('src/d4/actors.js').toString(), /\b(?:Math\s*\.\s*random|Date|performance)\b/);
-    createD4World({ doc, numbers: json('data/numbers.json') });
-    add('D4-actor-interface', true, '回傳欄位完整，決定性相符，未知動作與人物會報錯');
+    const numbers = json('data/numbers.json');
+    const load = (doc) => createD4World({ doc, numbers });
+    load(doc);
+    const cases = [
+      [(d) => { d.script[0].actor = 'missing'; }, /Unknown actor/],
+      [(d) => { d.script[0].action = 'missing'; }, /Unknown action/],
+      [(d) => { d.definitions.eng.floor = 'B9'; }, /Unknown floor/],
+      [(d) => { d.definitions.eng.atlas = 'missing'; }, /Unknown atlas/],
+      [(d) => { d.definitions.eng.idle.frames = [4, 99]; }, /Invalid frames/],
+      [(d) => { d.definitions.eng.idle.period = 0; }, /Invalid period/],
+      [(d) => { d.script.push({ ...d.script[0] }); }, /Duplicate t0/],
+      ...[NaN, Infinity, '0', null].map((value) => [
+        (d) => { d.script[0].t0 = value; }, /Invalid t0/,
+      ]),
+      ...[0, -1, 1.59, 2.41, NaN, Infinity, '2', null].map((value) => [
+        (d) => { d.script[0].params.period = value; }, /Invalid period/,
+      ]),
+      ...[99, -1, 0.5, '4'].map((value) => [
+        (d) => { d.script[0].params.frames = [4, value]; }, /Invalid frames/,
+      ]),
+      ...[null, '45', [4]].map((value) => [
+        (d) => { d.script[0].params.frames = value; }, /Invalid frames/,
+      ]),
+    ];
+    for (const [mutate, error] of cases) {
+      const invalid = structuredClone(doc);
+      mutate(invalid.actors);
+      assert.throws(() => load(invalid), error);
+    }
+    for (const t of [NaN, Infinity, -Infinity, '0', null, undefined]) {
+      assert.throws(() => actorsAt(t, small), /Invalid actor time/);
+    }
+    const nondeterminism = /\b(?:Math\s*(?:\.\s*random\b|\[\s*(['"])random\1\s*\])|globalThis\s*\.\s*Math\b|Date\b|performance\b)/;
+    for (const path of ['src/d4/actors.js', 'src/d4/actor-sprites.js']) {
+      assert.doesNotMatch(read(path).toString(), nondeterminism);
+    }
+    add('D4-actor-interface', true, 'Actor API and invalid world scripts checked');
+
   });
 
   await guard('D4-actor-brightest', () => {
