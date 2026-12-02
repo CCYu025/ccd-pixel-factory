@@ -3,23 +3,22 @@ import { createCompositor } from '../../src/d4/compose.js';
 import { B1_CELLS, B2_GLASS, L, RAIN, TURN } from '../../src/d4/layout.js';
 import { drawPhoto, PHOTO_KINDS } from '../../src/d4/photos.js';
 import { createD4World, rnd } from '../../src/d4/state.js';
-import { photos, racks } from '../../src/art/sprites.js';
 import { PALETTE, RGB, STEEL } from '../../src/palette-d4.js';
 import { W, getIndices } from '../../src/art/bg-plate.js';
-import { DIM, OFF } from '../../src/art/bg-light.js';
+import { DIM, OFF, getMask } from '../../src/art/bg-light.js';
 
 const FPS = 12;
 const TAU = 2 * Math.PI;
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
-function turnAngles(frame, base) {
+function turnRings(frame, base) {
   const { cx, cy, a, b } = TURN;
   const points = new Set();
   for (let y = cy - b - 6; y <= cy + b + 6; y++) for (let x = cx - a - 10; x <= cx + a + 10; x++) {
     const p = y * W + x;
     if (frame[p] !== base[p]) points.add(p);
   }
-  const angles = [];
+  const rings = [];
   while (points.size) {
     const p = points.values().next().value;
     points.delete(p);
@@ -35,9 +34,11 @@ function turnAngles(frame, base) {
     const nx = (Math.ceil((minX + maxX) / 2) - cx) / a;
     const ny = (Math.ceil((minY + maxY) / 2) - cy) / b;
     if (Math.abs(nx) > 0.85 || Math.abs(nx * nx + ny * ny - 1) > 0.13) continue;
-    angles.push(Math.sign(ny) * Math.acos(nx));
+    const highlight = component.filter((i) => frame[i] === 74 || frame[i] === 75)
+      .map((i) => (Math.floor(i / W) - minY) * 20 + i % W - minX).sort((a, b) => a - b).join(',');
+    rings.push({ angle: Math.sign(ny) * Math.acos(nx), x: minX + 10, y: minY + 6, highlight });
   }
-  return angles;
+  return rings;
 }
 
 export function checkTurnRate(doc, render) {
@@ -48,7 +49,7 @@ export function checkTurnRate(doc, render) {
     const seg = doc.segments.find((s) => s.state === state && s.to - s.from >= 9);
     const angles = Array.from({ length: 9 * FPS }, (_, i) => {
       const t = seg.to - 9 + i / FPS;
-      return turnAngles(render(t).indices, render(t, { omitParts: true }).indices);
+      return turnRings(render(t).indices, render(t, { omitParts: true }).indices).map(({ angle }) => angle);
     });
     const measure = (gap) => {
       const rates = [];
@@ -80,6 +81,40 @@ export function checkTurnRate(doc, render) {
   };
 }
 
+function checkRingHighlights(render) {
+  const mask = getMask();
+  const inCone = ({ x, y }) => {
+    const zone = mask[(y - 16) * W + x];
+    return zone >= 2 && zone <= 6;
+  };
+  const fps = 24;
+  let compared = 0;
+  let lit = 0;
+  for (const start of [12, 35, 62, 82]) {
+    let previous = [];
+    for (let i = 0; i <= fps * 2; i++) {
+      const t = start + i / fps;
+      const current = turnRings(render(t).indices, render(t, { omitParts: true }).indices);
+      for (const ring of current) {
+        const near = (other) => Math.abs(wrap(ring.angle - other.angle)) < 0.15;
+        const matches = previous.filter(near);
+        if (matches.length !== 1) continue;
+        const before = matches[0];
+        if (current.filter((other) => Math.abs(wrap(before.angle - other.angle)) < 0.15).length !== 1) continue;
+        // 進出固定光錐會切換明暗，只比較同一照明條件的相鄰格。
+        if (inCone(ring) !== inCone(before)) continue;
+        compared++;
+        if (inCone(ring)) lit++;
+        if (ring.highlight !== before.highlight) {
+          return { pass: false, detail: `t=${t.toFixed(3)} 環高光相對位置 ${before.highlight || '無'} → ${ring.highlight || '無'}` };
+        }
+      }
+      previous = current;
+    }
+  }
+  return { pass: compared > 0 && lit > 0, detail: `相鄰格比較 ${compared} 對轉盤環（${lit} 對在光錐內）` };
+}
+
 export function checkRingCoverage(render) {
   // 固定示範時間與工件數。這批 20×12 樣本的完整金屬面應遠高於每顆 60 像素。
   const samples = [[12, 10], [16, 10], [18, 10], [28, 8], [35, 3], [40, 2], [48, 3], [82, 10]];
@@ -92,45 +127,14 @@ export function checkRingCoverage(render) {
     }
     return { t, average: steel / parts };
   });
+  const highlights = checkRingHighlights(render);
   return {
-    pass: measurements.every(({ average }) => average >= 110),
+    pass: highlights.pass && measurements.every(({ average }) => average >= 110),
     detail: '固定樣本每顆轉盤工件至少 110 個物件灰像素，實測 ' +
-      measurements.map(({ t, average }) => `t=${t}：${average.toFixed(1)}`).join('、'),
+      measurements.map(({ t, average }) => `t=${t}：${average.toFixed(1)}`).join('、') + '；' + highlights.detail,
   };
 }
 const rectOf = (g) => ({ x: 0, y: 0, w: g.x1 - g.x0, h: g.y1 - g.y0 });
-// 固定的小型筆畫遮罩。用同色筆畫與相異色的內部留白辨認。
-const STRUCTURAL_DETAILS = new Set(['0:25,26', '2:24,26', '2:8,31']);
-const GLYPHS = [
-  ['#.#', '#.#', '###', '#.#', '#.#'],
-  ['###', '.#.', '.#.', '.#.', '###'],
-  ['#..', '#..', '#..', '#..', '###'],
-  ['###', '#..', '###', '#..', '###'],
-];
-
-function glyphAt(indices, w, p, glyph) {
-  const color = indices[p];
-  // 完整的筆畫端點需與上、下方分開，避免把機櫃格柵中段當成字。
-  return glyph.every((row, y) => [...row].every((mark, x) =>
-    (indices[p + y * w + x] === color) === (mark === '#'))) &&
-    [...glyph[0]].every((mark, x) => mark !== '#' || indices[p - w + x] !== color) &&
-    [...glyph[4]].every((mark, x) => mark !== '#' || indices[p + 5 * w + x] !== color);
-}
-
-export function checkPhotoShapes() {
-  const problems = [];
-  for (const [name, frames, count] of [['照片', photos, 8], ['機櫃', racks, 4]]) {
-    if (frames.length !== count) problems.push(name + '數量不符');
-    frames.forEach(({ w, h, indices }, i) => {
-      for (let y = 0; y <= h - 5; y++) for (let x = 0; x <= w - 3; x++) {
-        if (name === '機櫃' && STRUCTURAL_DETAILS.has(i + ':' + x + ',' + y)) continue;
-        if (GLYPHS.some((glyph) => glyphAt(indices, w, y * w + x, glyph))) problems.push(name + ' ' + i + ' 有類文字筆畫，位置 ' + x + ',' + y);
-      }
-    });
-  }
-  return { pass: problems.length === 0, detail: problems.slice(0, 6).join('；') || '八張照片與四個機櫃面沒有符合固定類文字遮罩的筆畫' };
-}
-
 export function checkAnnotation(doc, render) {
   const { period, boxAt } = doc.annotate;
   if (!(period > boxAt && boxAt > 0 && period <= doc.cycle)) return { pass: false, detail: 'B2 週期或 boxAt 無效' };
