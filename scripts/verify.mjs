@@ -1,5 +1,5 @@
 ﻿// 一鍵驗證：npm run verify
-// 輸出 JSON（{pass, checks:[{id, pass, detail}]}）到 stdout，並寫入 verify-result.json；結束碼反映結果。
+// 輸出 JSON（{pass, checks:[{id, pass, detail, ms}]}）到 stdout，並寫入 verify-result.json；結束碼反映結果。
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -16,14 +16,18 @@ const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
 const json = (rel) => JSON.parse(read(rel));
 
 const checks = [];
-const add = (id, pass, detail) => checks.push({ id, pass: !!pass, detail });
+const started = performance.now();
+let active = null;
+const add = (id, pass, detail) => checks.push({
+  id, pass: !!pass, detail, ms: Math.round(performance.now() - (active?.start ?? started)),
+});
 // 總 watchdog：300 秒仍未結束就印出失敗結果並結束（只關自己啟動的瀏覽器），不讓 verify 無限等待
 const WATCHDOG_MS = 300000;
 let watchdogBrowser = null;
 setTimeout(() => {
   const lastId = checks.length ? checks[checks.length - 1].id : '（尚無完成的檢查）';
-  add('watchdog', false, `verify 超過 ${WATCHDOG_MS / 1000} 秒仍未結束，視為卡住並中止；最後一個完成的檢查：${lastId}`);
-  const result = { pass: false, checks };
+  add('watchdog', false, `verify 超過 ${WATCHDOG_MS / 1000} 秒仍未結束，視為卡住並中止；進行中的檢查：${active?.id ?? '無'}；上一條輸出：${lastId}`);
+  const result = { pass: false, ms: Math.round(performance.now() - started), checks };
   try { writeFileSync(join(ROOT, 'verify-result.json'), JSON.stringify(result, null, 2)); } catch { /* ignore */ }
   console.log(JSON.stringify(result, null, 2));
   try { watchdogBrowser?.kill(); } catch { /* ignore */ }
@@ -33,7 +37,22 @@ setTimeout(() => {
 const ONLY = process.env.VERIFY_ONLY ? new RegExp(process.env.VERIFY_ONLY) : null;
 async function guard(id, fn) {
   if (ONLY && !ONLY.test(id)) return;
-  try { await fn(); } catch (err) { add(id, false, `例外：${err.message}`); }
+  const first = checks.length;
+  const parent = active;
+  active = { id, start: performance.now() };
+  try {
+    await fn();
+  } catch (err) {
+    add(id, false, `例外：${err.message}`);
+  } finally {
+    const ms = Math.round(performance.now() - active.start);
+    for (const check of checks.slice(first)) {
+      if (check.group) continue;
+      check.ms = ms;
+      if (check.id !== id) check.group = id;
+    }
+    active = parent;
+  }
 }
 
 // ---------- 靜態伺服器 ----------
@@ -1654,7 +1673,7 @@ await guard('P-1 no-dependencies', () => {
 });
 
 const pass = checks.every((c) => c.pass);
-const result = { pass, checks };
+const result = { pass, ms: Math.round(performance.now() - started), checks };
 writeFileSync(join(ROOT, 'verify-result.json'), JSON.stringify(result, null, 2));
 console.log(JSON.stringify(result, null, 2));
 process.exit(pass ? 0 : 1);

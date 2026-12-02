@@ -490,22 +490,36 @@ export async function runD4(ctx) {
     const res = await open(Q, OPT, async (pg) => Promise.race([new Promise((_, rej) => setTimeout(() => rej(new Error('D4 光敏量測逾時（200 秒）')), 200000)), pg.eval(`(() => {
       const PALc = ${JSON.stringify(PALI)};
       const lin = (c) => { const s = c / 255; return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); };
-      const LUT = new Int8Array(1 << 24).fill(-1); PALc.forEach((v, i) => { LUT[v] = i; });
+      // Canvas RGBA is read as packed pixels. Keep the RGB lookup in that byte order.
+      const littleEndian = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+      const LUT = new Int8Array(1 << 24).fill(-1);
+      PALc.forEach((v, i) => {
+        const r = (v >> 16) & 255, g = (v >> 8) & 255, b = v & 255;
+        LUT[littleEndian ? (b << 16) | (g << 8) | r : v] = i;
+      });
       const Rl = PALc.map((v) => lin((v >> 16) & 255)); const Gl = PALc.map((v) => lin((v >> 8) & 255)); const Bl = PALc.map((v) => lin(v & 255));
       const Yl = PALc.map((v, i) => 0.2126 * Rl[i] + 0.7152 * Gl[i] + 0.0722 * Bl[i]);
       const mk = (${DET_SRC}); const compact = (${COMPACT_SRC}); const np = { count: 0, first: null };
       const n = ${GW * GH}; const det = mk(n, 0.1, 20);
-      const sY = new Float64Array(n); const sR = new Float64Array(n); const sG = new Float64Array(n); const sB = new Float64Array(n);
       const cg = document.getElementById('c').getContext('2d'); const BS = ${BW * 2}; const AREA = BS * BS;
       for (let i = 0; i < ${N}; i++) {
-        __pf.renderAt(i / ${FPS_W}); const d = cg.getImageData(0, 0, 960, 540).data;
-        sY.fill(0); sR.fill(0); sG.fill(0); sB.fill(0);
-        for (let y = 0; y < 540; y++) { const by = ((y / BS) | 0) * ${GW}; for (let x = 0; x < 960; x++) {
-          const q = (y * 960 + x) * 4; let k = LUT[(d[q] << 16) | (d[q + 1] << 8) | d[q + 2]];
-          if (k < 0) { np.count += 1; if (!np.first) np.first = [i, x, y]; k = 0; }
-          const b = by + ((x / BS) | 0); sY[b] += Yl[k]; sR[b] += Rl[k]; sG[b] += Gl[k]; sB[b] += Bl[k];
-        } }
-        for (let b = 0; b < n; b++) det.step(i, b, sY[b] / AREA, sR[b] / AREA, sG[b] / AREA, sB[b] / AREA);
+        __pf.renderAt(i / ${FPS_W});
+        const rgba = cg.getImageData(0, 0, 960, 540).data;
+        const pixels = new Uint32Array(rgba.buffer, rgba.byteOffset, rgba.length / 4);
+        for (let by = 0; by < ${GH}; by++) for (let bx = 0; bx < ${GW}; bx++) {
+          const x0 = bx * BS; const y0 = by * BS;
+          let sumY = 0, sumR = 0, sumG = 0, sumB = 0;
+          for (let dy = 0; dy < BS; dy++) {
+            const start = (y0 + dy) * 960 + x0;
+            for (let dx = 0; dx < BS; dx++) {
+              const pixel = pixels[start + dx];
+              let k = LUT[littleEndian ? pixel & 0xffffff : pixel >>> 8];
+              if (k < 0) { np.count++; np.first ??= [i, x0 + dx, y0 + dy]; k = 0; }
+              sumY += Yl[k]; sumR += Rl[k]; sumG += Gl[k]; sumB += Bl[k];
+            }
+          }
+          det.step(i, by * ${GW} + bx, sumY / AREA, sumR / AREA, sumG / AREA, sumB / AREA);
+        }
       }
       const cp = compact(det, ${COMPACT_LIMIT});
       return { ev: { g: cp.g, r: cp.r }, overflow: cp.overflow, nonPal: np };
