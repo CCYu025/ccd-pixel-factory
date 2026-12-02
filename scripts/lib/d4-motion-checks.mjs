@@ -277,6 +277,12 @@ export function checkAnnotation(doc, render) {
     }
     const start = cycle * period;
     const offsets = new Set([0, boxAt, ...Array.from({ length: Math.ceil(period * FPS) }, (_, i) => i / FPS)]);
+    const edgeFrames = 6;
+    for (let i = -edgeFrames; i <= edgeFrames; i++) {
+      const offset = boxAt + i / 60;
+      if (offset >= 0 && offset < period) offsets.add(offset);
+    }
+    for (let i = 1; i <= edgeFrames; i++) if (period - i / 60 > 0) offsets.add(period - i / 60);
     for (const offset of offsets) {
       const t = start + offset;
       const frame = render(t).indices;
@@ -289,7 +295,7 @@ export function checkAnnotation(doc, render) {
       }
     }
   }
-  return { pass: !firstBad && changes === Math.ceil(doc.cycle / period) - 1, detail: firstBad ?? `${frames} 格，依週期換圖 ${changes} 次，boxAt 後出現色 52 的完整可見黃框` };
+  return { pass: !firstBad && changes === Math.ceil(doc.cycle / period) - 1, detail: firstBad ?? `${frames} 格，依週期換圖 ${changes} 次，boxAt 前後與週期尾端加密至 60fps，黃框依時序完整出現` };
 }
 
 export function motionRenderer(doc, numbers) {
