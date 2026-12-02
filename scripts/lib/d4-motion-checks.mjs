@@ -1,3 +1,4 @@
+import { parentPort, workerData } from 'node:worker_threads';
 import { createCompositor } from '../../src/d4/compose.js';
 import { B1_CELLS, B2_GLASS, L, RAIN, TURN } from '../../src/d4/layout.js';
 import { drawPhoto, PHOTO_KINDS } from '../../src/d4/photos.js';
@@ -475,4 +476,9 @@ export function checkAmbient(doc, numbers, render) {
       configuredSpeed && speedSamples > 0 && maxAdvance <= advanceLimit,
       detail: `雨絲 ${rainStreaks} 條（設定上限 ${rainStreaksMax}、規格上限 ${streakLimit}），長度 ${rainLen}/${lengthLimit}，單格雨絲像素最多 ${mostRainPixels}/${pixelLimit}，實際色位 ${[...colors].sort((a, b) => a - b).join('、')}，未允許色位 ${invalid.join('、') || '無'}；白名單為天空既有允許色中符合 OKLab L ≤ 0.50 的底色向上選 ΔL 0.03–0.12、色相最接近且 L ≤ 0.52 的輸出；雨速設定 ${speeds.join('–')}，上限 ${speedLimit} px/s；${speedSamples} 組相鄰格中完整雨絲的最大下移距離 ${maxAdvance}/${advanceLimit} px` },
   };
+}
+
+if (workerData?.d4Ambient) {
+  const { doc, numbers } = workerData.d4Ambient;
+  parentPort.postMessage(checkAmbient(doc, numbers, motionRenderer(doc, numbers)));
 }

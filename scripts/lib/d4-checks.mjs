@@ -2,11 +2,12 @@
 // 光敏沿用 V-D wcag-flash 的演算法與門檻（不放寬）：把 960×540 輸出以 10×10 區塊平均（等同先 2×2 平均縮成 480×270、再取 5×5 區塊），
 // 區塊格數、面積門檻（3600 像素，以 480×270 計）、1 秒內超過 3 次閃爍的判定都與 V-D 相同。
 import { createHash } from 'node:crypto';
+import { Worker } from 'node:worker_threads';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { installD4 } from './d4-page.mjs';
-import { checkAmbient, checkAnnotation, checkPhotoShapes, checkTurnRate, motionRenderer } from './d4-motion-checks.mjs';
+import { checkAnnotation, checkPhotoShapes, checkTurnRate, motionRenderer } from './d4-motion-checks.mjs';
 
 export async function runD4(ctx) {
   const { ROOT, add, guard, withPage, json, numbers, SEG_INV, flash, allRequests, allFailed, origin, serveHits } = ctx;
@@ -41,13 +42,18 @@ export async function runD4(ctx) {
     ['D4-B2 annotation', () => checkAnnotation(doc, render)],
   ]) await guard(id, () => { const result = check(); add(id, result.pass, result.detail); });
 
+  let ambient;
   await guard('D4-ambient', () => {
-    const result = checkAmbient(doc, numbers, render);
-    for (const [id, check] of [
-      ['D4-motion-light', result.flash],
-      ['D4-rain', result.rain],
-      ['D4-window-step', result.windows],
-    ]) add(id, check.pass, check.detail);
+    const start = performance.now();
+    const worker = new Worker(new URL('./d4-motion-checks.mjs', import.meta.url), {
+      workerData: { d4Ambient: { doc, numbers } },
+    });
+    ambient = new Promise((resolve) => {
+      const complete = (data) => resolve({ ...data, ms: Math.round(performance.now() - start) });
+      worker.once('message', (result) => complete({ result }));
+      worker.once('error', (error) => complete({ error }));
+      worker.once('exit', (code) => complete({ error: new Error(`環境掃描執行緒未回傳結果（結束碼 ${code}）`) }));
+    });
   });
 
   // ---------- D4-data：示範時間軸資料 ----------
@@ -278,14 +284,14 @@ export async function runD4(ctx) {
       const h = (t, r) => { __pf.renderAt(t); return __dv.fnv(__dv.grab(), r.x0, r.y0, r.x1, r.y1); };
       o.same = {}; for (const [n, r] of Object.entries({ turn, belt, feeder, bins, arm })) o.same[n] = [h(T, r), h(T + 1 / 60, r), h(T + 1 / 12, r), h(T2, r)].every((x, i, a) => x === a[0]);
       // 光錐區域 = OFF（排除轉盤範圍內會有零件精靈的像素）
-      __pf.renderAt(T); const d = __dv.grab(); const conePixels = []; let cone = 0; let coneOk = 0; let coneSkip = 0;
+      __pf.renderAt(T); const d = __dv.grab(); let cone = 0; let coneOk = 0; let coneSkip = 0;
       for (let i = 1; i <= 5; i++) { const id = __dv.zid['1F-cone' + i];
         for (let p = 0; p < 960 * 540; p++) { if (__dv.mask[p] !== id) continue; const x = p % 960; const y = (p / 960) | 0;
           if (__dv.inRect(x, y, turn) || __dv.inRect(x, y, belt) || __dv.inRect(x, y, feeder)) { coneSkip++; continue; }
-          conePixels.push(p); cone++; if (__dv.col(d, p * 4) === __dv.PAL[__dv.lt.OFF[__dv.base[p]]]) coneOk++; } }
+          cone++; if (__dv.col(d, p * 4) === __dv.PAL[__dv.lt.OFF[__dv.base[p]]]) coneOk++; } }
       // 燈條 dim：1F 燈條區域的像素與 DIM 對應色相同（排除精靈）
-      const nid = __dv.zid['1F-neon']; const neonPixels = []; let nn = 0; let nok = 0;
-      for (let p = 0; p < 960 * 540; p++) { if (__dv.mask[p] !== nid) continue; const x = p % 960; const y = (p / 960) | 0; if (__dv.inRect(x, y, turn) || __dv.inRect(x, y, belt) || __dv.inRect(x, y, feeder) || __dv.inRect(x, y, bins) || __dv.inRect(x, y, arm) || x > 878 || y < 118) continue; neonPixels.push(p); nn++; if (__dv.col(d, p * 4) === __dv.PAL[__dv.lt.DIM[__dv.base[p]]]) nok++; }
+      const nid = __dv.zid['1F-neon']; let nn = 0; let nok = 0;
+      for (let p = 0; p < 960 * 540; p++) { if (__dv.mask[p] !== nid) continue; const x = p % 960; const y = (p / 960) | 0; if (__dv.inRect(x, y, turn) || __dv.inRect(x, y, belt) || __dv.inRect(x, y, feeder) || __dv.inRect(x, y, bins) || __dv.inRect(x, y, arm) || x > 878 || y < 118) continue; nn++; if (__dv.col(d, p * 4) === __dv.PAL[__dv.lt.DIM[__dv.base[p]]]) nok++; }
       const stop = __pf.doc.segments.find((s) => s.state === 'stop');
       const screen = [];
       const pixels = new Set();
@@ -542,6 +548,16 @@ export async function runD4(ctx) {
     if (a.r.bad) probs.push(`紅色閃爍：合併面積 ${a.r.worst} 像素 > ${AREA_PX}`);
     const sec = Math.round((Date.now() - t0) / 1000);
     add('D4-flash wcag', probs.length === 0, probs.length ? probs.join('；') : `一個完整示範循環 ${doc.cycle} 秒（${N} 格，60fps）：960×540 輸出以 10×10 區塊平均（等同先 2×2 平均縮成 480×270、再取 5×5 區塊）共 ${GW}×${GH} 格，沿用 V-D 演算法與門檻（1 秒內超過 3 次閃爍且合併面積 >${AREA_PX} 像素，以 480×270 計）：一般閃爍最大面積 ${a.g.worst} 像素（${a.g.hot} 個區塊曾超過 3 次／秒）、紅色 ${a.r.worst} 像素；非調色盤像素 0；耗時 ${sec} 秒；自測 ${WCAG_CASES.length} 例結果正確`);
+  });
+
+  if (ambient) await guard('D4-ambient', async () => {
+    const { result, error, ms } = await ambient;
+    if (error) { add('D4-ambient', false, error.message, ms); return; }
+    for (const [id, check] of [
+      ['D4-motion-light', result.flash],
+      ['D4-rain', result.rain],
+      ['D4-window-step', result.windows],
+    ]) add(id, check.pass, check.detail, ms);
   });
 
   // ---------- D4-ui 無文字、無操作、無外部請求、只有一行標題 ----------

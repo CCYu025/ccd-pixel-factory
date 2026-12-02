@@ -18,8 +18,8 @@ const json = (rel) => JSON.parse(read(rel));
 const checks = [];
 const started = performance.now();
 let active = null;
-const add = (id, pass, detail) => checks.push({
-  id, pass: !!pass, detail, ms: Math.round(performance.now() - (active?.start ?? started)),
+const add = (id, pass, detail, ms) => checks.push({
+  id, pass: !!pass, detail, ms: ms ?? (active ? undefined : Math.round(performance.now() - started)),
 });
 // 總 watchdog：300 秒仍未結束就印出失敗結果並結束（只關自己啟動的瀏覽器），不讓 verify 無限等待
 const WATCHDOG_MS = 300000;
@@ -48,7 +48,7 @@ async function guard(id, fn) {
     const ms = Math.round(performance.now() - active.start);
     for (const check of checks.slice(first)) {
       if (check.group) continue;
-      check.ms = ms;
+      check.ms ??= ms;
       if (check.id !== id) check.group = id;
     }
     active = parent;
