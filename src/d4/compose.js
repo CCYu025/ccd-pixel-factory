@@ -6,6 +6,8 @@ import { BG, PALETTE, RGB, ROLE, STEEL } from '../palette-d4.js';
 import { W, H, getIndices } from '../art/bg-plate.js';
 import { DIM, OFF, applyLighting, getMask, ZONES } from '../art/bg-light.js';
 import { rings, smallRings, stackedRings, racks, TRANSPARENT } from '../art/sprites.js';
+import { actorsAt } from './actors.js';
+import { actorFrames, drawActor } from './actor-sprites.js';
 import { SEG } from '../pixel.js';
 import { rnd } from './state.js';
 import { drawPhoto, boxOf, PHOTO_KINDS } from './photos.js';
@@ -55,7 +57,7 @@ const LIGHTEN = BG.map((_, i) => {
 });
 
 // 保留原素材的輪廓與紋理，將雜色收斂成物件灰。燈下只提高亮面的色階。
-const steelStart = PALETTE.length - STEEL.length;
+const steelStart = PALETTE.indexOf(STEEL[0]);
 const ringColors = PALETTE.map((hex) => {
   const lightness = toLab(hex)[0];
   const shade = Math.min(5, Math.max(0, Math.floor((lightness - 0.28) * 12)));
@@ -130,7 +132,7 @@ const exists = (j) => { const u = (((j * 0.6180339887498949) % 1) + 1) % 1; retu
   })();
 
   // ---------- 一幀 ----------
-  function render(t, { omitParts = false } = {}) {
+  function render(t, { omitParts = false, omitActors = false } = {}) {
     const S = world.at(t);
     const st = S.state; const m = S.m;
     const buf = lit(st).slice();
@@ -343,6 +345,12 @@ const exists = (j) => { const u = (((j * 0.6180339887498949) % 1) + 1) % 1; retu
       fill(c.x0, c.y0, c.x1 - c.x0, 2, 32); fill(c.x0, c.y1 - 2, c.x1 - c.x0, 2, 32); fill(c.x0, c.y0, 2, c.y1 - c.y0, 32); fill(c.x1 - 2, c.y0, 2, c.y1 - c.y0, 32);
       fill(c.x0 + 2, c.y0 + 2, c.x1 - c.x0 - 4, 1, 36); fill(c.x0 + 10, c.y0 + 3, c.x1 - c.x0 - 20, 1, 53);
       fill(c.x0 + 2, c.y1 - 3, c.x1 - c.x0 - 4, 1, 36);
+    }
+
+    // 人物在設備前景，速度表在人物前景。
+    if (!omitActors) for (const actor of actorsAt(t, doc)) {
+      const frame = actorFrames[doc.actors.definitions[actor.id].atlas][actor.floor][actor.frame];
+      drawActor(set, actor, frame);
     }
 
     // 8 七段速度表：亮 segOn、暗 segOff；停機時整組熄滅（全部 segOff）

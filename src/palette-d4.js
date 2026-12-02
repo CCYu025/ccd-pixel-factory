@@ -72,9 +72,10 @@ export const RESERVED = [
 ];
 
 import { STEEL } from './art/steel.js';
+import { ACTOR_COLORS } from './art/actor-colors.js';
 
-export { STEEL };
-export const PALETTE = [...BG, ...RESERVED.map((r) => r.hex), ...STEEL];
+export { STEEL, ACTOR_COLORS };
+export const PALETTE = [...BG, ...RESERVED.map((r) => r.hex), ...STEEL, ...ACTOR_COLORS];
 
 export const RGB = PALETTE.map((h) => [
   parseInt(h.slice(1, 3), 16),

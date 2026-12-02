@@ -203,7 +203,7 @@ export function checkConeContinuity(render) {
 
 function measureConeContinuity(render, t, state) {
   const limit = 0.15;
-  const steelStart = PALETTE.length - STEEL.length;
+  const steelStart = PALETTE.indexOf(STEEL[0]);
   const { indices, info } = render(t);
   const plate = L.turntable;
   const results = L.cameras.map(({ id, ring, cone: [a, b, c, d] }) => {
