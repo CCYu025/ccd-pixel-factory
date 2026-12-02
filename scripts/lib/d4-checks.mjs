@@ -7,7 +7,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { installD4 } from './d4-page.mjs';
-import { checkAnnotation, checkPhotoShapes, checkTurnRate, motionRenderer } from './d4-motion-checks.mjs';
+import { checkAnnotation, checkPhotoShapes, checkRingCoverage, checkTurnRate, motionRenderer } from './d4-motion-checks.mjs';
 
 export async function runD4(ctx) {
   const { ROOT, add, guard, selected, withPage, withIsolatedPage, json, numbers, SEG_INV, flash, allRequests, allFailed, origin, serveHits } = ctx;
@@ -38,6 +38,7 @@ export async function runD4(ctx) {
   const render = motionRenderer(doc, numbers);
   for (const [id, check] of [
     ['D4-turn-rate', () => checkTurnRate(doc, render)],
+    ['D4-ring-coverage', () => checkRingCoverage(render)],
     ['D4-photo-shapes', checkPhotoShapes],
     ['D4-B2 annotation', () => checkAnnotation(doc, render)],
   ]) await guard(id, () => { const result = check(); add(id, result.pass, result.detail); });
@@ -459,7 +460,18 @@ export async function runD4(ctx) {
     const r = await pg.eval(`(() => {
       const L = __dv.ly.L; const o = {};
       const turn = { x0: L.turntable.cx - L.turntable.rx, x1: L.turntable.cx + L.turntable.rx + 1, y0: L.turntable.cy - L.turntable.ry - 16, y1: L.turntable.cy + L.turntable.ry + 6 };
-      const avg = (t0, st) => { let s = 0; const n = 108; for (let k = 0; k < n; k++) s += __dv.diffCount(t0 + k / 12, st, turn); return s / n; };
+      const steel = new Set(__dv.PAL.slice(64, 76));
+      const avg = (t0) => {
+        let pixels = 0;
+        for (let k = 0; k < 108; k++) {
+          __pf.renderAt(t0 + k / 12);
+          const frame = __dv.grab();
+          for (let y = turn.y0; y < turn.y1; y++) for (let x = turn.x0; x < turn.x1; x++) {
+            if (steel.has(__dv.col(frame, (y * 960 + x) * 4))) pixels++;
+          }
+        }
+        return pixels / 108;
+      };
       o.run = avg(${r0}, 'run'); o.slow = avg(${s0}, 'slow');
       const b = (t0, st) => { let s = 0; const n = 108; for (let k = 0; k < n; k++) s += __dv.diffCount(t0 + k / 12, st, { x0: 622, x1: 735, y0: 179, y1: 186 }); return s / n; };
       o.beltRun = b(${r0}, 'run'); o.beltSlow = b(${s0}, 'slow');
@@ -476,7 +488,7 @@ export async function runD4(ctx) {
     if (!(r.slow < r.run * THRESH)) probs.push(`slow 轉盤零件像素數 ${r.slow.toFixed(0)} 不小於 run（${r.run.toFixed(0)}）的 ${THRESH * 100}%`);
     if (!(r.beltSlow < r.beltRun * THRESH)) probs.push(`slow 輸送帶零件像素數 ${r.beltSlow.toFixed(0)} 不小於 run（${r.beltRun.toFixed(0)}）的 ${THRESH * 100}%`);
     const v = Number(r.speed); if (!(v >= numbers['speed.lowMin'].value && v <= numbers['speed.lowMax'].value)) probs.push(`slow 時速度表解碼 ${r.speed}，不在 ${numbers['speed.lowMin'].value}–${numbers['speed.lowMax'].value}`);
-    add('D4-state slow', probs.length === 0, probs.length ? probs.join('；') : `slow 對照 run（各取段尾 9 秒、108 格平均；零件像素＝與背景不同的像素數）：轉盤 ${r.slow.toFixed(0)} 對 ${r.run.toFixed(0)}（${(100 * r.slow / r.run).toFixed(0)}%）、輸送帶 ${r.beltSlow.toFixed(0)} 對 ${r.beltRun.toFixed(0)}；門檻＝低於 run 的 ${THRESH * 100}%；資料設定週期 ${r.period} 秒；slow 速度表 ${r.speed}`);
+    add('D4-state slow', probs.length === 0, probs.length ? probs.join('；') : `slow 對照 run（各取段尾 9 秒、108 格平均；轉盤以物件灰計數）：轉盤 ${r.slow.toFixed(0)} 對 ${r.run.toFixed(0)}（${(100 * r.slow / r.run).toFixed(0)}%）、輸送帶 ${r.beltSlow.toFixed(0)} 對 ${r.beltRun.toFixed(0)}；門檻＝低於 run 的 ${THRESH * 100}%；資料設定週期 ${r.period} 秒；slow 速度表 ${r.speed}`);
   }));
 
   // ---------- D4-flicker：週期性明滅登記 ----------
@@ -508,13 +520,32 @@ export async function runD4(ctx) {
       for (const rk of L.racks) for (let y = rk.y0; y < rk.y1; y++) for (let x = rk.x0; x < rk.x1; x++) pos.push([x, y]);
       const series = pos.map(() => []);
       for (let i = 0; i < 12 * 60; i++) { __pf.renderAt(2 + i / 60); const d = __dv.grab(); pos.forEach(([x, y], n) => series[n].push(__dv.col(d, (y * 960 + x) * 4))); }
-      let worst = 0; let changing = 0;
-      series.forEach((s) => { const ch = []; for (let i = 1; i < s.length; i++) if (s[i] !== s[i - 1]) ch.push(i); if (ch.length) changing++; for (const c of ch) worst = Math.max(worst, ch.filter((x) => x >= c && x < c + 60).length); });
+      let worst = 0; const active = new Set();
+      const off = __dv.PAL[8]; const on = new Set([__dv.PAL[37], __dv.PAL[42]]);
+      series.forEach((s, n) => {
+        const ch = [];
+        const [x, y] = pos[n];
+        for (let i = 1; i < s.length; i++) {
+          if (s[i] === s[i - 1]) continue;
+          ch.push(i);
+          if ((s[i] === off && on.has(s[i - 1])) || (s[i - 1] === off && on.has(s[i]))) active.add(y * 960 + x);
+        }
+        for (const c of ch) worst = Math.max(worst, ch.filter((x) => x >= c && x < c + 60).length);
+      });
+      let changing = 0;
+      for (const p of active) {
+        changing++;
+        const lamp = [p];
+        active.delete(p);
+        for (const q of lamp) for (const next of [q - 1, q + 1, q - 960, q + 960]) {
+          if (active.delete(next)) lamp.push(next);
+        }
+      }
       return { n: pos.length, worst, changing };
     })()`);
     if (led.worst > 4) probs.push(`機櫃 LED 在任意 1 秒內變化 ${led.worst} 次（>4 次，即超過 2 次閃爍）`);
-    if (led.changing < Math.ceil(42 * 0.9)) probs.push(`只有 ${led.changing}/${led.n} 顆 LED 有明滅（檢查失效）`);
-    add('D4-flicker registry', probs.length === 0, probs.length ? probs.slice(0, 5).join('；') : `d4-world.json 登記的 ${KEYS.length} 個週期性明滅，頻率皆 ≤2Hz（${rows.join('、')}），實際使用的週期都不比登記的快；src/d4 靜態掃描沒有寫死頻率的明暗切換；機櫃 ${led.n} 個像素逐格量測 12 秒，任意 1 秒內最多變化 ${led.worst} 次（≤4，即 ≤2Hz），${led.changing} 個 LED 像素有明滅`);
+    if (led.changing < Math.ceil(42 * 0.9)) probs.push(`只有 ${led.changing} 顆 LED 有明滅（檢查失效）`);
+    add('D4-flicker registry', probs.length === 0, probs.length ? probs.slice(0, 5).join('；') : `d4-world.json 登記的 ${KEYS.length} 個週期性明滅，頻率皆 ≤2Hz（${rows.join('、')}），實際使用的週期都不比登記的快；src/d4 靜態掃描沒有寫死頻率的明暗切換；機櫃 ${led.n} 個像素逐格量測 12 秒，任意 1 秒內最多變化 ${led.worst} 次（≤4，即 ≤2Hz），${led.changing} 顆 LED 有明滅`);
   }));
 
   // ---------- D4-flash 光敏：沿用 V-D wcag-flash 的演算法與門檻，分析一個完整示範循環（60fps） ----------

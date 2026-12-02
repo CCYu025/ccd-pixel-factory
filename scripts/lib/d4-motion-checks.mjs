@@ -80,6 +80,24 @@ export function checkTurnRate(doc, render) {
   };
 }
 
+export function checkRingCoverage(render) {
+  // 固定示範時間與工件數。這批 20×12 樣本的完整金屬面應遠高於每顆 60 像素。
+  const samples = [[12, 10], [16, 10], [18, 10], [28, 8], [35, 3], [40, 2], [48, 3], [82, 10]];
+  const measurements = samples.map(([t, parts]) => {
+    const { indices } = render(t);
+    let steel = 0;
+    for (let y = 177; y <= 206; y++) for (let x = 333; x <= 576; x++) {
+      const color = indices[y * 960 + x];
+      if (color >= 64 && color <= 75) steel++;
+    }
+    return { t, average: steel / parts };
+  });
+  return {
+    pass: measurements.every(({ average }) => average >= 110),
+    detail: '固定樣本每顆轉盤工件至少 110 個物件灰像素，實測 ' +
+      measurements.map(({ t, average }) => `t=${t}：${average.toFixed(1)}`).join('、'),
+  };
+}
 const rectOf = (g) => ({ x: 0, y: 0, w: g.x1 - g.x0, h: g.y1 - g.y0 });
 // 固定的小型筆畫遮罩。用同色筆畫與相異色的內部留白辨認。
 const STRUCTURAL_DETAILS = new Set(['0:25,26', '2:24,26', '2:8,31']);

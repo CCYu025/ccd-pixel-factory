@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { BG, PALETTE, RESERVED, STEEL } from '../../src/palette-d4.js';
-import { photos, racks, rings, smallRings, stackedRings, TRANSPARENT } from '../../src/art/sprites.js';
+import { photos, racks, rings, smallRings, stackedRings } from '../../src/art/sprites.js';
 import { buildSprites } from '../../tools/art/build-sprites.mjs';
 import { sha256 } from '../../tools/art/encode.mjs';
 import { dist, hexToLab } from '../../tools/art/oklab.mjs';
@@ -9,7 +9,7 @@ export async function checkSprites({ guard, add, skip }) {
   await guard('D4-sprite-colors', () => {
     const allowed = new Set([...BG, ...STEEL].map((hex) => PALETTE.indexOf(hex)));
     const valid = (frames, transparency) => frames.every(({ indices }) =>
-      indices.every((i) => allowed.has(i) || (transparency && i === TRANSPARENT)));
+      indices.every((i) => allowed.has(i) || (transparency && i === 127)));
     const separated = STEEL.every((s) => RESERVED.every((r) => dist(hexToLab(s), hexToLab(r.hex)) >= 0.05));
     const pass = STEEL.length === 12 && new Set(PALETTE).size === 76 && separated &&
       valid([...rings, ...smallRings, ...stackedRings], true) && valid([...photos, ...racks], false);

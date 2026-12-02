@@ -1712,6 +1712,7 @@ const EXPECTED_CHECK_IDS = [
   'D4-paths data-lines',
   'D4-perf render-time',
   'D4-photo-shapes',
+  'D4-ring-coverage',
   'D4-rain',
   'D4-seg speed-decode',
   'D4-sprite-colors',
