@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -12,11 +13,11 @@ import { dist, hexToLab } from '../../tools/art/oklab.mjs';
 import { textCandidates } from './d4-text-check.mjs';
 
 const CAST = {
-  eng: { floors: ['1F', 'B1', 'B2', 'B3'], frames: [4, 5], floor: '1F', y: 229 },
-  op: { floors: ['1F'], frames: [4, 5], floor: '1F', y: 229 },
-  insp: { floors: ['B1'], frames: [0, 1], floor: 'B1', y: 336 },
-  lab: { floors: ['B2'], frames: [0, 1], floor: 'B2', y: 418 },
-  robot: { floors: ['B3'], frames: [0, 1], floor: 'B3', y: 500 },
+  eng: { floors: ['1F', 'B1', 'B2', 'B3'], frames: [4, 5], floor: '1F', x: 258, y: 229 },
+  op: { floors: ['1F'], frames: [4, 5], floor: '1F', x: 712, y: 229 },
+  insp: { floors: ['B1'], frames: [0, 1], floor: 'B1', x: 268, y: 336 },
+  lab: { floors: ['B2'], frames: [0, 1], floor: 'B2', x: 410, y: 418 },
+  robot: { floors: ['B3'], frames: [0, 1], floor: 'B3', x: 456, y: 500 },
 };
 const BANDS = { '1F': [82, 242], B1: [242, 345], B2: [345, 426], B3: [426, 505] };
 const SCREENS = [[251, 288], [291, 328]].flatMap(([top, bottom]) =>
@@ -168,6 +169,58 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
     add('D4-actor-placement', true, '正常、降速、停機畫面皆有人物，受保護區域無重疊');
   });
 
+  const stopStart = 60;
+  const stopEnd = 72;
+  const stopHz = 12;
+  const stopTimes = Array.from({ length: (stopEnd - stopStart) * stopHz + 1 },
+    (_, i) => stopStart + i / stopHz);
+  const compose = render();
+  const sample = (t) => {
+    const { indices: actual } = compose(t);
+    const expected = compose(t, { omitActors: true }).indices;
+    return { actual, expected, cast: actorsAt(t, doc) };
+  };
+  const canvasWidth = 960;
+  await guard('D4-actor-equipment', () => {
+    for (const t of [4, 16, 25, 35, 49, 56, ...stopTimes]) {
+      const { actual, expected, cast } = sample(t);
+      for (const actor of cast) {
+        const { w, h } = frameFor(doc, actor);
+        for (let y = actor.y - h; y < actor.y; y++) {
+          const left = y * canvasWidth + actor.x;
+          expected.set(actual.subarray(left, left + w), left);
+        }
+      }
+      assert.equal(Buffer.compare(actual, expected), 0, 'Equipment differs outside actor bounds at t=' + t);
+    }
+    add('D4-actor-equipment', true, '151 samples match outside actor bounds');
+  });
+
+  await guard('D4-actor-stop', () => {
+    const visibleFrames = new Map(Object.keys(CAST).map((id) => [id, new Set()]));
+    for (const t of stopTimes) {
+      const { actual, expected, cast } = sample(t);
+      for (const actor of cast) {
+        const { id } = actor;
+        const { floor, x, y } = CAST[id];
+        assert.deepEqual([actor.floor, actor.x, actor.y], [floor, x, y], id + ' stop anchor');
+        const frame = frameFor(doc, actor);
+        let visible = false;
+        drawActor((px, py, color) => {
+          const index = py * canvasWidth + px;
+          visible ||= expected[index] !== color;
+          assert.equal(actual[index], color, id + ' sprite differs at t=' + t + ' (' + px + ',' + py + ')');
+          expected[index] = color;
+        }, { ...actor, x, y }, frame);
+        assert.ok(visible, id + ' sprite not visible at t=' + t);
+        visibleFrames.get(id).add(actor.frame);
+      }
+      assert.equal(Buffer.compare(actual, expected), 0, 'Unexpected pixels at t=' + t);
+    }
+    for (const [id, frames] of visibleFrames) assert.ok(frames.size >= 2, id + ' did not change frames');
+    add('D4-actor-stop', true, '145 samples match fixed anchors and show a frame change for each actor');
+  });
+
   await guard('D4-actor-idle', () => {
     const transitions = new Map(Object.keys(CAST).map((id) => [id, []]));
     for (const start of [0, 61]) {
@@ -239,20 +292,27 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
   });
 
   await guard('D4-actor-brightest', () => {
-    const t = 16;
-    const output = render()(t).indices;
-    const averages = [];
-    for (const actor of actorsAt(t, doc)) {
-      let total = 0, count = 0;
-      drawActor((x, y, color) => {
-        if (output[y * 960 + x] !== color) return;
-        total += luminance[color];
-        count++;
-      }, actor, frameFor(doc, actor));
-      averages.push([actor.id, total / count]);
+    const compose = render();
+    const details = [];
+    for (const t of [16, 35, 64]) {
+      const output = compose(t).indices;
+      const averages = [];
+      for (const actor of actorsAt(t, doc)) {
+        let total = 0, count = 0;
+        drawActor((x, y, color) => {
+          if (output[y * 960 + x] !== color) return;
+          total += luminance[color];
+          count++;
+        }, actor, frameFor(doc, actor));
+        averages.push([actor.id, total / count]);
+      }
+      const brightest = averages.find(([id]) => id === 'eng')?.[1];
+      const detail = averages.map(([id, value]) => id + ' ' + value.toFixed(4)).join('、');
+      assert.ok(averages.length === 5 && averages.every(([id, value]) =>
+        Number.isFinite(value) && (id === 'eng' || value < brightest)), 't=' + t + ' ' + detail);
+      details.push('t=' + t + ' ' + detail);
     }
-    const brightest = averages.find(([id]) => id === 'eng')?.[1];
-    const detail = averages.map(([id, value]) => id + ' ' + value.toFixed(4)).join('、');
-    add('D4-actor-brightest', averages.length === 5 && averages.every(([id, value]) => id === 'eng' || value < brightest), detail);
+    add('D4-actor-brightest', true, details.join(' | '));
+
   });
 }
