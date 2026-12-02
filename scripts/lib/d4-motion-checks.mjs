@@ -1,6 +1,6 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import { createCompositor } from '../../src/d4/compose.js';
-import { B1_CELLS, B2_GLASS, L, RAIN, TURN } from '../../src/d4/layout.js';
+import { B1_CELLS, B2_GLASS, L, RAIN } from '../../src/d4/layout.js';
 import { drawPhoto, PHOTO_KINDS } from '../../src/d4/photos.js';
 import { createD4World, rnd } from '../../src/d4/state.js';
 import { PALETTE, RGB, STEEL } from '../../src/palette-d4.js';
@@ -9,6 +9,7 @@ import { DIM, OFF, getMask } from '../../src/art/bg-light.js';
 
 const FPS = 12;
 const TAU = 2 * Math.PI;
+const TURN = { cx: 455, cy: 192, a: 112, b: 9 };
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 function turnRings(frame, base) {
@@ -43,6 +44,7 @@ function turnRings(frame, base) {
 
 export function checkTurnRate(doc, render) {
   const limit = 0.02; // rad/s
+  const meanGapLimit = 0.05; // rad/s
   const varianceLimit = 0.01; // rad²/s²
   const out = {};
   for (const state of ['run', 'slow']) {
@@ -70,14 +72,15 @@ export function checkTurnRate(doc, render) {
     const adjacent = measure(1);
     const mean = adjacent.reduce((sum, rate) => sum + rate, 0) / adjacent.length;
     const variance = adjacent.reduce((sum, rate) => sum + (rate - mean) ** 2, 0) / adjacent.length;
-    out[state] = { rate: rates[rates.length >> 1] ?? 0, n: rates.length, adjacent: adjacent.length, variance };
+    out[state] = { rate: rates[rates.length >> 1] ?? 0, n: rates.length, adjacent: adjacent.length, mean, variance };
   }
   const delta = Math.abs(out.run.rate - out.slow.rate);
+  const meanGaps = [out.run, out.slow].map(({ rate, mean }) => Math.abs(rate - mean));
   const varianceDelta = Math.abs(out.run.variance - out.slow.variance);
   return {
     pass: out.run.n >= 20 && out.slow.n >= 20 && out.run.rate > 0 && out.slow.rate > 0 && delta < limit &&
-      out.run.adjacent >= 20 && out.slow.adjacent >= 20 && varianceDelta < varianceLimit,
-    detail: `run ${out.run.rate.toFixed(4)} rad/s（${out.run.n} 條軌跡），slow ${out.slow.rate.toFixed(4)} rad/s（${out.slow.n} 條軌跡），差 ${delta.toFixed(4)}，須小於 ${limit} rad/s；相鄰格角速度變異度 run ${out.run.variance.toFixed(4)}、slow ${out.slow.variance.toFixed(4)}，差 ${varianceDelta.toFixed(4)}，須小於 ${varianceLimit} rad²/s²`,
+      out.run.adjacent >= 20 && out.slow.adjacent >= 20 && varianceDelta < varianceLimit && meanGaps.every((gap) => gap < meanGapLimit),
+    detail: `run ${out.run.rate.toFixed(4)} rad/s（${out.run.n} 條軌跡），slow ${out.slow.rate.toFixed(4)} rad/s（${out.slow.n} 條軌跡），差 ${delta.toFixed(4)}，須小於 ${limit} rad/s；相鄰格角速度變異度 run ${out.run.variance.toFixed(4)}、slow ${out.slow.variance.toFixed(4)}，差 ${varianceDelta.toFixed(4)}，須小於 ${varianceLimit} rad²/s²；相鄰格平均與三格中位角速度之差 run ${meanGaps[0].toFixed(4)}、slow ${meanGaps[1].toFixed(4)}，須小於 ${meanGapLimit} rad/s`,
   };
 }
 
