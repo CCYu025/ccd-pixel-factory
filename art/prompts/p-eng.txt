@@ -1,0 +1,13 @@
+Use your built-in image generation tool to create exactly one image. Do not run any shell commands.
+
+The attached style.png is the character style reference: copy the ENGINEER in the elevator on the left of style.png (white hard hat, blue work jacket, dark trousers, dark boots, holding a cyan tablet, simple dot eyes, skin tone face).
+
+Create a PIXEL-ART SPRITE SHEET of this engineer in 16-bit console (SNES-era) style:
+- Each frame is a character of exactly 16 pixels wide by 24 pixels tall in the original pixel grid, about 2 heads tall (big head, small body). Draw it scaled up so every original pixel is a large, perfectly square, solid-color block of identical size; no anti-aliasing, no gradients, no blur, no sub-pixel detail.
+- Limited palette: at most 12 colors for the whole sheet, flat colors with 2-tone shading, 1-pixel dark outline.
+- Layout: 8 frames in a 4 columns x 2 rows grid, every frame in its own equal-size cell, all facing RIGHT in side view, feet on the same baseline in every cell, same size and same proportions in every frame.
+  - Row 1: walk cycle, 4 frames (contact, passing, contact with other leg, passing), arms swinging slightly, tablet held in one hand.
+  - Row 2: frame 5 and 6 = standing idle (6 is a subtle breathing variant: body 1 pixel lower); frame 7 and 8 = standing and looking down at the tablet held up in front of him with both hands (8 has the tablet screen glow brighter).
+- Background: perfectly flat pure green #00FF00 everywhere around the character, no grid lines, no shadows, no floor.
+
+Strict: absolutely no text, no letters, no numbers, no logos, no watermark. Fictional generic person.

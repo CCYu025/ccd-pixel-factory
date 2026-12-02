@@ -1,0 +1,59 @@
+{
+  "sources": {
+    "eng": {
+      "path": "art/raw/chars/eng.png",
+      "sha256": "e74d30ca5b4376ccc4fcc5918d57c19f78c020d3f88518d6be7ca25020400204",
+      "prompt": "art/prompts/p-eng.txt",
+      "promptSha256": "ba618f74b537209f28ef37f13d7db6debf6e9075856a43831a76e9b75343ad3c",
+      "references": [
+        "plate/D4-b.png"
+      ]
+    },
+    "op": {
+      "path": "art/raw/chars/op.png",
+      "sha256": "7321980757f64052da58d6db83e7d3fbe9e739214659b8592f6fdccb6a41d0c0",
+      "prompt": "art/prompts/p-op.txt",
+      "promptSha256": "51ce90c0d72260ae66823716d66565c3360a33bf3b752c03cfe0968d39abea23",
+      "references": [
+        "plate/D4-b.png",
+        "chars/eng.png"
+      ]
+    },
+    "insp": {
+      "path": "art/raw/chars/insp.png",
+      "sha256": "4a5d86488ceea0c356f0ca478e286e4831df4cb6c6816769b3584e4824dc2840",
+      "prompt": "art/prompts/p-insp.txt",
+      "promptSha256": "017d75b330499dc9449ee6d3c639485132b5e41b32e32f87165c3719e5830da5",
+      "references": [
+        "plate/D4-b.png",
+        "chars/eng.png"
+      ]
+    },
+    "lab": {
+      "path": "art/raw/chars/lab.png",
+      "sha256": "bae0e9ba0911209b4aa43a5631b1e18431ad6a3b43e62258e63503ac030243b1",
+      "prompt": "art/prompts/p-lab.txt",
+      "promptSha256": "f94a0f97a8857be698974680920f5c3d105e4412d26edfe18f7764c714e98d94",
+      "references": [
+        "plate/D4-b.png",
+        "chars/eng.png"
+      ]
+    },
+    "robot": {
+      "path": "art/raw/chars/robot.png",
+      "sha256": "b2748babf514036e47eb4ebf75f8668f6602035c56bb09e73410ec75b9196b9c",
+      "prompt": "art/prompts/p-robot.txt",
+      "promptSha256": "d9183b1e5557f78bb63897d788286abe49386b8126e77338b8aaa1c1692e1110",
+      "references": [
+        "plate/D4-b.png",
+        "chars/eng.png"
+      ]
+    }
+  },
+  "outputs": {
+    "palette": "6a76bf57087e4d1311a0279b13951cd2b388cbb1db3d8e2fab18d3dd1813450c",
+    "sprites": "384f32ea33e007cd181a5eee864876a078cdd68a0a159599fdf9f3c267d69218"
+  },
+  "colors": 32,
+  "maxError": 0.06833041103489497
+}
