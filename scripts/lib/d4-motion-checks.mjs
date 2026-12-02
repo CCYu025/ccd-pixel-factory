@@ -27,30 +27,38 @@ function turnAngles(frame) {
 }
 
 export function checkTurnRate(doc, render) {
-  const limit = 0.05; // rad/s，約為現行角速度的 6.4%
+  const limit = 0.02; // rad/s
+  const varianceLimit = 0.01; // rad²/s²
   const out = {};
   for (const state of ['run', 'slow']) {
     const seg = doc.segments.find((s) => s.state === state && s.to - s.from >= 9);
-    const rates = [];
-    const dt = 3 / FPS;
-    for (let i = 0; i < (9 - dt) * FPS; i++) {
-      const t = seg.to - 9 + i / FPS;
-      const first = turnAngles(render(t).indices);
-      const second = turnAngles(render(t + dt).indices);
-      for (const angle of first) {
-        // 兩格之間只接受唯一、互為最近且落在同半圈的零件。
-        const near = second.filter((next) => Math.sign(next) === Math.sign(angle) && Math.abs(wrap(next - angle)) < 0.4);
-        if (near.length !== 1 || first.filter((prev) => Math.abs(wrap(near[0] - prev)) < 0.4).length !== 1) continue;
-        rates.push(wrap(near[0] - angle) / dt);
+    const angles = Array.from({ length: 9 * FPS }, (_, i) => turnAngles(render(seg.to - 9 + i / FPS).indices));
+    const measure = (gap) => {
+      const rates = [];
+      for (let i = 0; i + gap < angles.length; i++) {
+        const first = angles[i];
+        const second = angles[i + gap];
+        for (const angle of first) {
+          // 只接受同半圈內互相唯一配對的零件。
+          const near = second.filter((next) => Math.sign(next) === Math.sign(angle) && Math.abs(wrap(next - angle)) < 0.4);
+          if (near.length !== 1 || first.filter((prev) => Math.abs(wrap(near[0] - prev)) < 0.4).length !== 1) continue;
+          rates.push(wrap(near[0] - angle) * FPS / gap);
+        }
       }
-    }
-    rates.sort((a, b) => a - b);
-    out[state] = { rate: rates[rates.length >> 1] ?? 0, n: rates.length };
+      return rates.sort((a, b) => a - b);
+    };
+    const rates = measure(3);
+    const adjacent = measure(1);
+    const mean = adjacent.reduce((sum, rate) => sum + rate, 0) / adjacent.length;
+    const variance = adjacent.reduce((sum, rate) => sum + (rate - mean) ** 2, 0) / adjacent.length;
+    out[state] = { rate: rates[rates.length >> 1] ?? 0, n: rates.length, adjacent: adjacent.length, variance };
   }
   const delta = Math.abs(out.run.rate - out.slow.rate);
+  const varianceDelta = Math.abs(out.run.variance - out.slow.variance);
   return {
-    pass: out.run.n >= 20 && out.slow.n >= 20 && out.run.rate > 0 && out.slow.rate > 0 && delta < limit,
-    detail: `run ${out.run.rate.toFixed(4)} rad/s（${out.run.n} 條軌跡），slow ${out.slow.rate.toFixed(4)} rad/s（${out.slow.n} 條軌跡），差 ${delta.toFixed(4)}，須小於 ${limit} rad/s`,
+    pass: out.run.n >= 20 && out.slow.n >= 20 && out.run.rate > 0 && out.slow.rate > 0 && delta < limit &&
+      out.run.adjacent >= 20 && out.slow.adjacent >= 20 && varianceDelta < varianceLimit,
+    detail: `run ${out.run.rate.toFixed(4)} rad/s（${out.run.n} 條軌跡），slow ${out.slow.rate.toFixed(4)} rad/s（${out.slow.n} 條軌跡），差 ${delta.toFixed(4)}，須小於 ${limit} rad/s；相鄰格角速度變異度 run ${out.run.variance.toFixed(4)}、slow ${out.slow.variance.toFixed(4)}，差 ${varianceDelta.toFixed(4)}，須小於 ${varianceLimit} rad²/s²`,
   };
 }
 
