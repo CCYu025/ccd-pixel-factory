@@ -13,11 +13,11 @@ const RACK_RECTS = [[248, 293], [298, 342], [348, 393], [661, 705], [711, 755], 
   .map(([x0, x1]) => [x0, 440, x1, 498]);
 
 function reservedRackPixel(frame, racks) {
-  const reserved = __dv.PAL.slice(48, 56);
+  const reserved = __dv.PAL.slice(56, 64);
   for (const [x0, y0, x1, y1] of racks) {
     for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
       const index = reserved.indexOf(__dv.col(frame, (y * 960 + x) * 4));
-      if (index >= 0) return [x, y, index + 48];
+      if (index >= 0) return [x, y, index + 56];
     }
   }
 }
