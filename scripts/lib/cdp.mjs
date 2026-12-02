@@ -122,8 +122,8 @@ export class Browser {
 }
 
 export class Page {
-  static async open(browser, url, { width, height, mobile = false, reducedMotion = false } = {}) {
-    const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' });
+  static async open(browser, url, { width, height, mobile = false, reducedMotion = false, browserContextId } = {}) {
+    const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank', browserContextId });
     const { sessionId } = await browser.send('Target.attachToTarget', { targetId, flatten: true });
     const pg = new Page(browser, targetId, sessionId);
     const s = (m, p) => browser.send(m, p, sessionId);
@@ -136,12 +136,24 @@ export class Page {
       if (m.method === 'Runtime.exceptionThrown') pg.errors.push(`exception: ${p.exceptionDetails.text} ${p.exceptionDetails.exception?.description || ''}`);
       else if (m.method === 'Runtime.consoleAPICalled' && p.type === 'error') pg.errors.push(`console.error: ${p.args.map((a) => a.value ?? a.description).join(' ')}`);
       else if (m.method === 'Log.entryAdded' && p.entry.level === 'error') pg.errors.push(`log: ${p.entry.text} ${p.entry.url || ''}`);
-      else if (m.method === 'Network.requestWillBeSent') pg.requests.push(p.request.url);
-      else if (m.method === 'Network.loadingFailed') pg.failed.push(`${p.errorText} ${p.type}`);
+      else if (m.method === 'Network.requestWillBeSent') {
+        pg.requests.push(p.request.url);
+        pg.pendingRequests.add(p.requestId);
+      } else if (m.method === 'Network.loadingFinished') pg.pendingRequests.delete(p.requestId);
+      else if (m.method === 'Network.loadingFailed') {
+        pg.pendingRequests.delete(p.requestId);
+        pg.failed.push(`${p.errorText} ${p.type}`);
+      }
     });
-    await s('Page.navigate', { url });
-    await pg.waitFor('window.__pf && window.__pf.ready', 20000);
-    return pg;
+    try {
+      const navigation = await s('Page.navigate', { url });
+      if (navigation.errorText) throw new Error(`頁面導覽失敗：${navigation.errorText}`);
+      await pg.waitFor('window.__pf && window.__pf.ready', 20000);
+      return pg;
+    } catch (err) {
+      await pg.close();
+      throw err;
+    }
   }
 
   constructor(browser, targetId, sessionId) {
@@ -150,6 +162,7 @@ export class Page {
     this.sessionId = sessionId;
     this.errors = [];
     this.requests = [];
+    this.pendingRequests = new Set();
     this.failed = [];
   }
 
@@ -162,14 +175,36 @@ export class Page {
   }
 
   async waitFor(expr, timeout = 10000) {
-    const t0 = Date.now();
-    while (Date.now() - t0 < timeout) {
-      try { if (await this.eval(`!!(${expr})`)) return; } catch { /* 頁面尚未就緒 */ }
-      const err = await this.eval('window.__pfError || ""').catch(() => '');
-      if (err) throw new Error(`頁面啟動失敗：${err}`);
+    const start = performance.now();
+    const startup = expr === 'window.__pf && window.__pf.ready';
+    let deadline = start + timeout;
+    let extended = false;
+    let stage = '等待頁面執行環境';
+    for (;;) {
+      let probeTimer;
+      const probe = await Promise.race([
+        this.eval(`(() => ({ ready: !!(${expr}), error: window.__pfError || '',
+          document: document.readyState, blank: location.protocol === 'about:',
+          canvas: !!document.getElementById('c'), hook: !!window.__pf }))()`).catch(() => null),
+        new Promise((resolve) => { probeTimer = setTimeout(() => resolve(null), 1000); }),
+      ]);
+      clearTimeout(probeTimer);
+      if (probe?.error) throw new Error(`頁面啟動失敗（${stage}）：${probe.error}`);
+      if (probe?.ready) return;
+      stage = !probe ? '執行環境暫未回應' : probe.blank ? '等待導覽提交' :
+        probe.document !== 'complete' ? `載入文件（${probe.document}）` :
+        this.pendingRequests.size ? `文件已載入，等待 ${this.pendingRequests.size} 筆請求` :
+        !probe.canvas ? '文件已載入，等待畫布' :
+        !probe.hook ? '畫布已建立，等待初始化掛鉤' : '初始化掛鉤已建立，等待 ready';
+      if (performance.now() >= deadline) {
+        // 只有導覽尚未完成或指令暫無回應時給一次短暫寬限；保留同一頁以觀察進度。
+        if (!startup || extended || (probe && !probe.blank && probe.document === 'complete' && this.pendingRequests.size === 0)) break;
+        extended = true;
+        deadline += 5000;
+      }
       await sleep(50);
     }
-    throw new Error(`等待逾時：${expr}`);
+    throw new Error(`等待逾時：${expr}；${stage}；${extended ? '已給一次載入寬限' : '頁面已回應或寬限不適用'}；載入失敗 ${this.failed.length} 筆`);
   }
 
   async close() {

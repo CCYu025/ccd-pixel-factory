@@ -2,13 +2,15 @@
 // 光敏沿用 V-D wcag-flash 的演算法與門檻（不放寬）：把 960×540 輸出以 10×10 區塊平均（等同先 2×2 平均縮成 480×270、再取 5×5 區塊），
 // 區塊格數、面積門檻（3600 像素，以 480×270 計）、1 秒內超過 3 次閃爍的判定都與 V-D 相同。
 import { createHash } from 'node:crypto';
+import { Worker } from 'node:worker_threads';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { installD4 } from './d4-page.mjs';
+import { checkAnnotation, checkPhotoShapes, checkTurnRate, motionRenderer } from './d4-motion-checks.mjs';
 
 export async function runD4(ctx) {
-  const { ROOT, add, guard, withPage, json, numbers, SEG_INV, flash, allRequests, allFailed, origin, serveHits } = ctx;
+  const { ROOT, add, guard, selected, withPage, withIsolatedPage, json, numbers, SEG_INV, flash, allRequests, allFailed, origin, serveHits } = ctx;
   const pal = await import(pathToFileURL(join(ROOT, 'src/palette-d4.js')).href);
   const lay = await import(pathToFileURL(join(ROOT, 'src/d4/layout.js')).href);
   const stateMod = await import(pathToFileURL(join(ROOT, 'src/d4/state.js')).href);
@@ -20,6 +22,50 @@ export async function runD4(ctx) {
   const installSrc = `(${installD4.toString()})(${JSON.stringify(SEG_INV)})`;
   const open = (q, opts, fn) => withPage(q, opts, async (pg) => { await pg.eval(installSrc); return fn(pg); });
   const sha = (arr) => createHash('sha256').update(Buffer.from(arr)).digest('hex');
+
+  await guard('D4-clock source', () => {
+    const sources = readdirSync(join(ROOT, 'src/d4'), { recursive: true, withFileTypes: true });
+    const hits = [];
+    for (const file of sources.filter((entry) => entry.isFile())) {
+      const lines = readFileSync(join(file.parentPath, file.name), 'utf8').split('\n');
+      lines.forEach((line, i) => {
+        if (/\b(?:(?:Date|performance)\s*\.|Math\s*\.\s*random\b)/.test(line)) hits.push(file.name + ':' + (i + 1));
+      });
+    }
+    add('D4-clock source', hits.length === 0, hits.join('、') || 'D4 原始碼無非決定性時鐘或亂數');
+  });
+
+  const render = motionRenderer(doc, numbers);
+  for (const [id, check] of [
+    ['D4-turn-rate', () => checkTurnRate(doc, render)],
+    ['D4-photo-shapes', checkPhotoShapes],
+    ['D4-B2 annotation', () => checkAnnotation(doc, render)],
+  ]) await guard(id, () => { const result = check(); add(id, result.pass, result.detail); });
+
+  let ambient;
+  await guard('D4-ambient', () => {
+    const start = performance.now();
+    const worker = new Worker(new URL('./d4-motion-checks.mjs', import.meta.url), {
+      workerData: { d4Ambient: { doc, numbers } },
+    });
+    ambient = new Promise((resolve) => {
+      const complete = (data) => resolve({ ...data, ms: Math.round(performance.now() - start) });
+      worker.once('message', (result) => complete({ result }));
+      worker.once('error', (error) => complete({ error }));
+      worker.once('exit', (code) => complete({ error: new Error(`環境掃描執行緒未回傳結果（結束碼 ${code}）`) }));
+    });
+  });
+
+  let pendingFlash;
+  const flashId = 'D4-flash wcag';
+  if (selected(flashId)) {
+    const start = performance.now();
+    const complete = (outcome) => ({ ...outcome, ms: Math.round(performance.now() - start) });
+    pendingFlash = checkFlash().then(
+      (result) => complete({ result }),
+      (error) => complete({ error }),
+    );
+  }
 
   // ---------- D4-data：示範時間軸資料 ----------
   await guard('D4-data demo-timeline', () => {
@@ -199,27 +245,39 @@ export async function runD4(ctx) {
   // ---------- D4-seg 七段字解碼（逐格）與狀態對應的速度範圍 ----------
   await guard('D4-seg speed-decode', () => open(Q, OPT, async (pg) => {
     const NV = (k) => numbers[k].value;
-    const r = await pg.eval(`(() => {
-      const o = { run: { n: 0, min: 1e9, max: -1 }, slow: { n: 0, min: 1e9, max: -1 }, stop: { n: 0, blank: 0, off: 0 }, bad: [], mismatch: 0, minDigit: __dv.ly.SPEED_PANEL.dw + 'x' + __dv.ly.SPEED_PANEL.dh };
-      const segs = __pf.doc.segments;
-      for (let t = 0; t < 180; t += 0.25) {
-        __pf.renderAt(t); const d = __dv.grab(); const F = __pf.world.at(t); const r = __dv.decode(d);
-        if (r.bad) o.bad.push('t=' + t + ' 有 ' + r.bad + ' 個線段探測點既不是亮也不是暗');
-        if (F.state === 'stop') { o.stop.n++; if (r.s === '') o.stop.blank++; if (r.on === 0 && r.off === 21) o.stop.off++; continue; }
-        const v = Number(r.s); const k = F.state; o[k].n++; o[k].min = Math.min(o[k].min, v); o[k].max = Math.max(o[k].max, v);
-        if (r.s !== F.speedText) o.mismatch++;
-      }
-      return o;
+    const scans = await pg.eval(`(() => {
+      const minDigit = __dv.ly.SPEED_PANEL.dw + 'x' + __dv.ly.SPEED_PANEL.dh;
+      return [0, 3600, 86400].map((offset) => {
+        const o = {
+          offset, minDigit, run: { n: 0, min: 1e9, max: -1 }, slow: { n: 0, min: 1e9, max: -1 },
+          stop: { n: 0, blank: 0, off: 0 }, bad: [], mismatch: 0,
+        };
+        const duration = offset === 0 ? 180 : __pf.doc.cycle;
+        for (let local = 0; local < duration; local += 0.25) {
+          const t = offset + local;
+          __pf.renderAt(t); const d = __dv.grab(); const F = __pf.world.at(t); const r = __dv.decode(d);
+          if (r.bad) o.bad.push('t=' + t + ' 有 ' + r.bad + ' 個線段探測點既不是亮也不是暗');
+          if (F.state === 'stop') { o.stop.n++; if (r.s === '') o.stop.blank++; if (r.on === 0 && r.off === 21) o.stop.off++; continue; }
+          const v = Number(r.s); const k = F.state; o[k].n++; o[k].min = Math.min(o[k].min, v); o[k].max = Math.max(o[k].max, v);
+          if (r.s !== F.speedText) o.mismatch++;
+        }
+        return o;
+      });
     })()`);
     const probs = [];
-    if (r.bad.length) probs.push(...r.bad.slice(0, 2));
-    if (r.mismatch) probs.push(`${r.mismatch} 格畫面解碼與資料不一致`);
-    if (r.run.n < 100 || r.slow.n < 100 || r.stop.n < 30) probs.push(`取樣不足（run ${r.run.n}、slow ${r.slow.n}、stop ${r.stop.n}）`);
-    if (r.run.min < NV('speed.floatMin') || r.run.max > NV('speed.floatMax')) probs.push(`run 解碼 ${r.run.min}–${r.run.max} 超出 ${NV('speed.floatMin')}–${NV('speed.floatMax')}`);
-    if (r.slow.min < NV('speed.lowMin') || r.slow.max > NV('speed.lowMax')) probs.push(`slow 解碼 ${r.slow.min}–${r.slow.max} 超出 ${NV('speed.lowMin')}–${NV('speed.lowMax')}`);
-    if (r.run.max - r.run.min < 5 || r.slow.max - r.slow.min < 5) probs.push('速度沒有浮動（檢查失效）');
-    if (r.stop.blank !== r.stop.n || r.stop.off !== r.stop.n) probs.push(`stop 時速度表沒有全部熄滅（解碼為空 ${r.stop.blank}／${r.stop.n}、21 個線段全暗 ${r.stop.off}／${r.stop.n}）`);
-    add('D4-seg speed-decode', probs.length === 0, probs.length ? probs.join('；') : `逐格解碼畫面上的七段字（每位 ${r.minDigit}，線段亮＝segOn、暗＝segOff；run ${r.run.n} 格、slow ${r.slow.n} 格、stop ${r.stop.n} 格，每 0.25 秒取樣、涵蓋兩個循環）：run ${r.run.min}–${r.run.max} 落在 [${NV('speed.floatMin')}, ${NV('speed.floatMax')}]；slow ${r.slow.min}–${r.slow.max} 落在 [${NV('speed.lowMin')}, ${NV('speed.lowMax')}]；stop 全部熄滅；畫面與資料逐格一致`);
+    const bands = [];
+    for (const r of scans) {
+      const label = `自 t=${r.offset}`;
+      if (r.bad.length) probs.push(...r.bad.slice(0, 2));
+      if (r.mismatch) probs.push(`${label} 有 ${r.mismatch} 格畫面解碼與資料不一致`);
+      if (r.run.n < 100 || r.slow.n < 100 || r.stop.n < 30) probs.push(`${label} 取樣不足（run ${r.run.n}、slow ${r.slow.n}、stop ${r.stop.n}）`);
+      if (!(r.run.min >= NV('speed.floatMin') && r.run.max <= NV('speed.floatMax'))) probs.push(`${label} run 解碼 ${r.run.min}–${r.run.max} 超出 ${NV('speed.floatMin')}–${NV('speed.floatMax')}`);
+      if (!(r.slow.min >= NV('speed.lowMin') && r.slow.max <= NV('speed.lowMax'))) probs.push(`${label} slow 解碼 ${r.slow.min}–${r.slow.max} 超出 ${NV('speed.lowMin')}–${NV('speed.lowMax')}`);
+      if (r.run.max - r.run.min < 5 || r.slow.max - r.slow.min < 5) probs.push(`${label} 速度沒有浮動（檢查失效）`);
+      if (r.stop.blank !== r.stop.n || r.stop.off !== r.stop.n) probs.push(`${label} stop 時速度表沒有全部熄滅（解碼為空 ${r.stop.blank}／${r.stop.n}、21 個線段全暗 ${r.stop.off}／${r.stop.n}）`);
+      bands.push(`${label}，run ${r.run.min}–${r.run.max}（${r.run.n} 格）、slow ${r.slow.min}–${r.slow.max}（${r.slow.n} 格）、stop 熄滅（${r.stop.n} 格）`);
+    }
+    add('D4-seg speed-decode', probs.length === 0, probs.length ? probs.join('；') : `每 0.25 秒逐格解碼（每位 ${scans[0].minDigit}，線段亮＝segOn、暗＝segOff），畫面與資料逐格一致；${bands.join('；')}`);
   }));
 
   // ---------- 狀態對應畫面：stop ----------
@@ -242,24 +300,112 @@ export async function runD4(ctx) {
         for (let p = 0; p < 960 * 540; p++) { if (__dv.mask[p] !== id) continue; const x = p % 960; const y = (p / 960) | 0;
           if (__dv.inRect(x, y, turn) || __dv.inRect(x, y, belt) || __dv.inRect(x, y, feeder)) { coneSkip++; continue; }
           cone++; if (__dv.col(d, p * 4) === __dv.PAL[__dv.lt.OFF[__dv.base[p]]]) coneOk++; } }
+      // 燈條 dim：1F 燈條區域的像素與 DIM 對應色相同（排除精靈）
+      const nid = __dv.zid['1F-neon']; let nn = 0; let nok = 0;
+      for (let p = 0; p < 960 * 540; p++) { if (__dv.mask[p] !== nid) continue; const x = p % 960; const y = (p / 960) | 0; if (__dv.inRect(x, y, turn) || __dv.inRect(x, y, belt) || __dv.inRect(x, y, feeder) || __dv.inRect(x, y, bins) || __dv.inRect(x, y, arm) || x > 878 || y < 118) continue; nn++; if (__dv.col(d, p * 4) === __dv.PAL[__dv.lt.DIM[__dv.base[p]]]) nok++; }
+      const stop = __pf.doc.segments.find((s) => s.state === 'stop');
+      const screen = [];
+      const pixels = new Set();
+      for (const cell of __dv.ly.B1_CELLS) {
+        for (let y = cell.y0; y < cell.y1; y++) for (let x = cell.x0; x < cell.x1; x++) pixels.add(y * 960 + x);
+      }
+      for (let p = 0; p < __dv.mask.length; p++) if (__dv.mask[p] === __dv.zid['B1-screen']) pixels.add(p);
+      for (const p of pixels) screen.push([p, __dv.PAL[__dv.lt.OFF[__dv.base[p]]]]);
+      const probes = [__dv.ly.PATH_A, __dv.ly.PATH_B].map((path) => {
+        const points = new Set();
+        for (let j = 1; j < path.length; j++) {
+          const [x0, y0] = path[j - 1]; const [x1, y1] = path[j];
+          const steps = Math.ceil(Math.hypot(x1 - x0, y1 - y0));
+          for (let i = 0; i <= steps; i++) {
+            const x = Math.round(x0 + (x1 - x0) * i / steps);
+            const y = Math.round(y0 + (y1 - y0) * i / steps);
+            for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) points.add((y + dy) * 960 + x + dx);
+          }
+        }
+        return [...points];
+      });
+      const pathB = __dv.ly.PATH_B;
+      const lengths = pathB.slice(1).map(([x, y], i) => Math.hypot(x - pathB[i][0], y - pathB[i][1]));
+      const { dotOffset, dotEvery } = __pf.doc.annotate;
+      const travelSpeed = __pf.doc.data.travelSpeed;
+      const lengthB = lengths.reduce((sum, length) => sum + length, 0);
+      const regions = Object.entries({ turn, belt, feeder, bins, arm });
+      const panel = __dv.ly.SPEED_PANEL;
+      const panelWidth = panel.digits * panel.dw + (panel.digits - 1) * panel.gap + 2 * panel.pad;
+      const panelHeight = panel.dh + 2 * panel.pad;
+      const panelPixels = [];
+      for (let y = panel.y; y < panel.y + panelHeight; y++) {
+        for (let x = panel.x; x < panel.x + panelWidth; x++) panelPixels.push(y * 960 + x);
+      }
+      const hasChanged = (frame, p) => __dv.col(frame, p * 4) !== __dv.col(d, p * 4);
+      const lightPixels = { cone: [], neon: [] };
+      for (let p = 0; p < __dv.mask.length; p++) {
+        const zone = __dv.mask[p];
+        if (zone >= __dv.zid['1F-cone1'] && zone <= __dv.zid['1F-cone5']) lightPixels.cone.push(p);
+        if (zone === nid) lightPixels.neon.push(p);
+      }
+      const reference = {};
+      o.scan = { frames: 0, motion: null, screen: null, dotsA: null, dotsB: null, activeB: 0, regions: {} };
+      const world = __pf.world;
+      const before = world.at(stop.from - 1 / 12).m;
+      for (let i = 0; stop.from + i / 12 < stop.to; i++) {
+        const t = stop.from + i / 12;
+        __pf.renderAt(t);
+        const frame = __dv.grab();
+        o.scan.frames++;
+        if (Math.abs(world.at(t).m - before - 1 / 12) > 1e-9) o.scan.motion ??= t;
+        for (const [name, region] of regions) {
+          const hash = __dv.fnv(frame, region.x0, region.y0, region.x1, region.y1);
+          reference[name] ??= hash;
+          if (hash !== reference[name]) o.scan.regions[name] ??= t;
+        }
+        if (screen.some(([p, expected]) => __dv.col(frame, p * 4) !== expected)) o.scan.screen ??= t;
+        for (const [name, positions] of Object.entries(lightPixels)) {
+          // 完整遮罩含固定機台圖層。對照首張停機畫面，另驗未覆蓋的像素為 OFF 或 DIM。
+          if (positions.some((p) => hasChanged(frame, p))) o.scan.regions[name] ??= t;
+        }
+        const speed = __dv.decode(frame);
+        if (speed.s || speed.on || panelPixels.some((p) => hasChanged(frame, p))) o.scan.regions.speed ??= t;
+        const white = __dv.PAL[55]; const cyan = __dv.PAL[53];
+        const isDot = (p) => __dv.col(frame, p * 4) === white && [-960, -1, 1, 960].every((dp) => __dv.col(frame, (p + dp) * 4) === cyan);
+        if (probes[0].some(isDot)) o.scan.dotsA ??= t;
+        const dotsB = probes[1].filter(isDot);
+        const age = t - dotOffset - Math.floor((t - dotOffset) / dotEvery) * dotEvery;
+        let distance = age * travelSpeed;
+        if (age >= 0 && age < lengthB / travelSpeed) {
+          o.scan.activeB++;
+          let j = 0;
+          while (j < lengths.length - 1 && distance > lengths[j]) distance -= lengths[j++];
+          const [x0, y0] = pathB[j]; const [x1, y1] = pathB[j + 1];
+          const u = distance / lengths[j];
+          const expected = Math.round(y0 + u * (y1 - y0)) * 960 + Math.round(x0 + u * (x1 - x0));
+          if (dotsB.length !== 1 || !dotsB.includes(expected)) o.scan.dotsB ??= t;
+        } else if (dotsB.length) o.scan.dotsB ??= t;
+      }
+      for (const i of [0, 1]) {
+        const t = stop.to + i / 12;
+        if (Math.abs(world.at(t).m - before - (i + 1) / 12) > 1e-9) o.scan.motion ??= t;
+      }
       o.cone = { n: cone, ok: coneOk, skip: coneSkip };
       // B1 螢幕區域只有 OFF 對應色
       const sid = __dv.zid['B1-screen']; let sn = 0; let sok = 0; let photoLike = 0;
       for (let p = 0; p < 960 * 540; p++) { if (__dv.mask[p] !== sid) continue; sn++; if (__dv.col(d, p * 4) === __dv.PAL[__dv.lt.OFF[__dv.base[p]]]) sok++; }
       o.screen = { n: sn, ok: sok };
-      // 燈條 dim：1F 燈條區域的像素與 DIM 對應色相同（排除精靈）
-      const nid = __dv.zid['1F-neon']; let nn = 0; let nok = 0;
-      for (let p = 0; p < 960 * 540; p++) { if (__dv.mask[p] !== nid) continue; const x = p % 960; const y = (p / 960) | 0; if (__dv.inRect(x, y, turn) || __dv.inRect(x, y, belt) || __dv.inRect(x, y, feeder) || __dv.inRect(x, y, bins) || __dv.inRect(x, y, arm) || x > 878 || y < 118) continue; nn++; if (__dv.col(d, p * 4) === __dv.PAL[__dv.lt.DIM[__dv.base[p]]]) nok++; }
       o.neon = { n: nn, ok: nok };
       const dc = __dv.decode(d); o.speed = dc;
       return o;
     })()`);
     for (const [n, ok] of Object.entries(r.same)) if (!ok) probs.push(`stop 時 ${n} 區域逐像素有變化（相鄰兩格或停機期間前後不同）`);
+    for (const [name, t] of Object.entries(r.scan.regions)) probs.push(`stop 時 ${name} t=${t} 像素有變化`);
+    if (r.scan.motion !== null) probs.push(`停機動作時鐘中斷，t=${r.scan.motion}`);
+    if (r.scan.screen !== null) probs.push(`B1 出現非 OFF 像素，t=${r.scan.screen}`);
+    if (r.scan.dotsA !== null) probs.push(`停機時路徑 A 出現資料光點，t=${r.scan.dotsA}`);
+    if (!r.scan.activeB || r.scan.dotsB !== null) probs.push(`停機時路徑 B 光點與例行時序或位置不符，t=${r.scan.dotsB}`);
     if (r.cone.n < 2000 || r.cone.ok !== r.cone.n) probs.push(`stop 時光錐區域 ${r.cone.n} 個像素中只有 ${r.cone.ok} 個等於 OFF 對應色`);
     if (r.screen.n < 10000 || r.screen.ok !== r.screen.n) probs.push(`stop 時 B1 螢幕區域 ${r.screen.n} 個像素中只有 ${r.screen.ok} 個是 OFF 對應色（出現畫面像素）`);
     if (r.neon.n < 20000 || r.neon.ok !== r.neon.n) probs.push(`stop 時 1F 燈條區域 ${r.neon.n} 個像素中只有 ${r.neon.ok} 個是 DIM 對應色`);
     if (r.speed.s !== '' || r.speed.on) probs.push(`stop 時速度表沒有熄滅（解碼 ${r.speed.s}，亮線段 ${r.speed.on}）`);
-    add('D4-state stop', probs.length === 0, probs.length ? probs.join('；') : `stop（${stopSeg.from}–${stopSeg.to} 秒，取 t=${T}、t 加六十分之一秒、t 加十二分之一秒、t=${T2}）：轉盤、輸送帶、送料盤、料箱、分揀臂區域四張畫面逐像素相同；光錐區域 ${r.cone.n} 個像素全等於 OFF 對應色（另排除機台範圍 ${r.cone.skip} 個）；B1 螢幕區域 ${r.screen.n} 個像素全是 OFF 對應色（沒有照片像素）；1F 燈條 ${r.neon.n} 個像素全是 DIM 對應色；速度表熄滅`);
+    add('D4-state stop', probs.length === 0, probs.length ? probs.join('；') : `stop（${stopSeg.from}–${stopSeg.to} 秒，取 t=${T}、t 加六十分之一秒、t 加十二分之一秒、t=${T2}）：另掃 ${r.scan.frames} 格（12fps）：機台區域全程雜湊相同，B1 全為 OFF，路徑 A 無光點、路徑 B 依例行時序移動（${r.scan.activeB} 格有光點），動作時鐘原地恢復；光錐區域 ${r.cone.n} 個像素全等於 OFF 對應色（另排除機台範圍 ${r.cone.skip} 個）；B1 螢幕區域 ${r.screen.n} 個像素全是 OFF 對應色（沒有照片像素）；1F 燈條 ${r.neon.n} 個像素全是 DIM 對應色；速度表熄滅`);
   }));
 
   // ---------- 狀態對應畫面：run（轉盤變化、B1 換圖、速度 805–850）與 slow（零件稀疏） ----------
@@ -305,7 +451,7 @@ export async function runD4(ctx) {
       o.run = avg(${r0}, 'run'); o.slow = avg(${s0}, 'slow');
       const b = (t0, st) => { let s = 0; const n = 108; for (let k = 0; k < n; k++) s += __dv.diffCount(t0 + k / 12, st, { x0: 622, x1: 735, y0: 179, y1: 186 }); return s / n; };
       o.beltRun = b(${r0}, 'run'); o.beltSlow = b(${s0}, 'slow');
-      // 轉盤旋轉速度不變：run 與 slow 的零件環旋轉角速度相同（取 data）
+      // 記錄資料設定。畫出的角速度由 D4-turn-rate 另行量測。
       o.period = __pf.doc.machine.turntablePeriod;
       // 速度
       __pf.renderAt(${s0} + 1); o.speed = __dv.decode(__dv.grab()).s;
@@ -318,7 +464,7 @@ export async function runD4(ctx) {
     if (!(r.slow < r.run * THRESH)) probs.push(`slow 轉盤零件像素數 ${r.slow.toFixed(0)} 不小於 run（${r.run.toFixed(0)}）的 ${THRESH * 100}%`);
     if (!(r.beltSlow < r.beltRun * THRESH)) probs.push(`slow 輸送帶零件像素數 ${r.beltSlow.toFixed(0)} 不小於 run（${r.beltRun.toFixed(0)}）的 ${THRESH * 100}%`);
     const v = Number(r.speed); if (!(v >= numbers['speed.lowMin'].value && v <= numbers['speed.lowMax'].value)) probs.push(`slow 時速度表解碼 ${r.speed}，不在 ${numbers['speed.lowMin'].value}–${numbers['speed.lowMax'].value}`);
-    add('D4-state slow', probs.length === 0, probs.length ? probs.join('；') : `slow 對照 run（各取段尾 9 秒、108 格平均；零件像素＝與背景不同的像素數）：轉盤 ${r.slow.toFixed(0)} 對 ${r.run.toFixed(0)}（${(100 * r.slow / r.run).toFixed(0)}%）、輸送帶 ${r.beltSlow.toFixed(0)} 對 ${r.beltRun.toFixed(0)}；門檻＝低於 run 的 ${THRESH * 100}%；轉盤轉速不變（週期 ${r.period} 秒，同一份資料）；slow 速度表 ${r.speed}`);
+    add('D4-state slow', probs.length === 0, probs.length ? probs.join('；') : `slow 對照 run（各取段尾 9 秒、108 格平均；零件像素＝與背景不同的像素數）：轉盤 ${r.slow.toFixed(0)} 對 ${r.run.toFixed(0)}（${(100 * r.slow / r.run).toFixed(0)}%）、輸送帶 ${r.beltSlow.toFixed(0)} 對 ${r.beltRun.toFixed(0)}；門檻＝低於 run 的 ${THRESH * 100}%；資料設定週期 ${r.period} 秒；slow 速度表 ${r.speed}`);
   }));
 
   // ---------- D4-flicker：週期性明滅登記 ----------
@@ -360,36 +506,81 @@ export async function runD4(ctx) {
   }));
 
   // ---------- D4-flash 光敏：沿用 V-D wcag-flash 的演算法與門檻，分析一個完整示範循環（60fps） ----------
-  await guard('D4-flash wcag', async () => {
+  async function checkFlash() {
     const { mkDet, analyzeAll, WCAG_CASES, DET_SRC, COMPACT_SRC, COMPACT_LIMIT, GW, GH, BW, AREA_PX, FPS_W } = flash;
     const probs = [];
     const selfTest = [];
     for (const [name, fn, shouldFail] of WCAG_CASES) { const a = fn(); if (a.bad !== shouldFail) probs.push(`D4 光敏自測：${name} 應${shouldFail ? '失敗' : '通過'}`); selfTest.push(a.bad ? '失敗' : '通過'); }
     const t0 = Date.now();
     const N = Math.round(doc.cycle * FPS_W);
-    const res = await open(Q, OPT, async (pg) => Promise.race([new Promise((_, rej) => setTimeout(() => rej(new Error('D4 光敏量測逾時（200 秒）')), 200000)), pg.eval(`(() => {
+    const res = await withIsolatedPage(Q, OPT, async (pg) => {
+      await pg.eval(installSrc);
+      let timer;
+      try {
+        const timeout = new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('D4 光敏量測逾時（200 秒）')), 200000);
+        });
+        const scan = pg.eval(`(() => {
       const PALc = ${JSON.stringify(PALI)};
       const lin = (c) => { const s = c / 255; return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); };
-      const LUT = new Int8Array(1 << 24).fill(-1); PALc.forEach((v, i) => { LUT[v] = i; });
+      // Canvas RGBA is read as packed pixels. Keep the RGB lookup in that byte order.
+      const littleEndian = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+      const LUT = new Int8Array(1 << 24).fill(-1);
+      PALc.forEach((v, i) => {
+        const r = (v >> 16) & 255, g = (v >> 8) & 255, b = v & 255;
+        LUT[littleEndian ? (b << 16) | (g << 8) | r : v] = i;
+      });
       const Rl = PALc.map((v) => lin((v >> 16) & 255)); const Gl = PALc.map((v) => lin((v >> 8) & 255)); const Bl = PALc.map((v) => lin(v & 255));
       const Yl = PALc.map((v, i) => 0.2126 * Rl[i] + 0.7152 * Gl[i] + 0.0722 * Bl[i]);
       const mk = (${DET_SRC}); const compact = (${COMPACT_SRC}); const np = { count: 0, first: null };
       const n = ${GW * GH}; const det = mk(n, 0.1, 20);
-      const sY = new Float64Array(n); const sR = new Float64Array(n); const sG = new Float64Array(n); const sB = new Float64Array(n);
       const cg = document.getElementById('c').getContext('2d'); const BS = ${BW * 2}; const AREA = BS * BS;
+      const averages = new Float64Array(n * 4);
+      const outsidePalette = new Uint32Array(n);
+      let previous;
       for (let i = 0; i < ${N}; i++) {
-        __pf.renderAt(i / ${FPS_W}); const d = cg.getImageData(0, 0, 960, 540).data;
-        sY.fill(0); sR.fill(0); sG.fill(0); sB.fill(0);
-        for (let y = 0; y < 540; y++) { const by = ((y / BS) | 0) * ${GW}; for (let x = 0; x < 960; x++) {
-          const q = (y * 960 + x) * 4; let k = LUT[(d[q] << 16) | (d[q + 1] << 8) | d[q + 2]];
-          if (k < 0) { np.count += 1; if (!np.first) np.first = [i, x, y]; k = 0; }
-          const b = by + ((x / BS) | 0); sY[b] += Yl[k]; sR[b] += Rl[k]; sG[b] += Gl[k]; sB[b] += Bl[k];
-        } }
-        for (let b = 0; b < n; b++) det.step(i, b, sY[b] / AREA, sR[b] / AREA, sG[b] / AREA, sB[b] / AREA);
+        __pf.renderAt(i / ${FPS_W});
+        const rgba = cg.getImageData(0, 0, 960, 540).data;
+        const pixels = new Uint32Array(rgba.buffer, rgba.byteOffset, rgba.length / 4);
+        for (let by = 0; by < ${GH}; by++) for (let bx = 0; bx < ${GW}; bx++) {
+          const x0 = bx * BS; const y0 = by * BS; const block = by * ${GW} + bx;
+          const channel = block * 4;
+          // Every frame still reaches the detector. Reuse averages only for a pixel-identical block.
+          let same = i > 0;
+          if (same) rows: for (let dy = 0; dy < BS; dy++) {
+            const start = (y0 + dy) * 960 + x0;
+            for (let p = start; p < start + BS; p++) {
+              if (pixels[p] !== previous[p]) { same = false; break rows; }
+            }
+          }
+          if (!same) {
+            let sumY = 0, sumR = 0, sumG = 0, sumB = 0, bad = 0;
+            for (let dy = 0; dy < BS; dy++) {
+              const start = (y0 + dy) * 960 + x0;
+              for (let dx = 0; dx < BS; dx++) {
+                const pixel = pixels[start + dx];
+                let k = LUT[littleEndian ? pixel & 0xffffff : pixel >>> 8];
+                if (k < 0) { bad++; np.first ??= [i, x0 + dx, y0 + dy]; k = 0; }
+                sumY += Yl[k]; sumR += Rl[k]; sumG += Gl[k]; sumB += Bl[k];
+              }
+            }
+            averages[channel] = sumY / AREA; averages[channel + 1] = sumR / AREA;
+            averages[channel + 2] = sumG / AREA; averages[channel + 3] = sumB / AREA;
+            outsidePalette[block] = bad;
+          }
+          np.count += outsidePalette[block];
+          det.step(i, block, averages[channel], averages[channel + 1], averages[channel + 2], averages[channel + 3]);
+        }
+        previous = pixels;
       }
       const cp = compact(det, ${COMPACT_LIMIT});
       return { ev: { g: cp.g, r: cp.r }, overflow: cp.overflow, nonPal: np };
-    })()`)]));
+    })()`);
+        return await Promise.race([scan, timeout]);
+      } finally {
+        clearTimeout(timer);
+      }
+    });
     const dec = (list) => { const o = {}; for (const { a, bs } of list) for (const b of bs) o[b] = a; return o; };
     const ev = { g: dec(res.ev.g), r: dec(res.ev.r) };
     if (res.nonPal.count > 0) probs.push(`非調色盤像素 ${res.nonPal.count} 個（量測失效）`);
@@ -398,7 +589,23 @@ export async function runD4(ctx) {
     if (a.g.bad) probs.push(`一般閃爍：任意 1 秒內超過 3 次，合併面積 ${a.g.worst} 像素 > ${AREA_PX}（x=${a.g.where[0]} y=${a.g.where[1]}，約第 ${a.g.where[2]} 秒）`);
     if (a.r.bad) probs.push(`紅色閃爍：合併面積 ${a.r.worst} 像素 > ${AREA_PX}`);
     const sec = Math.round((Date.now() - t0) / 1000);
-    add('D4-flash wcag', probs.length === 0, probs.length ? probs.join('；') : `一個完整示範循環 ${doc.cycle} 秒（${N} 格，60fps）：960×540 輸出以 10×10 區塊平均（等同先 2×2 平均縮成 480×270、再取 5×5 區塊）共 ${GW}×${GH} 格，沿用 V-D 演算法與門檻（1 秒內超過 3 次閃爍且合併面積 >${AREA_PX} 像素，以 480×270 計）：一般閃爍最大面積 ${a.g.worst} 像素（${a.g.hot} 個區塊曾超過 3 次／秒）、紅色 ${a.r.worst} 像素；非調色盤像素 0；耗時 ${sec} 秒；自測 ${WCAG_CASES.length} 例結果正確`);
+    return { pass: probs.length === 0, detail: probs.length ? probs.join('；') : `一個完整示範循環 ${doc.cycle} 秒（${N} 格，60fps）：960×540 輸出以 10×10 區塊平均（等同先 2×2 平均縮成 480×270、再取 5×5 區塊）共 ${GW}×${GH} 格，沿用 V-D 演算法與門檻（1 秒內超過 3 次閃爍且合併面積 >${AREA_PX} 像素，以 480×270 計）：一般閃爍最大面積 ${a.g.worst} 像素（${a.g.hot} 個區塊曾超過 3 次／秒）、紅色 ${a.r.worst} 像素；非調色盤像素 0；耗時 ${sec} 秒；自測 ${WCAG_CASES.length} 例結果正確` };
+  }
+
+  if (pendingFlash) await guard(flashId, async () => {
+    const { result, error, ms } = await pendingFlash;
+    if (error) { add(flashId, false, error.message, ms); return; }
+    add(flashId, result.pass, result.detail, ms);
+  });
+
+  if (ambient) await guard('D4-ambient', async () => {
+    const { result, error, ms } = await ambient;
+    if (error) { add('D4-ambient', false, error.message, ms); return; }
+    for (const [id, check] of [
+      ['D4-motion-light', result.flash],
+      ['D4-rain', result.rain],
+      ['D4-window-step', result.windows],
+    ]) add(id, check.pass, check.detail, ms);
   });
 
   // ---------- D4-ui 無文字、無操作、無外部請求、只有一行標題 ----------

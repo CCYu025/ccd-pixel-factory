@@ -97,7 +97,7 @@ const exists = (j) => { const u = (((j * 0.6180339887498949) % 1) + 1) % 1; retu
   })();
 
   // ---------- 一幀 ----------
-  function render(t) {
+  function render(t, { omitParts = false } = {}) {
     const S = world.at(t);
     const st = S.state; const m = S.m;
     const buf = lit(st).slice();
@@ -128,7 +128,8 @@ const exists = (j) => { const u = (((j * 0.6180339887498949) % 1) + 1) % 1; retu
         const y0 = ((rnd(seed, i, 12) * band + v * t) % band) - A.rainLen + RAIN.y0;
         for (let k = 0; k < A.rainLen; k += 1) {
           const y = Math.floor(y0) + k; if (y < RAIN.y0 || y >= RAIN.y1) continue;
-          const p = y * W + x; if (LABS[buf[p]][0] > 0.5) continue; buf[p] = LIGHTEN[buf[p]];
+          const p = y * W + x; const color = buf[p]; const lighter = LIGHTEN[color];
+          if (LABS[color][0] <= 0.5 && LABS[lighter][0] <= 0.52) buf[p] = lighter;
         }
       }
     }
@@ -160,6 +161,7 @@ const exists = (j) => { const u = (((j * 0.6180339887498949) % 1) + 1) % 1; retu
     }
     // 4c 零件
     const part = (x, y, ng) => { // 5×3
+      if (omitParts) return;
       const c1 = ng ? 22 : 55; const c2 = ng ? 34 : 47; const c3 = ng ? 22 : 33; const px = Math.round(x) - 2; const py = Math.round(y) - 1;
       fill(px, py, 3, 1, c1); fill(px + 3, py, 2, 1, c2); fill(px, py + 1, 5, 1, c2); fill(px, py + 2, 5, 1, c3);
     };
@@ -247,7 +249,10 @@ const exists = (j) => { const u = (((j * 0.6180339887498949) % 1) + 1) % 1; retu
     // 5c B2 標注螢幕：照片 → 黃色標注框 → 換下一張
     {
       const A = doc.annotate; const c = Math.floor(t / A.period); const local = t - c * A.period; const g = B2_GLASS;
-      const rect = { x: g.x0, y: g.y0, w: g.x1 - g.x0, h: g.y1 - g.y0 }; const jx = Math.floor(rnd(seed, c, 6) * 9) - 4; const jy = Math.floor(rnd(seed, c, 7) * 3) - 1;
+      const rect = { x: g.x0, y: g.y0, w: g.x1 - g.x0, h: g.y1 - g.y0 }; const rawX = Math.floor(rnd(seed, c, 6) * 9) - 4;
+      // 交替使用奇偶偏移，讓相鄰兩張照片即使抽到相同種別也會換圖。
+      const jx = (rawX & 1) === (c & 1) ? rawX : rawX + (rawX === 4 ? -1 : 1);
+      const jy = Math.floor(rnd(seed, c, 7) * 3) - 1;
       drawPhoto(buf, W, rect, Math.floor(rnd(seed, c, 8) * PHOTO_KINDS), jx, jy);
       info.b2 = { c, box: local >= A.boxAt };
       if (local >= A.boxAt) {
@@ -297,7 +302,7 @@ const exists = (j) => { const u = (((j * 0.6180339887498949) % 1) + 1) % 1; retu
     }
     return { indices: buf, info };
   }
-  return { render, info: { windows: windows.length, lenA: LEN_A, lenB: LEN_B, tData: T_DATA, D: { D1, D2, D3, D4, D5 } } };
+  return { render, info: { windows: windows.length, windowPixels: windows, lenA: LEN_A, lenB: LEN_B, tData: T_DATA, D: { D1, D2, D3, D4, D5 } } };
 }
 
 // 七段字的線段矩形（6×11，線寬 2；每個線段至少有一個只被它自己覆蓋的探測點，decode 用）

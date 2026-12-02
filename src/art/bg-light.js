@@ -48,15 +48,20 @@ const ZONE_BY_KEY = new Map(ZONES.map((z) => [z.key, z.id]));
 export function applyLighting(indices, state) {
   if (!indices || indices.length !== W * H) throw new RangeError('indices 長度必須是 W×H');
   if (state !== undefined && (state === null || typeof state !== 'object' || Array.isArray(state))) throw new TypeError('state 必須是物件');
+  // 複製自有可列舉的字串鍵，防止誤用。這不是防止惡意呼叫。
+  const snapshot = Object.create(null);
   if (state !== undefined) {
     // 只接受普通物件：原型必須是 Object.prototype 或 null（拒絕 Map、Date、繼承鍵），且不得有 Symbol 鍵
     const proto = Object.getPrototypeOf(state);
     if (proto !== Object.prototype && proto !== null) throw new TypeError('state 必須是普通物件');
-    if (Object.getOwnPropertySymbols(state).length) throw new TypeError('state 不得有 Symbol 鍵');
+    for (const key of Reflect.ownKeys(state)) {
+      if (typeof key === 'symbol') throw new TypeError('state 不得有 Symbol 鍵');
+      if (Object.getOwnPropertyDescriptor(state, key)?.enumerable) snapshot[key] = state[key];
+    }
   }
   const tables = new Array(ZONES.length + 1).fill(null);
   const seen = new Set();
-  for (const [k, v] of Object.entries(state || {})) {
+  for (const [k, v] of Object.entries(snapshot)) {
     let id = ZONE_BY_KEY.get(k);
     if (id === undefined) { const n = Number(k); id = Number.isInteger(n) && n >= 1 && n <= ZONES.length && String(n) === k ? n : undefined; }
     if (id === undefined) throw new RangeError(`未知的照明區域：${k}`);
