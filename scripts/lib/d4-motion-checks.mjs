@@ -223,7 +223,7 @@ function measureConeContinuity(render, t, state) {
       const x = Math.round(top[0] + u * (bottom[0] - top[0]));
       if (((x - plate.cx) / plate.rx) ** 2 + ((y - plate.cy) / plate.ry) ** 2 <= 1) break;
       const color = indices[y * W + x];
-      if (color >= steelStart) {
+      if (color >= steelStart && color < steelStart + STEEL.length) {
         previous = undefined;
         continue;
       }
@@ -317,6 +317,7 @@ export function checkAmbient(doc, numbers, render) {
   const weatherFrames = Math.ceil(doc.cycle * fps);
   let last;
   let lastDry;
+  let lastMachine;
   let lastClearParts;
   let lastStopped;
   let mostWindows = 0;
@@ -352,13 +353,15 @@ export function checkAmbient(doc, numbers, render) {
       }
       priorTop.set(tops);
       priorBottom.set(bottoms);
-      const clearParts = dryComp.render(t, { omitParts: true }).indices;
+      const machineFrame = dryComp.render(t, { omitActors: true }).indices;
+      const clearParts = dryComp.render(t, { omitParts: true, omitActors: true }).indices;
       const stopped = dryWorld.at(t).state === 'stop';
       if (last) {
         skyMeter.sample(last, frame, lastDry, clear, t);
         // 停機切換前後以同一底色比較零件，排除一次性的光源變化。
-        machineMeter.sample(lastDry, clear, lastClearParts, clearParts, t, stopped !== lastStopped);
+        machineMeter.sample(lastMachine, machineFrame, lastClearParts, clearParts, t, stopped !== lastStopped);
       }
+      lastMachine = machineFrame;
       lastClearParts = clearParts;
       lastStopped = stopped;
       last = frame;

@@ -329,10 +329,10 @@ export async function runD4(ctx) {
       const feeder = { x0: L.feeder.x0, x1: L.chute.x1 + 30, y0: L.feeder.y0, y1: L.feeder.y1 };
       const bins = { x0: L.binOk.x0, x1: L.binNg.x1, y0: L.binOk.y0, y1: L.binOk.y1 };
       const arm = { x0: 736, x1: 860, y0: 160, y1: 200 };
-      const h = (t, r) => { __pf.renderAt(t); return __dv.fnv(__dv.grab(), r.x0, r.y0, r.x1, r.y1); };
+      const h = (t, r) => { __pf.renderAt(t, { omitActors: true }); return __dv.fnv(__dv.grab(), r.x0, r.y0, r.x1, r.y1); };
       o.same = {}; for (const [n, r] of Object.entries({ turn, belt, feeder, bins, arm })) o.same[n] = [h(T, r), h(T + 1 / 60, r), h(T + 1 / 12, r), h(T2, r)].every((x, i, a) => x === a[0]);
       // 光錐區域 = OFF（排除轉盤範圍內會有零件精靈的像素）
-      __pf.renderAt(T); const d = __dv.grab(); let cone = 0; let coneOk = 0; let coneSkip = 0;
+      __pf.renderAt(T, { omitActors: true }); const d = __dv.grab(); let cone = 0; let coneOk = 0; let coneSkip = 0;
       for (let i = 1; i <= 5; i++) { const id = __dv.zid['1F-cone' + i];
         for (let p = 0; p < 960 * 540; p++) { if (__dv.mask[p] !== id) continue; const x = p % 960; const y = (p / 960) | 0;
           if (__dv.inRect(x, y, turn) || __dv.inRect(x, y, belt) || __dv.inRect(x, y, feeder)) { coneSkip++; continue; }
@@ -390,7 +390,7 @@ export async function runD4(ctx) {
       const before = world.at(stop.from - 1 / 12).m;
       for (let i = 0; stop.from + i / 12 < stop.to; i++) {
         const t = stop.from + i / 12;
-        __pf.renderAt(t);
+        __pf.renderAt(t, { omitActors: true });
         const frame = __dv.grab();
         o.scan.frames++;
         o.reservedRack ??= reservedInRack(frame, ${JSON.stringify(RACK_RECTS)});
@@ -468,7 +468,7 @@ export async function runD4(ctx) {
       const L = __dv.ly.L; const T = ${T}; const o = {};
       const turn = { x0: L.turntable.cx - L.turntable.rx, x1: L.turntable.cx + L.turntable.rx + 1, y0: L.turntable.cy - L.turntable.ry - 16, y1: L.turntable.cy + L.turntable.ry + 6 };
       const belt = { x0: 619, x1: 738, y0: 178, y1: 230 };
-      const h = (t, r) => { __pf.renderAt(t); return __dv.fnv(__dv.grab(), r.x0, r.y0, r.x1, r.y1); };
+      const h = (t, r) => { __pf.renderAt(t, { omitActors: true }); return __dv.fnv(__dv.grab(), r.x0, r.y0, r.x1, r.y1); };
       let tc = 0; let bc = 0; for (let k = 0; k < 24; k++) { if (h(T + k / 12, turn) !== h(T + (k + 1) / 12, turn)) tc++; if (h(T + k / 12, belt) !== h(T + (k + 1) / 12, belt)) bc++; }
       o.turnChanged = tc; o.beltChanged = bc;
       // B1 螢幕牆換圖：每十二分之一秒取 B1 螢幕區域雜湊，數有幾種；8 格各自是否有照片

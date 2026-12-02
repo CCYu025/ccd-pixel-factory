@@ -33,7 +33,6 @@ const linear = (value) => value <= 10 ? value / 3294.6 : ((value / 255 + 0.055) 
 const luminance = RGB.map(([r, g, b]) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b));
 const textHash = (value) => sha256(value.toString().replace(/\r\n/g, '\n'));
 const keyOf = ({ x, y, width, height, color, shape }) => [x, y, width, height, color, shape].join(':');
-export const actorTextKey = keyOf;
 
 function frameFor(doc, actor) {
   return actorFrames[doc.actors.definitions[actor.id].atlas][actor.floor][actor.frame];
@@ -120,7 +119,7 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
     if (present) {
       assert.equal(present, 5, '人物原圖只提供了一部分');
       for (const [path, output] of Object.entries(buildActors())) {
-        assert.equal(read(path).toString().replace(/\r\n/g, '\n'), output, path + ' 重建內容有差異');
+        assert.ok(read(path).equals(Buffer.from(output)), path + ' 重建內容有差異');
       }
     }
     add('D4-actor-sprites', true, '64 格，合法尺寸與色位。' + (present ? '五張原圖雜湊與重建內容相符' : '本機未提供人物原圖'));

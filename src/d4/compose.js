@@ -1,6 +1,6 @@
 // D4 合成器：960×540 索引緩衝區，依序疊上
-//   1 背景（bg-plate）→ 2 照明（applyLighting）→ 3 環境（窗燈、雨、水窪）→ 4 機台（送料、斜槽、轉盤、輸送帶、分揀臂、料箱）
-//   → 5 螢幕與光點（B1 照片、B2 標注、資料光點）→ 6 機櫃 LED → 7 電梯廂 → 8 七段速度表
+//   1 背景（bg-plate）→ 2 照明（applyLighting）→ 3 環境（窗燈、水窪）→ 4 機台（送料、斜槽、轉盤、輸送帶、分揀臂、料箱）
+//   → 5 螢幕與光點（B1 照片、B2 標注、資料光點）→ 6 機櫃 LED → 7 電梯廂 → 人物 → 雨絲 → 8 七段速度表
 // 最後由 boot.js 用調色盤查表轉成 RGBA。每個像素都是 PALETTE 的索引；所有亂數都是種子化的整數雜湊，同一個 t 永遠得到同一張畫面。
 import { BG, PALETTE, RGB, ROLE, STEEL } from '../palette-d4.js';
 import { W, H, getIndices } from '../art/bg-plate.js';
@@ -152,20 +152,6 @@ const exists = (j) => { const u = (((j * 0.6180339887498949) % 1) + 1) % 1; retu
         if (lvl === 0) continue;
         const T = lvl === 1 ? DIM : OFF;
         for (const px of windows[p]) buf[px] = T[buf[px]];
-      }
-    }
-    // 3b 雨：天空帶低對比雨絲，只做位移
-    {
-      const A = doc.ambient; const band = RAIN.y1 - RAIN.y0 + A.rainLen;
-      for (let i = 0; i < A.rainStreaks; i += 1) {
-        const x = Math.floor(rnd(seed, i, 10) * W);
-        const v = lerp(A.rainSpeed[0], A.rainSpeed[1], rnd(seed, i, 11));
-        const y0 = ((rnd(seed, i, 12) * band + v * t) % band) - A.rainLen + RAIN.y0;
-        for (let k = 0; k < A.rainLen; k += 1) {
-          const y = Math.floor(y0) + k; if (y < RAIN.y0 || y >= RAIN.y1) continue;
-          const p = y * W + x; const color = buf[p]; const lighter = LIGHTEN[color];
-          if (LABS[color][0] <= 0.5 && LABS[lighter][0] <= 0.52) buf[p] = lighter;
-        }
       }
     }
     // 3c 水窪漣漪：1–2 像素
@@ -353,6 +339,21 @@ const exists = (j) => { const u = (((j * 0.6180339887498949) % 1) + 1) % 1; retu
       drawActor(set, actor, frame);
     }
 
+
+    // 雨絲在人物前景。雨：天空帶低對比雨絲，只做位移
+    {
+      const A = doc.ambient; const band = RAIN.y1 - RAIN.y0 + A.rainLen;
+      for (let i = 0; i < A.rainStreaks; i += 1) {
+        const x = Math.floor(rnd(seed, i, 10) * W);
+        const v = lerp(A.rainSpeed[0], A.rainSpeed[1], rnd(seed, i, 11));
+        const y0 = ((rnd(seed, i, 12) * band + v * t) % band) - A.rainLen + RAIN.y0;
+        for (let k = 0; k < A.rainLen; k += 1) {
+          const y = Math.floor(y0) + k; if (y < RAIN.y0 || y >= RAIN.y1) continue;
+          const p = y * W + x; const color = buf[p]; const lighter = LIGHTEN[color];
+          if (LABS[color][0] <= 0.5 && LABS[lighter][0] <= 0.52) buf[p] = lighter;
+        }
+      }
+    }
     // 8 七段速度表：亮 segOn、暗 segOff；停機時整組熄滅（全部 segOff）
     {
       const P = SPEED_PANEL; const w = P.digits * P.dw + (P.digits - 1) * P.gap + 2 * P.pad; const h = P.dh + 2 * P.pad;
