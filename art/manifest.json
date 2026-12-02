@@ -46,7 +46,7 @@
     "src/art/codec.js": "71274ab411ba3cd79b88ba2f5ef5800e2b171eb917de59d3d36b7c71bf8209ba"
   },
   "outputs": {
-    "src/palette-d4.js": "bb9510e115360f94016b93abe3a9259c5f7a14d06f4c41840c7fd9e00bb795fb",
+    "src/palette-d4.js": "7b749eff50067a1184e468d8f8f31dd57346ef4393cb48c0eb8547b9250ade18",
     "src/art/bg-plate.js": "7a907450d76fd2f33ab60293b1ad06484db288b5a413867783aa4f23928e1c08",
     "src/art/bg-light.js": "52525caa9761491186ba43b63344305ed56592ff000e34c521422dd6edb6bca1"
   }

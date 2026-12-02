@@ -71,7 +71,10 @@ export const RESERVED = [
   { role: 'bubble', name: '泡泡白', hex: '#ffffff' },
 ];
 
-export const PALETTE = [...BG, ...RESERVED.map((r) => r.hex)];
+import { STEEL } from './art/steel.js';
+
+export { STEEL };
+export const PALETTE = [...BG, ...RESERVED.map((r) => r.hex), ...STEEL];
 
 export const RGB = PALETTE.map((h) => [
   parseInt(h.slice(1, 3), 16),
