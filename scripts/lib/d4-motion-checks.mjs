@@ -189,7 +189,12 @@ const lin = (c) => {
 const luminance = RGB.map(([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b));
 
 export function checkConeContinuity(render) {
-  const t = 16;
+  const samples = [[12, 'run'], [16, 'run'], [35, 'slow']];
+  const results = samples.map(([t, state]) => measureConeContinuity(render, t, state));
+  return { pass: results.every(({ pass }) => pass), detail: results.map(({ detail }) => detail).join('；') };
+}
+
+function measureConeContinuity(render, t, state) {
   const limit = 0.15;
   const steelStart = PALETTE.length - STEEL.length;
   const { indices, info } = render(t);
@@ -228,7 +233,7 @@ export function checkConeContinuity(render) {
     return { id, pairs, maxDrop, edge };
   });
   return {
-    pass: info.state === 'run' && results.length === 5 &&
+    pass: info.state === state && results.length === 5 &&
       results.every(({ pairs, maxDrop }) => pairs > 0 && maxDrop < limit),
     detail: 't=' + t + '（' + info.state + '），五道光錐中心線的相鄰非工件像素對與最大向下亮度降幅（須小於 ' + limit + '）｜' +
       results.map(({ id, pairs, maxDrop, edge }) =>
