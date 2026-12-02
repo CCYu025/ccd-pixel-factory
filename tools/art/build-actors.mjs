@@ -177,6 +177,15 @@ export function buildActors() {
     const frames = sampleFrames(source, standing);
     const ink = sharedColors(frames);
     const finished = frames.map((f) => fitFrame(finishFrame(f, ink)));
+    // 呼吸格沿用待機格的頭盔，避免生成圖的高光在換格時跳動。
+    if (id === 'eng') {
+      const standing = finished[4];
+      const breath = finished[5];
+      finished[5] = { ...standing, pixels: standing.pixels.map((q, i) => {
+        const y = Math.floor(i / standing.w);
+        return y < 15 ? q : pixel(breath, i % standing.w, y);
+      }) };
+    }
     for (const floor of id === 'eng' ? Object.keys(lights) : [homes[id]]) {
       variants.push({ id, floor, frames: finished.map(({ w, h, pixels }) => ({
         w, h, pixels: pixels.map((q) => q && rgbToHex(tint(id === 'robot' ? q.map((value) => value * 0.85) : q, lights[floor]))),
