@@ -517,24 +517,43 @@ export async function runD4(ctx) {
       const mk = (${DET_SRC}); const compact = (${COMPACT_SRC}); const np = { count: 0, first: null };
       const n = ${GW * GH}; const det = mk(n, 0.1, 20);
       const cg = document.getElementById('c').getContext('2d'); const BS = ${BW * 2}; const AREA = BS * BS;
+      const averages = new Float64Array(n * 4);
+      const outsidePalette = new Uint32Array(n);
+      let previous;
       for (let i = 0; i < ${N}; i++) {
         __pf.renderAt(i / ${FPS_W});
         const rgba = cg.getImageData(0, 0, 960, 540).data;
         const pixels = new Uint32Array(rgba.buffer, rgba.byteOffset, rgba.length / 4);
         for (let by = 0; by < ${GH}; by++) for (let bx = 0; bx < ${GW}; bx++) {
-          const x0 = bx * BS; const y0 = by * BS;
-          let sumY = 0, sumR = 0, sumG = 0, sumB = 0;
-          for (let dy = 0; dy < BS; dy++) {
+          const x0 = bx * BS; const y0 = by * BS; const block = by * ${GW} + bx;
+          const channel = block * 4;
+          // Every frame still reaches the detector. Reuse averages only for a pixel-identical block.
+          let same = i > 0;
+          if (same) rows: for (let dy = 0; dy < BS; dy++) {
             const start = (y0 + dy) * 960 + x0;
-            for (let dx = 0; dx < BS; dx++) {
-              const pixel = pixels[start + dx];
-              let k = LUT[littleEndian ? pixel & 0xffffff : pixel >>> 8];
-              if (k < 0) { np.count++; np.first ??= [i, x0 + dx, y0 + dy]; k = 0; }
-              sumY += Yl[k]; sumR += Rl[k]; sumG += Gl[k]; sumB += Bl[k];
+            for (let p = start; p < start + BS; p++) {
+              if (pixels[p] !== previous[p]) { same = false; break rows; }
             }
           }
-          det.step(i, by * ${GW} + bx, sumY / AREA, sumR / AREA, sumG / AREA, sumB / AREA);
+          if (!same) {
+            let sumY = 0, sumR = 0, sumG = 0, sumB = 0, bad = 0;
+            for (let dy = 0; dy < BS; dy++) {
+              const start = (y0 + dy) * 960 + x0;
+              for (let dx = 0; dx < BS; dx++) {
+                const pixel = pixels[start + dx];
+                let k = LUT[littleEndian ? pixel & 0xffffff : pixel >>> 8];
+                if (k < 0) { bad++; np.first ??= [i, x0 + dx, y0 + dy]; k = 0; }
+                sumY += Yl[k]; sumR += Rl[k]; sumG += Gl[k]; sumB += Bl[k];
+              }
+            }
+            averages[channel] = sumY / AREA; averages[channel + 1] = sumR / AREA;
+            averages[channel + 2] = sumG / AREA; averages[channel + 3] = sumB / AREA;
+            outsidePalette[block] = bad;
+          }
+          np.count += outsidePalette[block];
+          det.step(i, block, averages[channel], averages[channel + 1], averages[channel + 2], averages[channel + 3]);
         }
+        previous = pixels;
       }
       const cp = compact(det, ${COMPACT_LIMIT});
       return { ev: { g: cp.g, r: cp.r }, overflow: cp.overflow, nonPal: np };
