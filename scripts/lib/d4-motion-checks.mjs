@@ -4,7 +4,7 @@ import { B1_CELLS, B2_GLASS, L, RAIN, TURN } from '../../src/d4/layout.js';
 import { drawPhoto, PHOTO_KINDS } from '../../src/d4/photos.js';
 import { createD4World, rnd } from '../../src/d4/state.js';
 import { photos, racks } from '../../src/art/sprites.js';
-import { RGB } from '../../src/palette-d4.js';
+import { PALETTE, RGB, STEEL } from '../../src/palette-d4.js';
 import { W, getIndices } from '../../src/art/bg-plate.js';
 import { DIM, OFF } from '../../src/art/bg-light.js';
 
@@ -188,6 +188,52 @@ const lin = (c) => {
 };
 const luminance = RGB.map(([r, g, b]) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b));
 
+export function checkConeContinuity(render) {
+  const t = 16;
+  const limit = 0.15;
+  const steelStart = PALETTE.length - STEEL.length;
+  const { indices, info } = render(t);
+  const plate = L.turntable;
+  const results = L.cameras.map(({ id, ring, cone: [a, b, c, d] }) => {
+    const top = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    const bottom = [(c[0] + d[0]) / 2, (c[1] + d[1]) / 2];
+    // 略過燈罩的亮邊，沿光錐中軸往下取樣至盤面上緣。
+    const start = Math.max(Math.ceil(top[1]), ring.cy + ring.ry + (id === 2 ? 3 : 1));
+    let previous;
+    let pairs = 0;
+    let maxDrop = 0;
+    let edge;
+    for (let y = start; y <= Math.floor(bottom[1]); y++) {
+      const u = (y - top[1]) / (bottom[1] - top[1]);
+      const x = Math.round(top[0] + u * (bottom[0] - top[0]));
+      if (((x - plate.cx) / plate.rx) ** 2 + ((y - plate.cy) / plate.ry) ** 2 <= 1) break;
+      const color = indices[y * W + x];
+      if (color >= steelStart) {
+        previous = undefined;
+        continue;
+      }
+      const current = luminance[color];
+      if (previous !== undefined) {
+        pairs++;
+        const drop = previous - current;
+        if (drop > maxDrop) {
+          maxDrop = drop;
+          edge = [x, y];
+        }
+      }
+      previous = current;
+    }
+    return { id, pairs, maxDrop, edge };
+  });
+  return {
+    pass: info.state === 'run' && results.length === 5 &&
+      results.every(({ pairs, maxDrop }) => pairs > 0 && maxDrop < limit),
+    detail: 't=' + t + '（' + info.state + '），五道光錐中心線的相鄰非工件像素對與最大向下亮度降幅（須小於 ' + limit + '）｜' +
+      results.map(({ id, pairs, maxDrop, edge }) =>
+        '光錐 ' + id + '：' + pairs + ' 對，' + maxDrop.toFixed(5) + (edge ? '（' + edge.join('、') + '）' : '')).join('；'),
+  };
+}
+
 function lightMeter(bounds, block) {
   const { x0, y0, x1, y1 } = bounds;
   const cols = x1 - x0;
@@ -196,7 +242,7 @@ function lightMeter(bounds, block) {
   const integral = new Float64Array(stride * (rows + 1));
   let peak = { delta: 0 };
   return {
-    sample(old, now, oldBase, nowBase, t) {
+    sample(old, now, oldBase, nowBase, t, lightingCut = false) {
       for (let y = 0; y < rows; y++) {
         let sum = 0;
         const start = (y0 + y) * W + x0;
@@ -204,7 +250,9 @@ function lightMeter(bounds, block) {
         for (let x = 0; x < cols; x++) {
           const p = start + x;
           if (old[p] !== now[p] || oldBase[p] !== nowBase[p]) {
-            sum += luminance[now[p]] - luminance[nowBase[p]] - (luminance[old[p]] - luminance[oldBase[p]]);
+            const oldBackground = lightingCut ? nowBase[p] : oldBase[p];
+            const oldLayer = old[p] === oldBase[p] ? 0 : luminance[old[p]] - luminance[oldBackground];
+            sum += luminance[now[p]] - luminance[nowBase[p]] - oldLayer;
           }
           integral[row + x + 1] = sum + integral[row - stride + x + 1];
         }
@@ -255,6 +303,7 @@ export function checkAmbient(doc, numbers, render) {
   let last;
   let lastDry;
   let lastClearParts;
+  let lastStopped;
   let mostWindows = 0;
   let changed = 0;
   let firstWindow;
@@ -289,11 +338,14 @@ export function checkAmbient(doc, numbers, render) {
       priorTop.set(tops);
       priorBottom.set(bottoms);
       const clearParts = dryComp.render(t, { omitParts: true }).indices;
+      const stopped = dryWorld.at(t).state === 'stop';
       if (last) {
         skyMeter.sample(last, frame, lastDry, clear, t);
-        machineMeter.sample(lastDry, clear, lastClearParts, clearParts, t);
+        // 停機切換前後以同一底色比較零件，排除一次性的光源變化。
+        machineMeter.sample(lastDry, clear, lastClearParts, clearParts, t, stopped !== lastStopped);
       }
       lastClearParts = clearParts;
+      lastStopped = stopped;
       last = frame;
     }
     if (lastDry) {

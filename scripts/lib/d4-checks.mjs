@@ -7,7 +7,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { installD4 } from './d4-page.mjs';
-import { checkAnnotation, checkPhotoShapes, checkRingCoverage, checkTurnRate, motionRenderer } from './d4-motion-checks.mjs';
+import { checkAnnotation, checkConeContinuity, checkPhotoShapes, checkRingCoverage, checkTurnRate, motionRenderer } from './d4-motion-checks.mjs';
 
 export async function runD4(ctx) {
   const { ROOT, add, guard, selected, withPage, withIsolatedPage, json, numbers, SEG_INV, flash, allRequests, allFailed, origin, serveHits } = ctx;
@@ -38,6 +38,7 @@ export async function runD4(ctx) {
   const render = motionRenderer(doc, numbers);
   for (const [id, check] of [
     ['D4-turn-rate', () => checkTurnRate(doc, render)],
+    ['D4-cone-continuity', () => checkConeContinuity(render)],
     ['D4-ring-coverage', () => checkRingCoverage(render)],
     ['D4-photo-shapes', checkPhotoShapes],
     ['D4-B2 annotation', () => checkAnnotation(doc, render)],

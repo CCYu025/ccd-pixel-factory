@@ -73,15 +73,6 @@ export function createCompositor({ doc, world }) {
     let a = litCache.get(state);
     if (!a) {
       a = applyLighting(base, doc.states[state].lights);
-      // 轉盤床面保留暗底，光錐在上方清楚可見。照明分界固定，不隨工件移動。
-      const { cx, cy, rx, ry } = L.turntable;
-      for (let y = cy - ry - 2; y <= cy + ry + 1; y += 1) {
-        for (let x = cx - rx; x <= cx + rx; x += 1) {
-          const p = y * W + x;
-          if (mask[p] === zoneId['1F-neon']) a[p] = DIM[base[p]];
-          if (mask[p] >= zoneId['1F-cone1'] && mask[p] <= zoneId['1F-cone5']) a[p] = OFF[base[p]];
-        }
-      }
       litCache.set(state, a);
     }
     return a;
