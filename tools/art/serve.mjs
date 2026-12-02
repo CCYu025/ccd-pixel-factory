@@ -7,10 +7,12 @@ import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.png': 'image/png' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2' };
 // 白名單（小寫、以 / 分隔、相對於 repo 根）：目錄以 / 結尾，檔案為完整路徑；其餘一律 404
-const ALLOW_DIRS = ['tools/art/', 'src/'];
-const ALLOW_FILES = ['art/manifest.json', 'art/raw/d4/d4-b.png'];
+const ALLOW_DIRS = ['tools/art/', 'src/', 'data/', 'assets/'];
+const ALLOW_FILES = ['art/manifest.json', 'art/raw/d4/d4-b.png', 'index.html'];
+// 副檔名白名單：目錄放行之外再擋一層（.env、備份檔等一律不送）
+const ALLOW_EXT = new Set(['.html', '.js', '.json', '.png', '.css', '.woff2']);
 
 /** 把請求路徑轉成相對路徑；不合格（含 : 或 ~、空段、.、..、.git 開頭、或不在白名單）回傳 null。 */
 export function resolveRequest(rawPath) {
@@ -23,6 +25,10 @@ export function resolveRequest(rawPath) {
     if (s === '' || s === '.' || s === '..' || s.includes(':') || s.includes('~')) return null;
     if (s.toLowerCase().startsWith('.git')) return null;
   }
+  if (segs.some((s) => s.startsWith('.'))) return null; // 任何點開頭的目錄或檔名一律不送
+  const last = segs[segs.length - 1].toLowerCase();
+  if (/\.local(\.|$)/.test(last)) return null; // *.local.* 一律不送
+  if (!ALLOW_EXT.has(extname(last))) return null;
   const lower = segs.join('/').toLowerCase();
   if (!(ALLOW_FILES.includes(lower) || ALLOW_DIRS.some((d) => lower.startsWith(d)))) return null;
   return segs.join('/');

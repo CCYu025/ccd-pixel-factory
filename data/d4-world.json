@@ -1,0 +1,84 @@
+{
+  "$comment": "D4 動態背景（第 2a 期）的示範時間軸與動態參數。時間單位為秒；所有時間、範圍、速度、數量都在這裡，程式不寫死（D 序號與座標除外）。每一段都是示範用的狀態，不是真實事件：標 demo=true、出處 demo，不得出現警示燈、泡泡或事件演出。速度表的數值範圍引用 numbers.json（附 tier 與 source）。",
+  "meta": { "tier": "mock", "source": "demo", "demo": true },
+  "seed": 4417,
+  "cycle": 90,
+  "segments": [
+    { "id": "seg1", "from": 0, "to": 20, "state": "run", "demo": true, "source": "demo" },
+    { "id": "seg2", "from": 20, "to": 50, "state": "slow", "demo": true, "source": "demo" },
+    { "id": "seg3", "from": 50, "to": 60, "state": "run", "demo": true, "source": "demo" },
+    { "id": "seg4", "from": 60, "to": 72, "state": "stop", "demo": true, "source": "demo" },
+    { "id": "seg5", "from": 72, "to": 90, "state": "run", "demo": true, "source": "demo" }
+  ],
+  "states": {
+    "run": {
+      "density": 1,
+      "lights": { "1F-neon": "on", "1F-cone1": "on", "1F-cone2": "on", "1F-cone3": "on", "1F-cone4": "on", "1F-cone5": "on", "B1-screen": "on" }
+    },
+    "slow": {
+      "density": 0.25,
+      "lights": { "1F-neon": "on", "1F-cone1": "on", "1F-cone2": "on", "1F-cone3": "on", "1F-cone4": "on", "1F-cone5": "on", "B1-screen": "on" }
+    },
+    "stop": {
+      "density": 0,
+      "lights": { "1F-neon": "dim", "1F-cone1": "off", "1F-cone2": "off", "1F-cone3": "off", "1F-cone4": "off", "1F-cone5": "off", "B1-screen": "off" }
+    }
+  },
+  "machine": {
+    "spawnEvery": 1.2,
+    "spiralSec": 3,
+    "chuteSec": 2,
+    "turntablePeriod": 8,
+    "rideTurns": 1.5,
+    "photoTurn": 0.25,
+    "transferSec": 0.8,
+    "beltSec": 3.2,
+    "armSec": 1,
+    "defectRate": 0.1,
+    "shakePeriod": 1,
+    "beltTickGap": 7,
+    "binRows": { "ok": 7, "ng": 5 },
+    "binPerRow": { "ok": 12, "ng": 2 }
+  },
+  "data": {
+    "travelSpeed": 160,
+    "cells": 8
+  },
+  "annotate": { "period": 6, "boxAt": 3, "dotEvery": 12, "dotOffset": 6 },
+  "racks": { "ledPeriods": [1, 1.4, 2, 3.1], "ledsPerRack": 6 },
+  "ambient": {
+    "rainStreaks": 70,
+    "rainStreaksMax": 100,
+    "rainSpeed": [40, 70],
+    "rainLen": 3,
+    "puddleSlots": 4,
+    "puddlePeriod": [3, 5],
+    "rippleSec": 1.5,
+    "windowCandidates": 14,
+    "windowEvery": 3,
+    "windowFade": 1.5
+  },
+  "speedPanel": {
+    "tier": "mock",
+    "source": "mock",
+    "run": ["speed.floatMin", "speed.floatMax"],
+    "slow": ["speed.lowMin", "speed.lowMax"],
+    "stepKey": "speed.stepMax",
+    "frames": [14, 24],
+    "runSeedOffset": 101,
+    "slowSeedOffset": 202
+  },
+  "flicker": {
+    "rackLed": 1,
+    "window": 3,
+    "annotate": 6,
+    "feederShake": 1,
+    "speedPanel": 1,
+    "photoSwap": 1.2,
+    "ripple": 1.5
+  },
+  "sr": {
+    "title": "一位工程師與 AI 檢測機的日常",
+    "description": "四層剖面工廠的自動播放背景，沒有任何操作。一樓是整條產線：送料盤、轉盤、輸送帶與兩個料箱，牆上的七段燈號顯示速度。地下一樓是看圖室，八個螢幕輪播零件照片。地下二樓是標注室，地下三樓是機房。資料沿線從一樓送到地下一樓。這是示範用的狀態循環：運轉、降速、運轉、停機、運轉。"
+  }
+}

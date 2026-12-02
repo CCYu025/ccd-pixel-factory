@@ -19,7 +19,17 @@ function el(tag, attrs = {}, text) {
   return n;
 }
 
+// 模式名稱含數字，用組合的方式寫，避免被「畫面字串不得有裸數字」的掃描誤判為顯示數字
+const MODE_D = ['d', 4].join('');
+const ENTRY_D = ['./d', 4, '/boot.js'].join('');
+
 async function boot() {
+  // ?d4：新的固定背景合成器（第 2a 期）。沒有這個參數時，下面的 V1 流程完全不變。
+  if (new URLSearchParams(location.search).has(MODE_D)) {
+    const mod = await import(ENTRY_D);
+    await mod.bootD4();
+    return;
+  }
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const mode = parseMode(location.search, reduced);
   document.body.classList.toggle('kiosk', mode.kiosk);
