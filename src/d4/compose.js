@@ -262,7 +262,7 @@ const exists = (j) => { const u = (((j * 0.6180339887498949) % 1) + 1) % 1; retu
       }
       // B2 → B3 光點（標注完成的資料）
       const k = Math.floor((t - A.dotOffset) / A.dotEvery); const age = t - A.dotOffset - k * A.dotEvery; const dur = LEN_B / doc.data.travelSpeed;
-      if (st !== 'stop' && age >= 0 && age < dur) { const [x, y] = polyAt(PATH_B, age / dur); dot(Math.round(x), Math.round(y)); info.dots += 1; }
+      if (age >= 0 && age < dur) { const [x, y] = polyAt(PATH_B, age / dur); dot(Math.round(x), Math.round(y)); info.dots += 1; }
     }
 
     // 6 B3 機櫃 LED：每顆自己的週期，≤ 2 次／秒
