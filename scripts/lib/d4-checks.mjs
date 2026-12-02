@@ -545,7 +545,7 @@ export async function runD4(ctx) {
       return { n: pos.length, worst, changing };
     })()`);
     if (led.worst > 4) probs.push(`機櫃 LED 在任意 1 秒內變化 ${led.worst} 次（>4 次，即超過 2 次閃爍）`);
-    if (led.changing < Math.ceil(42 * 0.9)) probs.push(`只有 ${led.changing} 顆 LED 有明滅（檢查失效）`);
+    if (led.changing < 107) probs.push(`只有 ${led.changing} 顆 LED 有明滅（檢查失效）`);
     add('D4-flicker registry', probs.length === 0, probs.length ? probs.slice(0, 5).join('；') : `d4-world.json 登記的 ${KEYS.length} 個週期性明滅，頻率皆 ≤2Hz（${rows.join('、')}），實際使用的週期都不比登記的快；src/d4 靜態掃描沒有寫死頻率的明暗切換；機櫃 ${led.n} 個像素逐格量測 12 秒，任意 1 秒內最多變化 ${led.worst} 次（≤4，即 ≤2Hz），${led.changing} 顆 LED 有明滅`);
   }));
 
