@@ -49,5 +49,46 @@
     "src/palette-d4.js": "7b749eff50067a1184e468d8f8f31dd57346ef4393cb48c0eb8547b9250ade18",
     "src/art/bg-plate.js": "7a907450d76fd2f33ab60293b1ad06484db288b5a413867783aa4f23928e1c08",
     "src/art/bg-light.js": "52525caa9761491186ba43b63344305ed56592ff000e34c521422dd6edb6bca1"
+  },
+  "sprites": {
+    "sources": [
+      {
+        "file": "art/raw/sprites/ring.png",
+        "sha256": "2148c262d078cd206a3b3ac3b69a8738043ee8809fa7f05f9b0aabf048f1f14a",
+        "width": 1536,
+        "height": 1024,
+        "generation": "ChatGPT 圖片生成，透過 Codex CLI",
+        "promptFiles": [
+          "art/prompts/common.txt",
+          "art/prompts/p-ring.txt"
+        ]
+      },
+      {
+        "file": "art/raw/sprites/photo.png",
+        "sha256": "156b2a1f77a1761f33428b96e588f2b066793016ae2a16c5b6687ddbae5a178e",
+        "width": 1774,
+        "height": 887,
+        "generation": "ChatGPT 圖片生成，透過 Codex CLI",
+        "promptFiles": [
+          "art/prompts/common.txt",
+          "art/prompts/p-photo.txt"
+        ]
+      },
+      {
+        "file": "art/raw/sprites/rack.png",
+        "sha256": "a98f5075d6e01cbb2e0f8ed0ced9d1e96cf90825312540d6f8db9c5b1ca3560f",
+        "width": 1536,
+        "height": 1024,
+        "generation": "ChatGPT 圖片生成，透過 Codex CLI",
+        "promptFiles": [
+          "art/prompts/common.txt",
+          "art/prompts/p-rack.txt"
+        ]
+      }
+    ],
+    "output": {
+      "file": "src/art/sprites.js",
+      "sha256": "547bdf396e433148ac2d6bcdd395ff73f74aaaf680cf538de1b657ee1f7e3313"
+    }
   }
 }

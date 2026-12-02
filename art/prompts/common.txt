@@ -1,0 +1,3 @@
+Use your built-in image generation tool to create exactly one image. Do not run any shell commands.
+Style: crisp pixel art matching a dark neon cyberpunk factory game (magenta key light from the left, cyan fill from the right), clear chunky pixels, limited palette, no blur.
+Strict: absolutely no text, no letters, no numbers, no logos, no watermark. Generic fictional objects only.
