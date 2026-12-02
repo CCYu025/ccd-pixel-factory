@@ -2,7 +2,7 @@
 //   1 背景（bg-plate）→ 2 照明（applyLighting）→ 3 環境（窗燈、雨、水窪）→ 4 機台（送料、斜槽、轉盤、輸送帶、分揀臂、料箱）
 //   → 5 螢幕與光點（B1 照片、B2 標注、資料光點）→ 6 機櫃 LED → 7 電梯廂 → 8 七段速度表
 // 最後由 boot.js 用調色盤查表轉成 RGBA。每個像素都是 PALETTE 的索引；所有亂數都是種子化的整數雜湊，同一個 t 永遠得到同一張畫面。
-import { BG, RGB, ROLE } from '../palette-d4.js';
+import { BG, PALETTE, RGB, ROLE, STEEL } from '../palette-d4.js';
 import { W, H, getIndices } from '../art/bg-plate.js';
 import { DIM, OFF, applyLighting, getMask, ZONES } from '../art/bg-light.js';
 import { rings, smallRings, stackedRings, racks, TRANSPARENT } from '../art/sprites.js';
@@ -54,6 +54,13 @@ const LIGHTEN = BG.map((_, i) => {
   return best;
 });
 
+// 保留原素材的輪廓與紋理，將雜色收斂成物件灰。燈下只提高亮面的色階。
+const steelStart = PALETTE.length - STEEL.length;
+const ringColors = PALETTE.map((hex) => {
+  const lightness = toLab(hex)[0];
+  const shade = Math.min(5, Math.max(0, Math.floor((lightness - 0.28) * 12)));
+  return [steelStart + 4 + shade, steelStart + 4 + shade + Number(shade >= 2)];
+});
 export function createCompositor({ doc, world }) {
   const seed = doc.seed;
   const M = doc.machine; const TL = world.timeline;
@@ -64,7 +71,19 @@ export function createCompositor({ doc, world }) {
   const litCache = new Map();
   const lit = (state) => {
     let a = litCache.get(state);
-    if (!a) { a = applyLighting(base, doc.states[state].lights); litCache.set(state, a); }
+    if (!a) {
+      a = applyLighting(base, doc.states[state].lights);
+      // 轉盤床面保留暗底，光錐在上方清楚可見。照明分界固定，不隨工件移動。
+      const { cx, cy, rx, ry } = L.turntable;
+      for (let y = cy - ry - 2; y <= cy + ry + 1; y += 1) {
+        for (let x = cx - rx; x <= cx + rx; x += 1) {
+          const p = y * W + x;
+          if (mask[p] === zoneId['1F-neon']) a[p] = DIM[base[p]];
+          if (mask[p] >= zoneId['1F-cone1'] && mask[p] <= zoneId['1F-cone5']) a[p] = OFF[base[p]];
+        }
+      }
+      litCache.set(state, a);
+    }
     return a;
   };
 
@@ -177,16 +196,16 @@ const exists = (j) => { const u = (((j * 0.6180339887498949) % 1) + 1) % 1; retu
       }
     }
     // 4c 零件
-    const part = (x, y, id, variants = smallRings, protectCone = false) => {
+    const part = (x, y, id, variants = smallRings) => {
       if (omitParts) return;
       const sprite = variants[Math.floor(rnd(seed, id, 9) * variants.length)];
       const px = Math.round(x) - (sprite.w >> 1); const py = Math.round(y) - (sprite.h >> 1);
+      // 用工件上方的固定光錐範圍選色，停機時保留同一組工件色階。
+      const light = mask[(Math.round(y) - 16) * W + Math.round(x)];
+      const underCone = light >= zoneId['1F-cone1'] && light <= zoneId['1F-cone5'];
       for (let sy = 0; sy < sprite.h; sy += 1) for (let sx = 0; sx < sprite.w; sx += 1) {
         const color = sprite.indices[sy * sprite.w + sx];
-        const p = (py + sy) * W + px + sx;
-        const cone = mask[p] >= zoneId['1F-cone1'] && mask[p] <= zoneId['1F-cone5'];
-        const bright = LABS[base[p]][0] >= (protectCone && cone ? 0.49 : 0.56);
-        if (color !== TRANSPARENT && !bright) set(px + sx, py + sy, color);
+        if (color !== TRANSPARENT) set(px + sx, py + sy, ringColors[color][Number(underCone)]);
       }
     };
     for (const { j, age } of partsAt(m, 0, D1)) {
@@ -200,7 +219,7 @@ const exists = (j) => { const u = (((j * 0.6180339887498949) % 1) + 1) % 1; retu
       return { j, x: TURN.cx + TURN.a * Math.cos(angle), y: TURN.cy + TURN.b * Math.sin(angle) };
     });
     table.sort((a, b) => a.y - b.y);
-    for (const p of table) part(p.x, p.y, p.j, rings, true);
+    for (const p of table) part(p.x, p.y, p.j, rings);
     info.tableParts = table.length;
     // 轉盤 → 輸送帶 → 分揀臂
     for (const { j, age } of partsAt(m, D3, D4)) { const u = (age - D3) / M.transferSec; part(lerp(TURN.cx + TURN.a, BELT.x0, u), lerp(TURN.cy, BELT.y, u) - Math.sin(u * Math.PI) * 4, j); }
