@@ -51,9 +51,9 @@
     }
   },
   "outputs": {
-    "palette": "6a76bf57087e4d1311a0279b13951cd2b388cbb1db3d8e2fab18d3dd1813450c",
-    "sprites": "384f32ea33e007cd181a5eee864876a078cdd68a0a159599fdf9f3c267d69218"
+    "palette": "6f981aae4c6623bd9dda61149373139eb2ad626b0a6fd0c8f96aade0a4f95109",
+    "sprites": "2fdf5e64bba2b61d6caf5b89e2979438f320b7b8aab089dff93d33e51bb017b7"
   },
   "colors": 32,
-  "maxError": 0.06833041103489497
+  "maxError": 0.07130999804406098
 }

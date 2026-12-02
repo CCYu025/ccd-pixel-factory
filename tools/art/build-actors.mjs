@@ -95,7 +95,7 @@ function scale3x(frame) {
       (d === b && e !== g) || (d === j && e !== a) ? d : e, e, (b === f && e !== k) || (j === f && e !== c) ? f : e,
       d === j ? d : e, (d === j && e !== k) || (j === f && e !== g) ? j : e, j === f ? f : e,
     ];
-    for (let row = 0; row < 3; row++) pixels.splice((3 * y + row) * w + 3 * x, 3, ...block.slice(row * 3, row * 3 + 3));
+    for (let row = 0; row < 3; row++) for (let col = 0; col < 3; col++) pixels[(3 * y + row) * w + 3 * x + col] = block[row * 3 + col];
   }
   return { w, h, pixels };
 }
@@ -172,14 +172,14 @@ export function buildActors() {
     const prompt = 'art/prompts/p-' + id + '.txt';
     if (!fs.existsSync(new URL(path, root))) throw new Error('缺少人物原圖 ' + path);
     const source = read(path);
-    sources[id] = { path, sha256: sha256(source), prompt, promptSha256: sha256(read(prompt)),
+    sources[id] = { path, sha256: sha256(source), prompt, promptSha256: sha256(read(prompt).toString().replace(/\r\n/g, '\n')),
       references: id === 'eng' ? ['plate/D4-b.png'] : ['plate/D4-b.png', 'chars/eng.png'] };
     const frames = sampleFrames(source, standing);
     const ink = sharedColors(frames);
     const finished = frames.map((f) => fitFrame(finishFrame(f, ink)));
     for (const floor of id === 'eng' ? Object.keys(lights) : [homes[id]]) {
       variants.push({ id, floor, frames: finished.map(({ w, h, pixels }) => ({
-        w, h, pixels: pixels.map((q) => q && rgbToHex(tint(q, lights[floor]))),
+        w, h, pixels: pixels.map((q) => q && rgbToHex(tint(id === 'robot' ? q.map((value) => value * 0.85) : q, lights[floor]))),
       })) });
     }
   }
