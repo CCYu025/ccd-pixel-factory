@@ -228,27 +228,39 @@ export async function runD4(ctx) {
   // ---------- D4-seg 七段字解碼（逐格）與狀態對應的速度範圍 ----------
   await guard('D4-seg speed-decode', () => open(Q, OPT, async (pg) => {
     const NV = (k) => numbers[k].value;
-    const r = await pg.eval(`(() => {
-      const o = { run: { n: 0, min: 1e9, max: -1 }, slow: { n: 0, min: 1e9, max: -1 }, stop: { n: 0, blank: 0, off: 0 }, bad: [], mismatch: 0, minDigit: __dv.ly.SPEED_PANEL.dw + 'x' + __dv.ly.SPEED_PANEL.dh };
-      for (const offset of [0, 3600, 86400]) for (let local = 0; local < (offset === 0 ? 180 : __pf.doc.cycle); local += 0.25) {
-        const t = offset + local;
-        __pf.renderAt(t); const d = __dv.grab(); const F = __pf.world.at(t); const r = __dv.decode(d);
-        if (r.bad) o.bad.push('t=' + t + ' 有 ' + r.bad + ' 個線段探測點既不是亮也不是暗');
-        if (F.state === 'stop') { o.stop.n++; if (r.s === '') o.stop.blank++; if (r.on === 0 && r.off === 21) o.stop.off++; continue; }
-        const v = Number(r.s); const k = F.state; o[k].n++; o[k].min = Math.min(o[k].min, v); o[k].max = Math.max(o[k].max, v);
-        if (r.s !== F.speedText) o.mismatch++;
-      }
-      return o;
+    const scans = await pg.eval(`(() => {
+      const minDigit = __dv.ly.SPEED_PANEL.dw + 'x' + __dv.ly.SPEED_PANEL.dh;
+      return [0, 3600, 86400].map((offset) => {
+        const o = {
+          offset, minDigit, run: { n: 0, min: 1e9, max: -1 }, slow: { n: 0, min: 1e9, max: -1 },
+          stop: { n: 0, blank: 0, off: 0 }, bad: [], mismatch: 0,
+        };
+        const duration = offset === 0 ? 180 : __pf.doc.cycle;
+        for (let local = 0; local < duration; local += 0.25) {
+          const t = offset + local;
+          __pf.renderAt(t); const d = __dv.grab(); const F = __pf.world.at(t); const r = __dv.decode(d);
+          if (r.bad) o.bad.push('t=' + t + ' 有 ' + r.bad + ' 個線段探測點既不是亮也不是暗');
+          if (F.state === 'stop') { o.stop.n++; if (r.s === '') o.stop.blank++; if (r.on === 0 && r.off === 21) o.stop.off++; continue; }
+          const v = Number(r.s); const k = F.state; o[k].n++; o[k].min = Math.min(o[k].min, v); o[k].max = Math.max(o[k].max, v);
+          if (r.s !== F.speedText) o.mismatch++;
+        }
+        return o;
+      });
     })()`);
     const probs = [];
-    if (r.bad.length) probs.push(...r.bad.slice(0, 2));
-    if (r.mismatch) probs.push(`${r.mismatch} 格畫面解碼與資料不一致`);
-    if (r.run.n < 100 || r.slow.n < 100 || r.stop.n < 30) probs.push(`取樣不足（run ${r.run.n}、slow ${r.slow.n}、stop ${r.stop.n}）`);
-    if (r.run.min < NV('speed.floatMin') || r.run.max > NV('speed.floatMax')) probs.push(`run 解碼 ${r.run.min}–${r.run.max} 超出 ${NV('speed.floatMin')}–${NV('speed.floatMax')}`);
-    if (r.slow.min < NV('speed.lowMin') || r.slow.max > NV('speed.lowMax')) probs.push(`slow 解碼 ${r.slow.min}–${r.slow.max} 超出 ${NV('speed.lowMin')}–${NV('speed.lowMax')}`);
-    if (r.run.max - r.run.min < 5 || r.slow.max - r.slow.min < 5) probs.push('速度沒有浮動（檢查失效）');
-    if (r.stop.blank !== r.stop.n || r.stop.off !== r.stop.n) probs.push(`stop 時速度表沒有全部熄滅（解碼為空 ${r.stop.blank}／${r.stop.n}、21 個線段全暗 ${r.stop.off}／${r.stop.n}）`);
-    add('D4-seg speed-decode', probs.length === 0, probs.length ? probs.join('；') : `逐格解碼畫面上的七段字（每位 ${r.minDigit}，線段亮＝segOn、暗＝segOff；run ${r.run.n} 格、slow ${r.slow.n} 格、stop ${r.stop.n} 格，每 0.25 秒取樣，自起始取兩個循環，自 3600 秒及 86400 秒各取一個循環）：run ${r.run.min}–${r.run.max} 落在 [${NV('speed.floatMin')}, ${NV('speed.floatMax')}]；slow ${r.slow.min}–${r.slow.max} 落在 [${NV('speed.lowMin')}, ${NV('speed.lowMax')}]；stop 全部熄滅；畫面與資料逐格一致`);
+    const bands = [];
+    for (const r of scans) {
+      const label = `自 t=${r.offset}`;
+      if (r.bad.length) probs.push(...r.bad.slice(0, 2));
+      if (r.mismatch) probs.push(`${label} 有 ${r.mismatch} 格畫面解碼與資料不一致`);
+      if (r.run.n < 100 || r.slow.n < 100 || r.stop.n < 30) probs.push(`${label} 取樣不足（run ${r.run.n}、slow ${r.slow.n}、stop ${r.stop.n}）`);
+      if (!(r.run.min >= NV('speed.floatMin') && r.run.max <= NV('speed.floatMax'))) probs.push(`${label} run 解碼 ${r.run.min}–${r.run.max} 超出 ${NV('speed.floatMin')}–${NV('speed.floatMax')}`);
+      if (!(r.slow.min >= NV('speed.lowMin') && r.slow.max <= NV('speed.lowMax'))) probs.push(`${label} slow 解碼 ${r.slow.min}–${r.slow.max} 超出 ${NV('speed.lowMin')}–${NV('speed.lowMax')}`);
+      if (r.run.max - r.run.min < 5 || r.slow.max - r.slow.min < 5) probs.push(`${label} 速度沒有浮動（檢查失效）`);
+      if (r.stop.blank !== r.stop.n || r.stop.off !== r.stop.n) probs.push(`${label} stop 時速度表沒有全部熄滅（解碼為空 ${r.stop.blank}／${r.stop.n}、21 個線段全暗 ${r.stop.off}／${r.stop.n}）`);
+      bands.push(`${label}，run ${r.run.min}–${r.run.max}（${r.run.n} 格）、slow ${r.slow.min}–${r.slow.max}（${r.slow.n} 格）、stop 熄滅（${r.stop.n} 格）`);
+    }
+    add('D4-seg speed-decode', probs.length === 0, probs.length ? probs.join('；') : `每 0.25 秒逐格解碼（每位 ${scans[0].minDigit}，線段亮＝segOn、暗＝segOff），畫面與資料逐格一致；${bands.join('；')}`);
   }));
 
   // ---------- 狀態對應畫面：stop ----------
