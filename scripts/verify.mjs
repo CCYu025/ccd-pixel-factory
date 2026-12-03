@@ -1724,6 +1724,8 @@ const EXPECTED_CHECK_IDS = [
   'D4-actor-sprites',
   'D4-actor-text',
   'D4-actor-placement',
+  'D4-actor-equipment',
+  'D4-actor-stop',
   'D4-actor-idle',
   'D4-actor-interface',
   'D4-actor-brightest',
