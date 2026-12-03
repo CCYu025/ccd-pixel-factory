@@ -287,8 +287,9 @@ export function buildActors() {
         if (frame.eyes?.region.has(i)) return maskColor;
         if (!hex) return 255;
         const y = Math.floor(i / w);
-        if (antenna && y > antenna.tip && y < antenna.head) return ROLE.ink;
-        const { index } = samples.get(hex);
+        const { index, lab } = samples.get(hex);
+        // Preserve dark pixels in the narrow band bounded by the tip and head.
+        if (antenna && y > antenna.tip && y < antenna.head && lab[0] < 0.35) return ROLE.ink;
         return index < BG.length && neighbors(frame, i, cardinal).includes(null) ? inkIndex : index;
       });
       return { w, h, packed: packBytes(indices) };
