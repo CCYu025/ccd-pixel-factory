@@ -2,6 +2,7 @@
 // 輸出 JSON（{pass, checks:[{id, pass, detail, ms}]}）到 stdout，並寫入 verify-result.json；結束碼反映結果。
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
+import { Worker } from 'node:worker_threads';
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -15,7 +16,20 @@ import { runD4 } from './lib/d4-checks.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
-const json = (rel) => JSON.parse(read(rel));
+function json(rel) {
+  let data;
+  try {
+    data = read(rel);
+  } catch (err) {
+    throw new Error(rel + ' 讀取失敗（' + (err.code ?? '無錯誤代碼') + '）');
+  }
+  try {
+    return JSON.parse(data);
+  } catch (err) {
+    const position = err.message.match(/position (\d+)/)?.[1];
+    throw new Error(rel + ' 的 JSON 格式錯誤' + (position ? '，位置 ' + position : ''));
+  }
+}
 
 const checks = [];
 const started = performance.now();
@@ -26,15 +40,67 @@ const add = (id, pass, detail, ms) => checks.push({
 // 總 watchdog：300 秒仍未結束就印出失敗結果並結束（只關自己啟動的瀏覽器），不讓 verify 無限等待
 const WATCHDOG_MS = 300000;
 let watchdogBrowser = null;
-setTimeout(() => {
-  const lastId = checks.length ? checks[checks.length - 1].id : '（尚無完成的檢查）';
-  add('watchdog', false, `verify 超過 ${WATCHDOG_MS / 1000} 秒仍未結束，視為卡住並中止；進行中的檢查：${active?.id ?? '無'}；上一條輸出：${lastId}`);
-  const result = { pass: false, ms: Math.round(performance.now() - started), checks };
-  try { writeFileSync(join(ROOT, 'verify-result.json'), JSON.stringify(result, null, 2)); } catch { /* ignore */ }
+// 在獨立執行緒記錄時間，避免主執行緒同步掃描被誤判為系統暫停。
+const heartbeat = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+const pauseMonitor = new Worker(`
+  const { parentPort, workerData } = require('node:worker_threads');
+  let previous = Date.now();
+  setInterval(() => {
+    const now = Date.now();
+    if (now - previous > 30000) {
+      Atomics.store(workerData, 0, 1);
+      parentPort.postMessage(null);
+    }
+    previous = now;
+  }, 5000);
+`, { eval: true, workerData: heartbeat });
+function finish(extra = {}) {
+  const pass = checks.every((check) => check.pass);
+  const result = { pass, ms: Math.round(performance.now() - started), checks, ...extra };
+  try { writeFileSync(join(ROOT, 'verify-result.json'), JSON.stringify(result, null, 2)); } catch { /* 仍輸出到 stdout */ }
   console.log(JSON.stringify(result, null, 2));
-  try { watchdogBrowser?.kill(); } catch { /* ignore */ }
+  process.exitCode = pass ? 0 : 1;
+}
+function detectPause() {
+  if (Atomics.load(heartbeat, 0)) {
+    add('watchdog', false, '偵測到系統暫停，本次結果無效，請重跑');
+    watchdogBrowser?.kill();
+    finish({ invalid: true });
+    process.exit(1);
+  }
+}
+pauseMonitor.on('message', detectPause);
+pauseMonitor.unref();
+setTimeout(() => {
+  detectPause();
+  const lastId = checks.at(-1)?.id ?? '無';
+  add('watchdog', false, '驗證逾時。進行中的檢查：' + (active?.id ?? '無') + '，上一條輸出：' + lastId);
+  watchdogBrowser?.kill();
+  finish();
   process.exit(1);
 }, WATCHDOG_MS);
+
+async function scanWithDeadline(pg, step, limit, expression) {
+  const budget = Math.max(0, Math.min(limit, WATCHDOG_MS - (performance.now() - started) - 10000));
+  let frames = 0;
+  let timer;
+  const unsubscribe = pg.browser.onEvent(({ sessionId, method, params }) => {
+    if (sessionId !== pg.sessionId || method !== 'Runtime.consoleAPICalled' || params.args[0]?.value !== 'verify-frame-progress') return;
+    frames = params.args[1].value;
+    console.error(step + '：已量測 ' + frames + ' 格');
+  });
+  try {
+    return await Promise.race([
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(step + '逾時，已回報 ' + frames + ' 格')), budget);
+      }),
+      pg.eval(expression),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    unsubscribe();
+  }
+}
 // VERIFY_ONLY=正規表示式：只跑符合的檢查（突變測試時加速用；CI 與一般使用不設定）
 const ONLY = process.env.VERIFY_ONLY ? new RegExp(process.env.VERIFY_ONLY) : null;
 const selected = (id) => !ONLY || ONLY.test(id);
@@ -78,9 +144,16 @@ function serve() {
 const PALETTE_HEX = (await import(pathToFileURL(join(ROOT, 'src/palette.js')).href)).PALETTE;
 const stats = await import(pathToFileURL(join(ROOT, 'src/stats.js')).href);
 
-const events = json('data/events.json');
-const numbers = json('data/numbers.json');
-const schema = json('data/schema.json');
+let events, numbers, schema;
+try {
+  events = json('data/events.json');
+  numbers = json('data/numbers.json');
+  schema = json('data/schema.json');
+} catch (err) {
+  add('verify-load', false, '載入資料失敗：' + (err.code ?? err.message));
+  finish();
+  process.exit(1);
+}
 
 // ============================================================
 // L1-1 事件資料符合 schema
@@ -186,8 +259,15 @@ await guard('L1-3b scene-bare-digits', async () => {
 // ============================================================
 // V1：活工廠的資料與時間軸（Node 端，不需要瀏覽器）。事件劇本、世界設定、日常巡檢、浮動數字的性質。
 // ============================================================
-const worldDoc = json('data/world.json');
-const scriptsDoc = json('data/event-scripts.json');
+let worldDoc, scriptsDoc;
+try {
+  worldDoc = json('data/world.json');
+  scriptsDoc = json('data/event-scripts.json');
+} catch (err) {
+  add('verify-load', false, '載入資料失敗：' + err.message);
+  finish();
+  process.exit(1);
+}
 const geo = await import(pathToFileURL(join(ROOT, 'src/geometry.js')).href);
 const pix = await import(pathToFileURL(join(ROOT, 'src/pixel.js')).href);
 const worldMod = await import(pathToFileURL(join(ROOT, 'src/world.js')).href);
@@ -717,7 +797,13 @@ await guard('L1-4d workflow-guard', () => {
 // ============================================================
 const skip = (id, detail) => { if (!ONLY || ONLY.test(id)) checks.push({ id, pass: true, skipped: true, detail }); };
 await runStatic({ ROOT, add, guard, skip });
-await runActorChecks({ ROOT, add, guard, json });
+try {
+  await runActorChecks({ ROOT, add, guard, json });
+} catch (err) {
+  add('verify-load', false, '載入人物資料失敗：' + err.message);
+  finish();
+  process.exit(1);
+}
 
 // ============================================================
 // 瀏覽器相關
@@ -1419,8 +1505,7 @@ try {
       const t0 = Date.now();
       const res = await withPage('?static&t=0', { width: 1280, height: 720 }, async (pg) => {
         await pg.eval(HELPERS);
-        // 量測有 240 秒上限：卡住就失敗，不讓 verify 無限等待
-        return Promise.race([new Promise((_, rej) => setTimeout(() => rej(new Error('全週期光敏量測逾時（240 秒）')), 240000)), pg.eval(`(() => {
+        return scanWithDeadline(pg, 'V-D 全週期光敏量測', 240000, `(() => {
           const PALc = ${JSON.stringify(PALINT)};
           const lin = (c) => { const s = c / 255; return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); };
           const LUT = new Int8Array(1 << 24).fill(-1); PALc.forEach((v, i) => { LUT[v] = i; });
@@ -1459,11 +1544,12 @@ try {
               for (let j = o[1]; j < o[1] + o[3]; j++) for (let k = o[0]; k < o[0] + o[2]; k++) { const q = (j * 480 + k) * 4; const cc = (d[q] << 16) | (d[q + 1] << 8) | d[q + 2]; if (e.m === 'lum') v += Yl[LUT[cc]]; else if (cc === PALc[e.m]) v += Yl[LUT[cc]]; }
               series[e.n].push(v / (o[2] * o[3]));
             }
+            if ((i + 1) % 600 === 0) console.info('verify-frame-progress', i + 1);
           }
           // 頁內只回傳彙總：曾閃爍的區塊（相同序列合併）；極端閃爍超過上限就只回 overflow 旗標
           const cp = compact(det, ${COMPACT_LIMIT});
           return { ev: { g: cp.g, r: cp.r }, overflow: cp.overflow, nonPal: np, series, frames: N };
-        })()`)]);
+        })()`);
       });
       const dec = (list) => { const o = {}; for (const { a, bs } of list) for (const b of bs) o[b] = a; return o; };
       res.ev = { g: dec(res.ev.g), r: dec(res.ev.r) };
@@ -1657,7 +1743,7 @@ try {
 
 
   // ---------- D4-*：?d4 模式（第 2a 期）。預設網頁的檢查不變；這裡只針對 ?d4 ----------
-  await runD4({ ROOT, add, guard, selected, withPage, withIsolatedPage, json, numbers, SEG_INV, flash: { mkDet, analyzeAll, WCAG_CASES, DET_SRC, COMPACT_SRC, COMPACT_LIMIT, GW, GH, BW, AREA_PX, FPS_W }, allRequests, allFailed, origin });
+  await runD4({ ROOT, add, guard, selected, withPage, withIsolatedPage, json, numbers, SEG_INV, flash: { mkDet, analyzeAll, WCAG_CASES, DET_SRC, COMPACT_SRC, COMPACT_LIMIT, GW, GH, BW, AREA_PX, FPS_W, scanWithDeadline }, allRequests, allFailed, origin });
 
   // ---------- 引擎行為：delta 夾住、reduced-motion、?static ----------
   await guard('E-1 delta-clamp', () => withPage('', { width: 1280, height: 720 }, async (pg) => {
@@ -1808,8 +1894,6 @@ if (!process.env.VERIFY_ONLY) {
   });
 }
 
-const pass = checks.every((c) => c.pass);
-const result = { pass, ms: Math.round(performance.now() - started), checks };
-writeFileSync(join(ROOT, 'verify-result.json'), JSON.stringify(result, null, 2));
-console.log(JSON.stringify(result, null, 2));
-process.exit(pass ? 0 : 1);
+detectPause();
+finish();
+process.exit(process.exitCode);

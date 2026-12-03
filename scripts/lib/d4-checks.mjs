@@ -599,12 +599,7 @@ export async function runD4(ctx) {
     const N = Math.round(doc.cycle * FPS_W);
     const res = await withIsolatedPage(Q, OPT, async (pg) => {
       await pg.eval(installSrc);
-      let timer;
-      try {
-        const timeout = new Promise((_, reject) => {
-          timer = setTimeout(() => reject(new Error('D4 光敏量測逾時（200 秒）')), 200000);
-        });
-        const scan = pg.eval(`(() => {
+      return flash.scanWithDeadline(pg, 'D4 全週期光敏量測', 200000, `(() => {
       const PALc = ${JSON.stringify(PALI)};
       const lin = (c) => { const s = c / 255; return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); };
       // Canvas RGBA is read as packed pixels. Keep the RGB lookup in that byte order.
@@ -656,14 +651,11 @@ export async function runD4(ctx) {
           det.step(i, block, averages[channel], averages[channel + 1], averages[channel + 2], averages[channel + 3]);
         }
         previous = pixels;
+        if ((i + 1) % 600 === 0) console.info('verify-frame-progress', i + 1);
       }
       const cp = compact(det, ${COMPACT_LIMIT});
       return { ev: { g: cp.g, r: cp.r }, overflow: cp.overflow, nonPal: np };
     })()`);
-        return await Promise.race([scan, timeout]);
-      } finally {
-        clearTimeout(timer);
-      }
     });
     const dec = (list) => { const o = {}; for (const { a, bs } of list) for (const b of bs) o[b] = a; return o; };
     const ev = { g: dec(res.ev.g), r: dec(res.ev.r) };
