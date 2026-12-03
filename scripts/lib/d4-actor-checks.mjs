@@ -35,6 +35,27 @@ const luminance = RGB.map(([r, g, b]) => 0.2126 * linear(r) + 0.7152 * linear(g)
 const textHash = (value) => sha256(value.toString().replace(/\r\n/g, '\n'));
 const keyOf = ({ x, y, width, height, color, shape }) => [x, y, width, height, color, shape].join(':');
 
+function visorEyes({ w, h, indices }) {
+  const { head } = antennaRows(w, h, (p) => indices[p] !== 255);
+  const cyan = PALETTE.indexOf('#07cfdf');
+  const top = indices.findIndex((color, p) => p >= head * w && color === cyan);
+  assert.ok(top >= 0, 'robot visor eyes missing');
+  const y = Math.floor(top / w);
+  const row = (dy) => Array.from(indices.slice((y + dy) * w, (y + dy + 1) * w), (color) => color === cyan);
+  const centers = row(0).flatMap((on, x, xs) => on && !xs[x - 1] ? [x] : []);
+  assert.equal(centers.length, 2, 'robot needs two separate visor eyes');
+  const width = row(0)[centers[0] + 2] ? 5 : 4;
+  const height = width === 5 ? 3 : 5;
+  for (let dy = 0; dy < height; dy++) {
+    const inset = dy === 0 || dy === height - 1 ? 1 : 0;
+    assert.deepEqual(row(dy), Array.from({ length: w }, (_, x) =>
+      centers.some((center) => x >= center - 1 + inset && x < center - 1 + width - inset)),
+    'robot visor eyes must be matching rounded rectangles');
+  }
+  assert.ok(!row(height).some(Boolean), 'robot visor eyes extend past their rounded edge');
+  return { y, centers, width, height };
+}
+
 function frameFor(doc, actor) {
   return actorFrames[doc.actors.definitions[actor.id].atlas][actor.floor][actor.frame];
 }
@@ -240,6 +261,8 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
   });
 
   await guard('D4-actor-idle', () => {
+    const [idle, breath] = actorFrames.robot.B3.map(visorEyes);
+    assert.deepEqual(breath, idle, 'robot breathing changes the visor eyes');
     const transitions = new Map(Object.keys(CAST).map((id) => [id, []]));
     for (const start of [0, 61]) {
       let previous = new Map();

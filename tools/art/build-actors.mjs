@@ -136,7 +136,7 @@ function robotEyes(frame) {
     }
     if (group.every((i) => neighbors(frame, i, cardinal).every(Boolean))) groups.push(group);
   }
-  const eyes = groups.sort((a, b) => b.length - a.length).slice(0, 2);
+  const eyes = groups.filter((group) => group.length >= 2).slice(0, 2);
   if (eyes.length !== 2) throw new Error('Cannot locate both visor eyes');
   const boxes = eyes.map((group) => {
     const xs = group.map((i) => i % w), ys = group.map((i) => Math.floor(i / w));
@@ -149,8 +149,10 @@ function robotEyes(frame) {
   const y0 = Math.round((top + bottom - height + 1) / 2);
   const region = new Set();
   const lit = new Set();
-  for (const box of boxes) {
-    const x0 = Math.round((box.left + box.right - width + 1) / 2);
+  const left = Math.round((boxes[0].left + boxes[0].right - width + 1) / 2);
+  const right = Math.max(left + width + 1, Math.round((boxes[1].left + boxes[1].right - width + 1) / 2));
+  for (const [index, box] of boxes.entries()) {
+    const x0 = index ? right : left;
     for (let y = Math.min(y0, box.top) - 1; y <= Math.max(y0 + height - 1, box.bottom) + 1; y++) {
       for (let x = Math.min(x0, box.left) - 1; x <= Math.max(x0 + width - 1, box.right) + 1; x++) {
         const i = y * w + x;
