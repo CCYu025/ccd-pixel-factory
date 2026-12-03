@@ -167,12 +167,13 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
 
   await guard('D4-actor-text', () => {
     const reviews = json('art/actor-text-review.json');
+    const categories = new Set(['eye', 'tablet-edge', 'outline', 'clothing-fold', 'chair-leg', 'antenna', 'hair', 'glove']);
     for (const [id, floors] of Object.entries(actorFrames)) {
       assert.equal(reviews[id].sourceSha256, manifest.sources[id].sha256, id + ' 核可來源雜湊不符');
       for (const [floor, frames] of Object.entries(floors)) for (const [i, frame] of frames.entries()) {
         const approved = reviews[id].features[floor][i];
         for (const feature of textCandidates(frame)) {
-          assert.ok(approved[keyOf(feature)], id + ' ' + floor + ' 格 ' + i + ' 未核可細筆畫 ' + keyOf(feature));
+          assert.ok(categories.has(approved[keyOf(feature)]), id + ' ' + floor + ' 格 ' + i + ' 未核可細筆畫 ' + keyOf(feature));
         }
       }
     }
