@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { actorFrames, drawActor } from '../../src/d4/actor-sprites.js';
 import { actorsAt } from '../../src/d4/actors.js';
 import { createCompositor } from '../../src/d4/compose.js';
+import { scanRoutines, routineSync } from './d4-routine-checks.mjs';
 import { createD4World } from '../../src/d4/state.js';
 import { ACTOR_COLORS, PALETTE, RESERVED, RGB } from '../../src/palette-d4.js';
 import { antennaRows, buildActors } from '../../tools/art/build-actors.mjs';
@@ -55,6 +56,7 @@ function matchesCategory(category, { x, y, width, height, shape }, frame, id) {
     case 'antenna': return id === 'robot' && y + height <= antennaRows(frame.w, frame.h, (p) => frame.indices[p] !== 255).head;
     case 'hair': return (id === 'eng' || id === 'op') && top >= 0.25 && bottom <= 0.48 && right <= 0.45;
     case 'glove': return (id === 'op' || id === 'robot') && top >= 0.58 && bottom <= 0.83;
+    case 'boot': return id === 'op' && top >= 0.75 && bottom <= 0.9 && right <= 0.45;
     case 'outline': return left < 0.2 || right > 0.8 || top < 0.38 || bottom > 0.88 || (id === 'robot' && top > 0.6) || (width >= 8 && height >= 8);
     default: return false;
   }
@@ -85,17 +87,23 @@ function frameFor(doc, actor) {
   return actorFrames[doc.actors.definitions[actor.id].atlas][actor.floor][actor.frame];
 }
 
-export function actorLight(doc, render) {
-  const peaks = Object.fromEntries(Object.keys(CAST).map((id) => [id, 0]));
-  let previous = actorsAt(0, doc);
+const idleDoc = (doc) => ({
+  ...doc,
+  actors: { ...doc.actors, script: doc.actors.script.map((entry) => ({ ...entry, action: 'idle' })) },
+});
+
+export function actorLight(doc, render, { cast = idleDoc(doc), classify = (actor) => [actor.id] } = {}) {
+  const peaks = {};
+  let previous = actorsAt(0, cast);
   for (let i = 1; i <= doc.cycle * 60; i++) {
     const t = i / 60;
-    const next = actorsAt(t, doc);
+    const next = actorsAt(t, cast);
     const changed = next.filter((actor, index) => actor.frame !== previous[index].frame);
     if (changed.length) {
       const base = render(t, { omitActors: true }).indices;
       for (const actor of changed) {
         const before = previous.find(({ id }) => id === actor.id);
+        const keys = new Set([...classify(actor), ...classify(before)]);
         const x0 = actor.x - 9, y0 = actor.y - 59;
         const w = 58, h = 68;
         const light = new Float64Array(w * h);
@@ -116,7 +124,8 @@ export function actorLight(doc, render) {
             integral[p] = integral[p - stride] + sum;
             if (x >= 10 && y >= 10) {
               const top = p - 10 * stride;
-              peaks[actor.id] = Math.max(peaks[actor.id], Math.abs(integral[p] - integral[p - 10] - integral[top] + integral[top - 10]) / 100);
+              const delta = Math.abs(integral[p] - integral[p - 10] - integral[top] + integral[top - 10]) / 100;
+              for (const key of keys) peaks[key] = Math.max(peaks[key] ?? 0, delta);
             }
           }
         }
@@ -141,7 +150,7 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
     for (const [id, spec] of Object.entries(CAST)) {
       assert.deepEqual(Object.keys(actorFrames[id]), spec.floors);
       for (const [floor, frames] of Object.entries(actorFrames[id])) {
-        assert.equal(frames.length, 8);
+        assert.equal(frames.length, id === "robot" ? 9 : 8);
         for (const [i, { w, h, indices }] of frames.entries()) {
           assert.ok(w >= 24 && w <= 40 && h >= 44 && h <= 50, id + ' ' + floor + ' 格 ' + i + ' 尺寸不符');
           if (id === 'robot') {
@@ -196,6 +205,7 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
       assert.equal(reviews[id].sourceSha256, manifest.sources[id].sha256, id + ' 核可來源雜湊不符');
       for (const [floor, frames] of Object.entries(floors)) for (const [i, frame] of frames.entries()) {
         const approved = reviews[id].features[floor][i];
+        assert.ok(approved && typeof approved === 'object', id + ' ???????? ' + i);
         const observed = new Map(textCandidates(frame).map((feature) => [keyOf(feature), feature]));
         const label = id + ' ' + floor + ' 格 ' + i;
         for (const key of Object.keys(approved)) {
@@ -292,13 +302,14 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
   });
 
   await guard('D4-actor-idle', () => {
-    const [idle, breath] = actorFrames.robot.B3.map(visorEyes);
+    const [idle, breath] = actorFrames.robot.B3.slice(0, 2).map(visorEyes);
     assert.deepEqual(breath, idle, 'robot breathing changes the visor eyes');
+    const idleWorld = idleDoc(doc);
     const transitions = new Map(Object.keys(CAST).map((id) => [id, []]));
     for (const start of [0, 61]) {
       let previous = new Map();
       for (let i = 0; i <= 600; i++) {
-        for (const { id, frame } of actorsAt(start + i / 60, doc)) {
+        for (const { id, frame } of actorsAt(start + i / 60, idleWorld)) {
           assert.ok(CAST[id].frames.includes(frame), id + ' 使用待機範圍以外的格號');
           if (i && previous.get(id) !== frame) transitions.get(id).push(start + i / 60);
           previous.set(id, frame);
@@ -360,11 +371,34 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
       assert.throws(() => actorsAt(t, small), /Invalid actor time/);
     }
     const nondeterminism = /\b(?:Math\s*(?:\.\s*random\b|\[\s*(['"])random\1\s*\])|globalThis\s*\.\s*Math\b|Date\b|performance\b)/;
-    for (const path of ['src/d4/actors.js', 'src/d4/actor-sprites.js']) {
+    for (const path of ['src/d4/actors.js', 'src/d4/actor-sprites.js', 'src/d4/routines.js']) {
       assert.doesNotMatch(read(path).toString(), nondeterminism);
     }
     add('D4-actor-interface', true, '人物介面與無效的世界劇本均已驗證');
 
+  });
+
+
+  await guard('D4-routine-schedule', () => {
+    const summary = scanRoutines(doc).schedule();
+    add('D4-routine-schedule', true, summary);
+  });
+  await guard('D4-routine-frequency', () => {
+    const summary = scanRoutines(doc).frequency();
+    add('D4-routine-frequency', true, summary);
+  });
+  await guard('D4-routine-sync', () => {
+    add('D4-routine-sync', true, routineSync(doc, compose));
+  });
+  await guard('D4-routine-light', () => {
+    const { classify } = scanRoutines(doc);
+    const peaks = actorLight(doc, compose, { cast: doc, classify: (actor) => {
+      const action = classify(actor);
+      return action ? [action] : [];
+    } });
+    const summary = Object.entries(peaks).map(([action, delta]) => action + ' ' + delta.toFixed(5)).join(', ');
+    assert.ok(Object.keys(peaks).length === 11 && Object.values(peaks).every((peak) => peak < 0.08), summary);
+    add('D4-routine-light', true, summary);
   });
 
   await guard('D4-actor-brightest', () => {
