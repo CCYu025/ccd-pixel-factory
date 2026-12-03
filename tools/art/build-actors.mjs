@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { BG, RESERVED, STEEL } from '../../src/palette-d4.js';
+import { BG, RESERVED, ROLE, STEEL } from '../../src/palette-d4.js';
 import { sha256, packBytes } from './encode.mjs';
 import { decodePng } from './png.mjs';
 import { dist, hexToLab, rgbToHex } from './oklab.mjs';
@@ -277,12 +277,15 @@ export function buildActors() {
     const inkIndex = samples.get(ink).index;
     sheets[id][floor] = frames.map((frame) => {
       const { w, h, pixels } = frame;
+      const antenna = id === 'robot' ? antennaRows(w, h, (i) => Boolean(pixels[i])) : null;
       const eyeCyan = BG.indexOf('#07cfdf');
       const maskColor = BG.indexOf('#0a1524');
       const indices = pixels.map((hex, i) => {
         if (frame.eyes?.lit.has(i)) return eyeCyan;
         if (frame.eyes?.region.has(i)) return maskColor;
         if (!hex) return 255;
+        const y = Math.floor(i / w);
+        if (antenna && y > antenna.tip && y < antenna.head) return ROLE.ink;
         const { index } = samples.get(hex);
         return index < BG.length && neighbors(frame, i, cardinal).includes(null) ? inkIndex : index;
       });

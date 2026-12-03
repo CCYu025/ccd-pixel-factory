@@ -7,7 +7,7 @@ import { actorsAt } from '../../src/d4/actors.js';
 import { createCompositor } from '../../src/d4/compose.js';
 import { createD4World } from '../../src/d4/state.js';
 import { ACTOR_COLORS, PALETTE, RESERVED, RGB } from '../../src/palette-d4.js';
-import { buildActors } from '../../tools/art/build-actors.mjs';
+import { antennaRows, buildActors } from '../../tools/art/build-actors.mjs';
 import { sha256 } from '../../tools/art/encode.mjs';
 import { dist, hexToLab } from '../../tools/art/oklab.mjs';
 import { textCandidates } from './d4-text-check.mjs';
@@ -98,6 +98,24 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
         assert.equal(frames.length, 8);
         for (const [i, { w, h, indices }] of frames.entries()) {
           assert.ok(w >= 24 && w <= 40 && h >= 44 && h <= 50, id + ' ' + floor + ' 格 ' + i + ' 尺寸不符');
+          if (id === 'robot') {
+            // Dark blue tones behind the robot in B3, including the old stem color.
+            const background = [13, 14, 19].map((index) => hexToLab(PALETTE[index]));
+            const visible = PALETTE.map((hex) => background.every((lab) => dist(lab, hexToLab(hex)) >= 0.045));
+            const { tip, head } = antennaRows(w, h, (p) => indices[p] !== 255);
+            const queue = Array.from({ length: w }, (_, x) => tip * w + x).filter((p) => visible[indices[p]]);
+            const visited = new Set(queue);
+            for (const p of queue) {
+              const x = p % w, y = Math.floor(p / w);
+              if (y === head) break;
+              for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) {
+                if (q < tip * w || !visible[indices[q]] || visited.has(q)) continue;
+                visited.add(q);
+                queue.push(q);
+              }
+            }
+            assert.ok(queue.some((p) => p >= head * w), 'robot ' + i + ' antenna: no visible connection');
+          }
           assert.ok(indices.some((color) => color !== 255), id + ' 有空白格');
           assert.ok(indices.every((color) => color < 56 || color >= 76 && color < PALETTE.length || color === 255),
             id + ' ' + floor + ' 格 ' + i + ' 使用禁止色位');
