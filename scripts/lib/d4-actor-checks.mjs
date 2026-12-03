@@ -37,7 +37,7 @@ const keyOf = ({ x, y, width, height, color, shape }) => [x, y, width, height, c
 
 function visorEyes({ w, h, indices }) {
   const { head } = antennaRows(w, h, (p) => indices[p] !== 255);
-  const cyan = PALETTE.indexOf('#07cfdf');
+  const cyan = PALETTE.indexOf('#0ec6ba');
   const top = indices.findIndex((color, p) => p >= head * w && color === cyan);
   assert.ok(top >= 0, 'robot visor eyes missing');
   const y = Math.floor(top / w);

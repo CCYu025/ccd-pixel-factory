@@ -280,10 +280,13 @@ export function buildActors() {
     sheets[id][floor] = frames.map((frame) => {
       const { w, h, pixels } = frame;
       const antenna = id === 'robot' ? antennaRows(w, h, (i) => Boolean(pixels[i])) : null;
-      const eyeCyan = BG.indexOf('#07cfdf');
+      const eyeCyan = BG.length + RESERVED.length + STEEL.length + extra.indexOf('#0ec6ba');
       const maskColor = BG.indexOf('#0a1524');
       const indices = pixels.map((hex, i) => {
-        if (frame.eyes?.lit.has(i)) return eyeCyan;
+        if (frame.eyes?.lit.has(i)) {
+          if (!extra.includes('#0ec6ba')) throw new Error('Missing visor cyan in actor palette');
+          return eyeCyan;
+        }
         if (frame.eyes?.region.has(i)) return maskColor;
         if (!hex) return 255;
         const y = Math.floor(i / w);
