@@ -34,6 +34,45 @@ const protectedAt = (x, y) =>
 const linear = (value) => value <= 10 ? value / 3294.6 : ((value / 255 + 0.055) / 1.055) ** 2.4;
 const luminance = RGB.map(([r, g, b]) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b));
 const textHash = (value) => sha256(value.toString().replace(/\r\n/g, '\n'));
+function assertSilhouette({ w, h, indices }, label) {
+  const stride = w + 2;
+  const area = stride * (h + 2);
+  const foreground = new Set(Array.from(indices.keys())
+    .filter((i) => indices[i] !== 255)
+    .map((i) => (Math.floor(i / w) + 1) * stride + i % w + 1));
+  const adjacent = (p) => [p - 1, p + 1, p - stride, p + stride]
+    .filter((q, i) => q >= 0 && q < area && (i >= 2 || Math.floor(p / stride) === Math.floor(q / stride)));
+  const touching = (p) => [...adjacent(p), ...adjacent(p).filter((q) => Math.abs(q - p) === 1)
+    .flatMap((q) => adjacent(q).filter((r) => Math.abs(r - q) === stride))];
+  const trace = (start, neighbors, take) => {
+    const pixels = [start];
+    for (const p of pixels) for (const q of neighbors(p)) if (take(q)) pixels.push(q);
+    return pixels;
+  };
+
+  const remaining = new Set(foreground);
+  let main = [];
+  while (remaining.size) {
+    const first = remaining.values().next().value;
+    remaining.delete(first);
+    const component = trace(first, touching, (q) => remaining.delete(q));
+    if (component.length > main.length) main = component;
+  }
+  assert.ok(main.length >= foreground.size * 0.95, label + ' 缺少單一主要輪廓');
+
+  const exterior = new Set([0]);
+  trace(0, adjacent, (q) => {
+    if (foreground.has(q) || exterior.has(q)) return false;
+    exterior.add(q);
+    return true;
+  });
+  const border = new Set(main.filter((p) => adjacent(p).some((q) => exterior.has(q))));
+  const first = border.values().next().value;
+  assert.ok(border.delete(first), label + ' 缺少外圍描邊');
+  trace(first, touching, (q) => border.delete(q));
+  assert.equal(border.size, 0, label + ' 外圍描邊斷開');
+}
+
 const keyOf = ({ x, y, width, height, color, shape }) => [x, y, width, height, color, shape].join(':');
 
 function matchesCategory(category, { x, y, width, height, shape }, frame, id) {
@@ -52,6 +91,7 @@ function matchesCategory(category, { x, y, width, height, shape }, frame, id) {
     }
     case 'tablet-edge': return id === 'eng' && top >= 0.6 && bottom <= 0.86;
     case 'clothing-fold': return id !== 'robot' && top >= 0.4 && bottom <= 0.8;
+    case 'chair-back': return id === 'lab' && left >= 0.29 && right <= 0.45 && top >= 0.5 && bottom <= 0.79 && width <= 3 && height >= 4;
     case 'chair-leg': return (id === 'insp' || id === 'lab') && top >= 0.55;
     case 'antenna': return id === 'robot' && y + height <= antennaRows(frame.w, frame.h, (p) => frame.indices[p] !== 255).head;
     case 'hair': return (id === 'eng' || id === 'op') && top >= 0.25 && bottom <= 0.48 && right <= 0.45;
@@ -143,6 +183,7 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
   await guard('D4-actor-sprites', () => {
     assert.deepEqual(Object.keys(actorFrames).sort(), Object.keys(CAST).sort());
     assert.equal(ACTOR_COLORS.length, manifest.colors);
+    assert.doesNotMatch(read('tools/art/build-actors.mjs').toString(), /(?:softenRoutine|blendFrames?|mixFrames?|globalAlpha|opacity|weights)/);
     assert.ok(ACTOR_COLORS.length <= 32 && PALETTE.length <= 108, '人物調色盤超量');
     for (const hex of ACTOR_COLORS) for (const reserved of RESERVED) {
       assert.ok(dist(hexToLab(hex), hexToLab(reserved.hex)) >= 0.05, '人物色過於接近保留色');
@@ -153,6 +194,13 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
         assert.equal(frames.length, id === "robot" ? 9 : 8);
         for (const [i, { w, h, indices }] of frames.entries()) {
           assert.ok(w >= 24 && w <= 40 && h >= 44 && h <= 50, id + ' ' + floor + ' 格 ' + i + ' 尺寸不符');
+          const label = id + ' ' + floor + ' 格 ' + i;
+          const cell = manifest.cells[id][floor][i];
+          assert.equal(cell.sourceFrame, id === 'robot' && i === 8 ? 1 : i, label + ' 來源格號不符');
+          assert.equal(sha256(Buffer.from([w, h, ...indices])), cell.sha256, label + ' 格內容雜湊不符');
+          assert.ok(indices.every((color) => color === 255 || cell.colors.includes(color)), label + ' 使用核可集合外的顏色');
+          const idle = CAST[id].frames.includes(i);
+          if (!idle) assertSilhouette({ w, h, indices }, label);
           if (id === 'robot') {
             // Dark blue tones behind the robot in B3, including the old stem color.
             const background = [13, 14, 19].map((index) => hexToLab(PALETTE[index]));
@@ -380,7 +428,8 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
 
 
   await guard('D4-routine-schedule', () => {
-    const summary = scanRoutines(doc).schedule();
+    for (let cycle = 0; cycle < 50; cycle++) scanRoutines(doc, cycle).schedule();
+    const summary = '以 30 fps 完整掃描 50 輪';
     add('D4-routine-schedule', true, summary);
   });
   await guard('D4-routine-frequency', () => {
@@ -391,11 +440,7 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
     add('D4-routine-sync', true, routineSync(doc, compose));
   });
   await guard('D4-routine-light', () => {
-    const { classify } = scanRoutines(doc);
-    const peaks = actorLight(doc, compose, { cast: doc, classify: (actor) => {
-      const action = classify(actor);
-      return action ? [action] : [];
-    } });
+    const peaks = actorLight(doc, compose);
 
     const closed = actorFrames.robot.B3[8];
     const { y, centers, width, height } = visorEyes(actorFrames.robot.B3[0]);
@@ -407,8 +452,8 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
     const closedLimit = 0.35;
     assert.ok(closedPeak < closedLimit, '閉眼線亮度 ' + closedPeak.toFixed(5) + ' 超過上限 ' + closedLimit);
     const summary = Object.entries(peaks).map(([action, delta]) => action + ' ' + delta.toFixed(5)).join(', ');
-    assert.ok(Object.keys(peaks).length === 11 && Object.values(peaks).every((peak) => peak < 0.08), summary);
-    add('D4-routine-light', true, summary + '；閉眼線 ' + closedPeak.toFixed(5));
+    assert.ok(Object.keys(peaks).length === 5 && Object.values(peaks).every((peak) => peak < 0.06), summary);
+    add('D4-routine-light', true, summary + '；閉眼線 ' + closedPeak.toFixed(5) + '；' + scanRoutines(doc).frequency());
   });
 
   await guard('D4-actor-brightest', () => {
