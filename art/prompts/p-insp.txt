@@ -1,0 +1,9 @@
+Use your built-in image generation tool to create exactly one image. Do not run any shell commands.
+
+Attached: eng-ref.png = APPROVED sprite sheet of the engineer; style.png = scene reference for character designs.
+Create a NEW sprite sheet for a different character that matches eng-ref.png EXACTLY in art style, pixel block size, proportions (about 2 heads tall, big head, small body), outline, flat 2-tone shading, simple dot eyes, overall scale of the character inside each cell, and layout: 8 frames in 4 columns x 2 rows, equal cells, feet (or base) on the same baseline in every cell, consistent design in every frame. Background perfectly flat pure green #00FF00, no grid lines, no shadows, no floor.
+Strict: absolutely no text, no letters, no numbers, no logos, no watermark. Generic fictional person.
+
+CHARACTER:
+B1 INSPECTOR: short dark hair, light gray lab coat over a dark shirt, dark trousers, seen from a three-quarter BACK view facing RIGHT (toward monitors off-frame on the right), SEATED on a simple dark office chair with wheels (the chair is part of the sprite).
+Row 1: seated idle; seated breathing variant (1 px lower); typing with hands forward (hands down); typing (hands slightly up). Row 2: seated, head tilted up looking at screens; seated, head turned slightly toward the viewer; standing idle without the chair; standing idle variant without the chair.

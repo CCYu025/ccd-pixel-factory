@@ -3,6 +3,7 @@ import { createCompositor } from '../../src/d4/compose.js';
 import { B1_CELLS, B2_GLASS, L, RAIN } from '../../src/d4/layout.js';
 import { drawPhoto, PHOTO_KINDS } from '../../src/d4/photos.js';
 import { createD4World, rnd } from '../../src/d4/state.js';
+import { actorLight } from './d4-actor-checks.mjs';
 import { PALETTE, RGB, STEEL } from '../../src/palette-d4.js';
 import { W, getIndices } from '../../src/art/bg-plate.js';
 import { DIM, OFF, getMask } from '../../src/art/bg-light.js';
@@ -203,7 +204,7 @@ export function checkConeContinuity(render) {
 
 function measureConeContinuity(render, t, state) {
   const limit = 0.15;
-  const steelStart = PALETTE.length - STEEL.length;
+  const steelStart = PALETTE.indexOf(STEEL[0]);
   const { indices, info } = render(t);
   const plate = L.turntable;
   const results = L.cameras.map(({ id, ring, cone: [a, b, c, d] }) => {
@@ -222,7 +223,7 @@ function measureConeContinuity(render, t, state) {
       const x = Math.round(top[0] + u * (bottom[0] - top[0]));
       if (((x - plate.cx) / plate.rx) ** 2 + ((y - plate.cy) / plate.ry) ** 2 <= 1) break;
       const color = indices[y * W + x];
-      if (color >= steelStart) {
+      if (color >= steelStart && color < steelStart + STEEL.length) {
         previous = undefined;
         continue;
       }
@@ -325,7 +326,7 @@ export function checkAmbient(doc, numbers, render) {
   const changingWindows = new Set();
   for (let i = 0; i <= Math.max(windowFrames, weatherFrames); i++) {
     const t = i / fps;
-    const clear = dryComp.render(t).indices;
+    const clear = dryComp.render(t, { omitActors: true }).indices;
     if (i <= weatherFrames) {
       const frame = render(t).indices;
       let rainPixels = 0;
@@ -351,7 +352,7 @@ export function checkAmbient(doc, numbers, render) {
       }
       priorTop.set(tops);
       priorBottom.set(bottoms);
-      const clearParts = dryComp.render(t, { omitParts: true }).indices;
+      const clearParts = dryComp.render(t, { omitParts: true, omitActors: true }).indices;
       const stopped = dryWorld.at(t).state === 'stop';
       if (last) {
         skyMeter.sample(last, frame, lastDry, clear, t);
@@ -392,6 +393,10 @@ export function checkAmbient(doc, numbers, render) {
   const peakText = ({ delta, t, x, y }) => `${delta.toFixed(5)}（t=${t?.toFixed(3)}，${x},${y}）`;
   const sky = skyMeter.peak();
   const parts = machineMeter.peak();
+  const idleBudget = 0.06;
+  const idlePeaks = actorLight(doc, render);
+  const actors = Math.max(...Object.values(idlePeaks));
+  const idleDetail = Object.entries(idlePeaks).map(([id, delta]) => id + " " + delta.toFixed(5)).join("、");
   const { rainStreaks, rainStreaksMax, rainLen } = doc.ambient;
   const streakLimit = 100;
   const lengthLimit = 3;
@@ -404,7 +409,7 @@ export function checkAmbient(doc, numbers, render) {
   const advanceLimit = Math.ceil(speedLimit / fps);
   const invalid = [...colors].filter((color) => !allowed.has(color));
   return {
-    flash: { pass: sky.delta < 0.1 && parts.delta < 0.1, detail: `60fps、縮半後 5×5 區塊最大亮度差：雨絲 ${peakText(sky)}、零件 ${peakText(parts)}，須小於 0.1` },
+    flash: { pass: sky.delta < 0.1 && parts.delta < 0.1 && actors < 0.1 && actors < idleBudget, detail: `60fps、縮半後 5×5 區塊最大亮度差：雨絲 ${peakText(sky)}、零件 ${peakText(parts)}、人物 ${actors.toFixed(5)}，須小於 0.1。待機預算 < ${idleBudget}：${idleDetail}` },
     windows: { pass: windows.length > 0 && changingWindows.size === windows.length && mostWindows <= 1 && !missingDim &&
       windowStates.every(({ transitions }) => transitions >= 2), detail: `連續 ${Math.max(windowFrames, weatherFrames) + 1} 格，${changed} 次變化（${changingWindows.size}/${windows.length} 個窗戶），最多同時 ${mostWindows} 格${firstWindow === undefined ? '' : `，首例 t=${firstWindow}`}；${missingDim ? `窗 ${missingDim.id} 於 t=${missingDim.t} 未依序經過 DIM` : '每次亮滅均經過 DIM'}` },
     rain: { pass: Number.isInteger(rainStreaks) && rainStreaks > 0 && Number.isInteger(rainStreaksMax) && rainStreaks <= rainStreaksMax &&

@@ -15,4 +15,5 @@ D4 模式的金屬環、檢測照片與機櫃正面由 ChatGPT 圖片生成（�
   - 轉換時縮放到 960×540、量化到固定調色盤，並移除中繼資料。
   - 原圖不進 repo；出處雜湊與處理參數記錄在 `art/manifest.json`。
 - 這些素材目前只在開發用預覽頁 `tools/art/preview.html` 使用，正式網頁尚未採用（見 `docs/adr/0003-d4-fixed-background.md`）。
+- 五張人物圖集由 AI 生成，經取樣、描邊、樓層調色與量化後輸出為 `src/art/actors.js`。人物提示詞與來源雜湊登記在 `art/actors-manifest.json`。
 - 授權：程式碼與 AI 素材分開看待。純 AI 生成的圖像在部分法域可能不受著作權保護。

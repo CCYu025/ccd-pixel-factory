@@ -10,6 +10,7 @@ import { validate } from './lib/validate.mjs';
 import { entriesFromTerms, loadLocalTerms, parseHashFile, scanRepo, scanText } from './lib/scan.mjs';
 import { previewCheck, runStatic } from './lib/a3-art.mjs';
 import { checkSprites } from './lib/d4-sprite-checks.mjs';
+import { runActorChecks } from './lib/d4-actor-checks.mjs';
 import { runD4 } from './lib/d4-checks.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -716,6 +717,7 @@ await guard('L1-4d workflow-guard', () => {
 // ============================================================
 const skip = (id, detail) => { if (!ONLY || ONLY.test(id)) checks.push({ id, pass: true, skipped: true, detail }); };
 await runStatic({ ROOT, add, guard, skip });
+await runActorChecks({ ROOT, add, guard, json });
 
 // ============================================================
 // 瀏覽器相關
@@ -1719,6 +1721,14 @@ const EXPECTED_CHECK_IDS = [
   'D4-flash wcag',
   'D4-flicker registry',
   'D4-geometry sprite-layout',
+  'D4-actor-sprites',
+  'D4-actor-text',
+  'D4-actor-placement',
+  'D4-actor-equipment',
+  'D4-actor-stop',
+  'D4-actor-idle',
+  'D4-actor-interface',
+  'D4-actor-brightest',
   'D4-motion-light',
   'D4-palette',
   'D4-paths data-lines',

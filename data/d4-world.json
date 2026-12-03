@@ -1,6 +1,22 @@
 {
   "$comment": "D4 動態背景（第 2a 期）的示範時間軸與動態參數。時間單位為秒；所有時間、範圍、速度、數量都在這裡，程式不寫死（D 序號與座標除外）。每一段都是示範用的狀態，不是真實事件：標 demo=true、出處 demo，不得出現警示燈、泡泡或事件演出。速度表的數值範圍引用 numbers.json（附 tier 與 source）。",
   "meta": { "tier": "mock", "source": "demo", "demo": true },
+  "actors": {
+    "definitions": {
+      "eng": { "atlas": "eng", "floor": "1F", "x": 258, "y": 229, "facing": "right", "idle": { "pose": "stand", "frames": [4, 5], "period": 2.1 } },
+      "op": { "atlas": "op", "floor": "1F", "x": 712, "y": 229, "facing": "left", "idle": { "pose": "stand", "frames": [4, 5], "period": 2.2 } },
+      "insp": { "atlas": "insp", "floor": "B1", "x": 268, "y": 336, "facing": "right", "idle": { "pose": "sit", "frames": [0, 1], "period": 2.0 } },
+      "lab": { "atlas": "lab", "floor": "B2", "x": 410, "y": 418, "facing": "right", "idle": { "pose": "sit", "frames": [0, 1], "period": 2.3 } },
+      "robot": { "atlas": "robot", "floor": "B3", "x": 456, "y": 500, "facing": "right", "idle": { "pose": "stand", "frames": [0, 1], "period": 2.4 } }
+    },
+    "script": [
+      { "actor": "eng", "action": "idle", "t0": 0, "params": {} },
+      { "actor": "op", "action": "idle", "t0": 0, "params": {} },
+      { "actor": "insp", "action": "idle", "t0": 0, "params": {} },
+      { "actor": "lab", "action": "idle", "t0": 0, "params": {} },
+      { "actor": "robot", "action": "idle", "t0": 0, "params": {} }
+    ]
+  },
   "seed": 4417,
   "cycle": 90,
   "segments": [

@@ -54,8 +54,8 @@ export async function bootD4() {
   let last = null;
   let plan = { k: 1, integer: true, dw: W, dh: H };
 
-  const draw = (t, withView) => {
-    const f = comp.render(t);
+  const draw = (t, withView, layers) => {
+    const f = comp.render(t, layers);
     last = f;
     const idx = f.indices;
     for (let p = 0; p < idx.length; p += 1) img32[p] = lut[idx[p]];
@@ -89,7 +89,7 @@ export async function bootD4() {
     world,
     doc,
     comp,
-    renderAt: (t) => draw(t, false), // 測試用：不量化到 12fps 步長，只畫 960×540 主畫布
+    renderAt: (t, layers) => draw(t, false, layers), // 測試用：不量化到 12fps 步長，只畫 960×540 主畫布
     frame: () => last,
     seek: (t) => engine.seek(t),
     plan: () => ({ ...plan }),

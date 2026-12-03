@@ -1,0 +1,360 @@
+import { Buffer } from 'node:buffer';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { actorFrames, drawActor } from '../../src/d4/actor-sprites.js';
+import { actorsAt } from '../../src/d4/actors.js';
+import { createCompositor } from '../../src/d4/compose.js';
+import { createD4World } from '../../src/d4/state.js';
+import { ACTOR_COLORS, PALETTE, RESERVED, RGB } from '../../src/palette-d4.js';
+import { antennaRows, buildActors } from '../../tools/art/build-actors.mjs';
+import { sha256 } from '../../tools/art/encode.mjs';
+import { dist, hexToLab } from '../../tools/art/oklab.mjs';
+import { textCandidates } from './d4-text-check.mjs';
+
+const CAST = {
+  eng: { floors: ['1F', 'B1', 'B2', 'B3'], frames: [4, 5], floor: '1F', x: 258, y: 229 },
+  op: { floors: ['1F'], frames: [4, 5], floor: '1F', x: 712, y: 229 },
+  insp: { floors: ['B1'], frames: [0, 1], floor: 'B1', x: 268, y: 336 },
+  lab: { floors: ['B2'], frames: [0, 1], floor: 'B2', x: 410, y: 418 },
+  robot: { floors: ['B3'], frames: [0, 1], floor: 'B3', x: 456, y: 500 },
+};
+const BANDS = { '1F': [82, 242], B1: [242, 345], B2: [345, 426], B3: [426, 505] };
+const SCREENS = [[251, 288], [291, 328]].flatMap(([top, bottom]) =>
+  [[382, 460], [468, 548], [555, 637], [644, 724]].map(([left, right]) => [left, top, right, bottom]));
+const PANELS = [[450, 362, 534, 401], [882, 120, 908, 137],
+  ...[[248, 293], [298, 342], [348, 393], [661, 705], [711, 755], [761, 805], [811, 855]]
+    .map(([left, right]) => [left, 440, right, 498])];
+const CONES = [[369, 144, 382, 182], [451, 140, 450, 179], [534, 144, 522, 180], [330, 173, 343, 190], [576, 174, 564, 186]];
+const protectedAt = (x, y) =>
+  ((x - 455) / 128) ** 2 + ((y - 192) / 14) ** 2 <= 1 ||
+  [...SCREENS, ...PANELS].some(([l, t, r, b]) => x >= l && x < r && y >= t && y < b) ||
+  CONES.some(([x0, y0, x1, y1]) => y >= y0 && y <= y1 && Math.abs(x - x0 - (x1 - x0) * (y - y0) / (y1 - y0)) <= 1);
+const linear = (value) => value <= 10 ? value / 3294.6 : ((value / 255 + 0.055) / 1.055) ** 2.4;
+const luminance = RGB.map(([r, g, b]) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b));
+const textHash = (value) => sha256(value.toString().replace(/\r\n/g, '\n'));
+const keyOf = ({ x, y, width, height, color, shape }) => [x, y, width, height, color, shape].join(':');
+
+function visorEyes({ w, h, indices }) {
+  const { head } = antennaRows(w, h, (p) => indices[p] !== 255);
+  const cyan = PALETTE.indexOf('#0ec6ba');
+  const top = indices.findIndex((color, p) => p >= head * w && color === cyan);
+  assert.ok(top >= 0, 'robot visor eyes missing');
+  const y = Math.floor(top / w);
+  const row = (dy) => Array.from(indices.slice((y + dy) * w, (y + dy + 1) * w), (color) => color === cyan);
+  const centers = row(0).flatMap((on, x, xs) => on && !xs[x - 1] ? [x] : []);
+  assert.equal(centers.length, 2, 'robot needs two separate visor eyes');
+  const width = row(0)[centers[0] + 2] ? 5 : 4;
+  const height = width === 5 ? 3 : 5;
+  for (let dy = 0; dy < height; dy++) {
+    const inset = dy === 0 || dy === height - 1 ? 1 : 0;
+    assert.deepEqual(row(dy), Array.from({ length: w }, (_, x) =>
+      centers.some((center) => x >= center - 1 + inset && x < center - 1 + width - inset)),
+    'robot visor eyes must be matching rounded rectangles');
+  }
+  assert.ok(!row(height).some(Boolean), 'robot visor eyes extend past their rounded edge');
+  return { y, centers, width, height };
+}
+
+function frameFor(doc, actor) {
+  return actorFrames[doc.actors.definitions[actor.id].atlas][actor.floor][actor.frame];
+}
+
+export function actorLight(doc, render) {
+  const peaks = Object.fromEntries(Object.keys(CAST).map((id) => [id, 0]));
+  let previous = actorsAt(0, doc);
+  for (let i = 1; i <= doc.cycle * 60; i++) {
+    const t = i / 60;
+    const next = actorsAt(t, doc);
+    const changed = next.filter((actor, index) => actor.frame !== previous[index].frame);
+    if (changed.length) {
+      const base = render(t, { omitActors: true }).indices;
+      for (const actor of changed) {
+        const before = previous.find(({ id }) => id === actor.id);
+        const x0 = actor.x - 9, y0 = actor.y - 59;
+        const w = 58, h = 68;
+        const light = new Float64Array(w * h);
+        function record(subject, sign) {
+          drawActor((x, y, color) => {
+            light[(y - y0) * w + x - x0] += sign * (luminance[color] - luminance[base[y * 960 + x]]);
+          }, subject, frameFor(doc, subject));
+        }
+        record(before, -1);
+        record(actor, 1);
+        const stride = w + 1;
+        const integral = new Float64Array(stride * (h + 1));
+        for (let y = 1; y <= h; y++) {
+          let sum = 0;
+          for (let x = 1; x <= w; x++) {
+            sum += light[(y - 1) * w + x - 1];
+            const p = y * stride + x;
+            integral[p] = integral[p - stride] + sum;
+            if (x >= 10 && y >= 10) {
+              const top = p - 10 * stride;
+              peaks[actor.id] = Math.max(peaks[actor.id], Math.abs(integral[p] - integral[p - 10] - integral[top] + integral[top - 10]) / 100);
+            }
+          }
+        }
+      }
+    }
+    previous = next;
+  }
+  return peaks;
+}
+
+export async function runActorChecks({ ROOT, add, guard, json }) {
+  const doc = json('data/d4-world.json');
+  const read = (path) => readFileSync(join(ROOT, path));
+  const manifest = json('art/actors-manifest.json');
+  await guard('D4-actor-sprites', () => {
+    assert.deepEqual(Object.keys(actorFrames).sort(), Object.keys(CAST).sort());
+    assert.equal(ACTOR_COLORS.length, manifest.colors);
+    assert.ok(ACTOR_COLORS.length <= 32 && PALETTE.length <= 108, '人物調色盤超量');
+    for (const hex of ACTOR_COLORS) for (const reserved of RESERVED) {
+      assert.ok(dist(hexToLab(hex), hexToLab(reserved.hex)) >= 0.05, '人物色過於接近保留色');
+    }
+    for (const [id, spec] of Object.entries(CAST)) {
+      assert.deepEqual(Object.keys(actorFrames[id]), spec.floors);
+      for (const [floor, frames] of Object.entries(actorFrames[id])) {
+        assert.equal(frames.length, 8);
+        for (const [i, { w, h, indices }] of frames.entries()) {
+          assert.ok(w >= 24 && w <= 40 && h >= 44 && h <= 50, id + ' ' + floor + ' 格 ' + i + ' 尺寸不符');
+          if (id === 'robot') {
+            // Dark blue tones behind the robot in B3, including the old stem color.
+            const background = [13, 14, 19].map((index) => hexToLab(PALETTE[index]));
+            const visible = PALETTE.map((hex) => background.every((lab) => dist(lab, hexToLab(hex)) >= 0.045));
+            const { tip, head } = antennaRows(w, h, (p) => indices[p] !== 255);
+            const queue = Array.from({ length: w }, (_, x) => tip * w + x).filter((p) => visible[indices[p]]);
+            const visited = new Set(queue);
+            for (const p of queue) {
+              const x = p % w, y = Math.floor(p / w);
+              if (y === head) break;
+              for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) {
+                if (q < tip * w || !visible[indices[q]] || visited.has(q)) continue;
+                visited.add(q);
+                queue.push(q);
+              }
+            }
+            assert.ok(queue.some((p) => p >= head * w), 'robot ' + i + ' antenna: no visible connection');
+          }
+          assert.ok(indices.some((color) => color !== 255), id + ' 有空白格');
+          assert.ok(indices.every((color) => color < 56 || color >= 76 && color < PALETTE.length || color === 255),
+            id + ' ' + floor + ' 格 ' + i + ' 使用禁止色位');
+        }
+      }
+    }
+    assert.equal(textHash(read('src/art/actors.js')), manifest.outputs.sprites);
+    assert.equal(textHash(read('src/art/actor-colors.js')), manifest.outputs.palette);
+    let present = 0;
+    for (const id of Object.keys(CAST)) {
+      const { path, sha256: hash, prompt, promptSha256, references } = manifest.sources[id];
+      assert.equal(path, 'art/raw/chars/' + id + '.png');
+      assert.equal(prompt, 'art/prompts/p-' + id + '.txt');
+      assert.deepEqual(references, id === 'eng' ? ['plate/D4-b.png'] : ['plate/D4-b.png', 'chars/eng.png']);
+      assert.equal(textHash(read(prompt)), promptSha256);
+      if (!existsSync(join(ROOT, path))) continue;
+      assert.equal(sha256(read(path)), hash, id + ' 原圖雜湊不符');
+      present++;
+    }
+    if (present) {
+      assert.equal(present, 5, '人物原圖只提供了一部分');
+      for (const [path, output] of Object.entries(buildActors())) {
+        assert.ok(read(path).equals(Buffer.from(output)), path + ' 重建內容有差異');
+      }
+    }
+    add('D4-actor-sprites', true, '64 格，合法尺寸與色位。' + (present ? '五張原圖雜湊與重建內容相符' : '本機未提供人物原圖'));
+  });
+
+  await guard('D4-actor-text', () => {
+    const reviews = json('art/actor-text-review.json');
+    const categories = new Set(['eye', 'tablet-edge', 'outline', 'clothing-fold', 'chair-leg', 'antenna', 'hair', 'glove']);
+    for (const [id, floors] of Object.entries(actorFrames)) {
+      assert.equal(reviews[id].sourceSha256, manifest.sources[id].sha256, id + ' 核可來源雜湊不符');
+      for (const [floor, frames] of Object.entries(floors)) for (const [i, frame] of frames.entries()) {
+        const approved = reviews[id].features[floor][i];
+        for (const feature of textCandidates(frame)) {
+          assert.ok(categories.has(approved[keyOf(feature)]), id + ' ' + floor + ' 格 ' + i + ' 未核可細筆畫 ' + keyOf(feature));
+        }
+      }
+    }
+    add('D4-actor-text', true, '逐格通用細筆畫掃描，核可項綁定原圖雜湊');
+  });
+
+  const render = () => {
+    const numbers = json('data/numbers.json');
+    return createCompositor({ doc, world: createD4World({ doc, numbers }) }).render;
+  };
+  await guard('D4-actor-placement', () => {
+    const compose = render();
+    for (const [t, state] of [[16, 'run'], [32, 'slow'], [64, 'stop']]) {
+      const frame = compose(t);
+      const background = compose(t, { omitActors: true }).indices;
+      const cast = actorsAt(t, doc);
+      assert.equal(frame.info.state, state);
+      assert.deepEqual(cast.map(({ id }) => id).sort(), Object.keys(CAST).sort());
+      for (const actor of cast) {
+        const { id, floor, y } = actor;
+        assert.equal(floor, CAST[id].floor);
+        assert.equal(y, CAST[id].y);
+        let visible = 0;
+        drawActor((px, py, color) => {
+          assert.ok(px >= 122 && px < 935 && py >= BANDS[floor][0] && py < BANDS[floor][1], id + ' 超出樓層');
+          assert.ok(!protectedAt(px, py), id + ' 蓋住受保護區域 ' + px + ',' + py);
+          const p = py * 960 + px;
+          if (frame.indices[p] === color && background[p] !== color) visible++;
+        }, actor, frameFor(doc, actor));
+        assert.ok(visible > 0, id + ' 未出現在合成畫面');
+      }
+    }
+    add('D4-actor-placement', true, '正常、降速、停機畫面皆有人物，受保護區域無重疊');
+  });
+
+  const stopStart = 60;
+  const stopEnd = 72;
+  const stopHz = 12;
+  const stopTimes = Array.from({ length: (stopEnd - stopStart) * stopHz + 1 },
+    (_, i) => stopStart + i / stopHz);
+  const compose = render();
+  const sample = (t) => {
+    const { indices: actual } = compose(t);
+    const expected = compose(t, { omitActors: true }).indices;
+    return { actual, expected, cast: actorsAt(t, doc) };
+  };
+  const canvasWidth = 960;
+  await guard('D4-actor-equipment', () => {
+    for (const t of [4, 16, 25, 35, 49, 56, ...stopTimes]) {
+      const { actual, expected, cast } = sample(t);
+      for (const actor of cast) {
+        const { w, h } = frameFor(doc, actor);
+        for (let y = actor.y - h; y < actor.y; y++) {
+          const left = y * canvasWidth + actor.x;
+          expected.set(actual.subarray(left, left + w), left);
+        }
+      }
+      assert.equal(Buffer.compare(actual, expected), 0, 'Equipment differs outside actor bounds at t=' + t);
+    }
+    add('D4-actor-equipment', true, '151 samples match outside actor bounds');
+  });
+
+  await guard('D4-actor-stop', () => {
+    const visibleFrames = new Map(Object.keys(CAST).map((id) => [id, new Set()]));
+    for (const t of stopTimes) {
+      const { actual, expected, cast } = sample(t);
+      for (const actor of cast) {
+        const { id } = actor;
+        const { floor, x, y } = CAST[id];
+        assert.deepEqual([actor.floor, actor.x, actor.y], [floor, x, y], id + ' stop anchor');
+        const frame = frameFor(doc, actor);
+        let visible = false;
+        drawActor((px, py, color) => {
+          const index = py * canvasWidth + px;
+          visible ||= expected[index] !== color;
+          assert.equal(actual[index], color, id + ' sprite differs at t=' + t + ' (' + px + ',' + py + ')');
+          expected[index] = color;
+        }, { ...actor, x, y }, frame);
+        assert.ok(visible, id + ' sprite not visible at t=' + t);
+        visibleFrames.get(id).add(actor.frame);
+      }
+      assert.equal(Buffer.compare(actual, expected), 0, 'Unexpected pixels at t=' + t);
+    }
+    for (const [id, frames] of visibleFrames) assert.ok(frames.size >= 2, id + ' did not change frames');
+    add('D4-actor-stop', true, '145 samples match fixed anchors and show a frame change for each actor');
+  });
+
+  await guard('D4-actor-idle', () => {
+    const [idle, breath] = actorFrames.robot.B3.map(visorEyes);
+    assert.deepEqual(breath, idle, 'robot breathing changes the visor eyes');
+    const transitions = new Map(Object.keys(CAST).map((id) => [id, []]));
+    for (const start of [0, 61]) {
+      let previous = new Map();
+      for (let i = 0; i <= 600; i++) {
+        for (const { id, frame } of actorsAt(start + i / 60, doc)) {
+          assert.ok(CAST[id].frames.includes(frame), id + ' 使用待機範圍以外的格號');
+          if (i && previous.get(id) !== frame) transitions.get(id).push(start + i / 60);
+          previous.set(id, frame);
+        }
+      }
+    }
+    for (const [id, times] of transitions) for (const start of [0, 61]) {
+      const samples = times.filter((t) => t > start && t <= start + 10);
+      assert.ok(samples.length >= 3, id + ' 呼吸未切換');
+      assert.ok(samples.every((t, i) => samples.filter((u) => u >= t && u < t + 1).length <= 4 &&
+        (i < 2 || t - samples[i - 2] >= 1.6 - 1 / 60 && t - samples[i - 2] <= 2.4 + 1 / 60)), id + ' 呼吸週期或頻率超標');
+    }
+    const normalizedPhases = [...transitions.values()].map(([a, b, c]) => a / (c - a));
+    assert.ok(Math.max(...normalizedPhases) - Math.min(...normalizedPhases) > 0.05, '五個人物呼吸同相位');
+    add('D4-actor-idle', true, '正常與停機各取樣 10 秒，格號、週期、頻率與相位均符合');
+  });
+
+  await guard('D4-actor-interface', () => {
+    const small = { actors: { definitions: { demo: { atlas: 'eng', floor: '1F', x: 10, y: 40,
+      facing: 'right', idle: { pose: 'stand', frames: [4, 5], period: 2 } } },
+    script: [{ actor: 'demo', action: 'idle', t0: 0, params: {} }] } };
+    const [actor] = actorsAt(1.5, small);
+    assert.deepEqual(Object.keys(actor).sort(), ['facing', 'floor', 'frame', 'id', 'pose', 'x', 'y']);
+    assert.deepEqual(actorsAt(1.5, small), actorsAt(1.5, small));
+    const numbers = json('data/numbers.json');
+    const load = (doc) => createD4World({ doc, numbers });
+    load(doc);
+    const cases = [
+      [(d) => { d.script[0].actor = 'missing'; }, /Unknown actor/],
+      [(d) => { d.script[0].action = 'missing'; }, /Unknown action/],
+      [(d) => { d.definitions.eng.floor = 'B9'; }, /Unknown floor/],
+      [(d) => { d.definitions.eng.atlas = 'missing'; }, /Unknown atlas/],
+      [(d) => { d.definitions.eng.idle.frames = [4, 99]; }, /Invalid frames/],
+      [(d) => { d.definitions.eng.idle.period = 0; }, /Invalid period/],
+      [(d) => { d.script.push({ ...d.script[0] }); }, /Duplicate t0/],
+      ...[NaN, Infinity, '0', null].map((value) => [
+        (d) => { d.script[0].t0 = value; }, /Invalid t0/,
+      ]),
+      ...[0, -1, 1.59, 2.41, NaN, Infinity, '2', null].map((value) => [
+        (d) => { d.script[0].params.period = value; }, /Invalid period/,
+      ]),
+      ...[99, -1, 0.5, '4'].map((value) => [
+        (d) => { d.script[0].params.frames = [4, value]; }, /Invalid frames/,
+      ]),
+      ...[null, '45', [4]].map((value) => [
+        (d) => { d.script[0].params.frames = value; }, /Invalid frames/,
+      ]),
+    ];
+    for (const [mutate, error] of cases) {
+      const invalid = structuredClone(doc);
+      mutate(invalid.actors);
+      assert.throws(() => load(invalid), error);
+    }
+    for (const t of [NaN, Infinity, -Infinity, '0', null, undefined]) {
+      assert.throws(() => actorsAt(t, small), /Invalid actor time/);
+    }
+    const nondeterminism = /\b(?:Math\s*(?:\.\s*random\b|\[\s*(['"])random\1\s*\])|globalThis\s*\.\s*Math\b|Date\b|performance\b)/;
+    for (const path of ['src/d4/actors.js', 'src/d4/actor-sprites.js']) {
+      assert.doesNotMatch(read(path).toString(), nondeterminism);
+    }
+    add('D4-actor-interface', true, 'Actor API and invalid world scripts checked');
+
+  });
+
+  await guard('D4-actor-brightest', () => {
+    const compose = render();
+    const details = [];
+    for (const t of [16, 35, 64]) {
+      const output = compose(t).indices;
+      const averages = [];
+      for (const actor of actorsAt(t, doc)) {
+        let total = 0, count = 0;
+        drawActor((x, y, color) => {
+          if (output[y * 960 + x] !== color) return;
+          total += luminance[color];
+          count++;
+        }, actor, frameFor(doc, actor));
+        averages.push([actor.id, total / count]);
+      }
+      const brightest = averages.find(([id]) => id === 'eng')?.[1];
+      const detail = averages.map(([id, value]) => id + ' ' + value.toFixed(4)).join('、');
+      assert.ok(averages.length === 5 && averages.every(([id, value]) =>
+        Number.isFinite(value) && (id === 'eng' || value < brightest)), 't=' + t + ' ' + detail);
+      details.push('t=' + t + ' ' + detail);
+    }
+    add('D4-actor-brightest', true, details.join(' | '));
+
+  });
+}

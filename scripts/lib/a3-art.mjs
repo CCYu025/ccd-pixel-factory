@@ -68,11 +68,11 @@ export async function runStatic({ ROOT, add, guard, skip }) {
     const { pal, plate, layout, light } = await need();
     const probs = [];
     const { BG, RESERVED, PALETTE, ROLE } = pal;
-    if (PALETTE.length > 76) probs.push(`PALETTE ${PALETTE.length} 色，超過 76`);
+    if (PALETTE.length > 108) probs.push(`PALETTE ${PALETTE.length} 色，超過 108`);
     if (RESERVED.length !== 8) probs.push(`RESERVED 應恰好 8 色，實際 ${RESERVED.length}`);
     if (RESERVED.map((r) => r.role).join() !== ROLES.join()) probs.push(`保留色角色應為 ${ROLES.join('、')}`);
-    const expected = [...BG, ...RESERVED.map((r) => r.hex), ...pal.STEEL];
-    if (PALETTE.length !== expected.length || PALETTE.some((h, i) => h !== expected[i])) probs.push('PALETTE 須依序包含 BG、RESERVED 和物件灰');
+    const expected = [...BG, ...RESERVED.map((r) => r.hex), ...pal.STEEL, ...pal.ACTOR_COLORS];
+    if (PALETTE.length !== expected.length || PALETTE.some((h, i) => h !== expected[i])) probs.push('PALETTE 須依序包含 BG、RESERVED、物件灰與人物色');
     if (new Set(PALETTE).size !== PALETTE.length) probs.push('PALETTE 有重複色');
     if (!PALETTE.every((h) => /^#[0-9a-f]{6}$/.test(h))) probs.push('色碼格式錯誤');
     const bgLab = BG.map(hexToLab); const resLab = RESERVED.map((r) => hexToLab(r.hex));

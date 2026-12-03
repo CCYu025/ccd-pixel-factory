@@ -11,7 +11,7 @@ export async function checkSprites({ guard, add, skip }) {
     const valid = (frames, transparency) => frames.every(({ indices }) =>
       indices.every((i) => allowed.has(i) || (transparency && i === 127)));
     const separated = STEEL.every((s) => RESERVED.every((r) => dist(hexToLab(s), hexToLab(r.hex)) >= 0.05));
-    const pass = STEEL.length === 12 && new Set(PALETTE).size === 76 && separated &&
+    const pass = STEEL.length === 12 && new Set(PALETTE.slice(0, 76)).size === 76 && separated &&
       valid([...rings, ...smallRings, ...stackedRings], true) && valid([...photos, ...racks], false);
     add('D4-sprite-colors', pass, pass ? '物件只使用背景色與物件灰，保留色最小距離符合門檻' : '物件色位或鋼鐵灰距離不符');
   });

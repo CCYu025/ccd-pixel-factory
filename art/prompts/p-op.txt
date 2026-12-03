@@ -1,0 +1,9 @@
+Use your built-in image generation tool to create exactly one image. Do not run any shell commands.
+
+Attached: eng-ref.png = APPROVED sprite sheet of the engineer; style.png = scene reference for character designs.
+Create a NEW sprite sheet for a different character that matches eng-ref.png EXACTLY in art style, pixel block size, proportions (about 2 heads tall, big head, small body), outline, flat 2-tone shading, simple dot eyes, overall scale of the character inside each cell, and layout: 8 frames in 4 columns x 2 rows, equal cells, feet (or base) on the same baseline in every cell, consistent design in every frame. Background perfectly flat pure green #00FF00, no grid lines, no shadows, no floor.
+Strict: absolutely no text, no letters, no numbers, no logos, no watermark. Generic fictional person.
+
+CHARACTER:
+LINE OPERATOR: navy blue cap, navy blue coveralls, black work gloves, dark boots, short black hair, facing RIGHT in side view.
+Row 1: walk cycle 4 frames. Row 2: idle; idle breathing variant (1 px lower); bending forward reaching down with both hands; standing holding a small silver metal ring in both hands at chest height.
