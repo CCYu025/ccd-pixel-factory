@@ -108,7 +108,18 @@ const exists = (j) => { const u = (((j * 0.6180339887498949) % 1) + 1) % 1; retu
   };
   const LEN_A = pathLen(PATH_A); const LEN_B = pathLen(PATH_B);
   const T_DATA = LEN_A / doc.data.travelSpeed;
+  const T_ANNOTATE_DATA = LEN_B / doc.data.travelSpeed;
   const PHOTO_AGE = D2 + M.photoTurn * M.turntablePeriod; // 零件經過相機的年齡（動作時鐘）
+  const arrivals = (lo, hi) => { // 有效的拍照事件（動作時鐘區間內），回傳 {j, mL, mA, tL, tA}
+    const out = [];
+    for (let j = Math.ceil((lo - T_DATA - PHOTO_AGE) / M.spawnEvery); j <= Math.floor((hi - PHOTO_AGE) / M.spawnEvery); j += 1) {
+      if (!exists(j)) continue;
+      const mL = j * M.spawnEvery + PHOTO_AGE; const mA = mL + T_DATA; const tL = TL.tOfM(mL); const tA = TL.tOfM(mA);
+      if (Math.abs(tA - tL - T_DATA) > 1e-6) continue; // 中途停機：光點消失，照片沒有送達
+      out.push({ j, mL, mA, tL, tA });
+    }
+    return out;
+  };
 
   // ---------- 環境：窗燈 ----------
   const windows = (() => {
@@ -253,16 +264,6 @@ const exists = (j) => { const u = (((j * 0.6180339887498949) % 1) + 1) % 1; retu
 
     // 5a B1 螢幕牆：每拍一張，最舊的一格換新圖；停機時整面不顯示（保持 OFF 的背景）
     const tE = TL.lastStopEnd(t); const mE = TL.motion(tE);
-    const arrivals = (lo, hi) => { // 有效的拍照事件（動作時鐘區間內），回傳 {j, mL, mA, tL, tA}
-      const out = [];
-      for (let j = Math.ceil((lo - T_DATA - PHOTO_AGE) / M.spawnEvery); j <= Math.floor((hi - PHOTO_AGE) / M.spawnEvery); j += 1) {
-        if (!exists(j)) continue;
-        const mL = j * M.spawnEvery + PHOTO_AGE; const mA = mL + T_DATA; const tL = TL.tOfM(mL); const tA = TL.tOfM(mA);
-        if (Math.abs(tA - tL - T_DATA) > 1e-6) continue; // 中途停機：光點消失，照片沒有送達
-        out.push({ j, mL, mA, tL, tA });
-      }
-      return out;
-    };
     if (st !== 'stop') {
       const done = arrivals(mE, m).filter((a) => a.tA <= t && a.tA >= tE);
       done.forEach((a, s) => { info.cells[s % B1_CELLS.length] = a.j; });
@@ -295,7 +296,7 @@ const exists = (j) => { const u = (((j * 0.6180339887498949) % 1) + 1) % 1; retu
         for (let j2 = 0; j2 < b.h; j2 += 1) { edge(b.x, b.y + j2); edge(b.x + b.w - 1, b.y + j2); }
       }
       // B2 → B3 光點（標注完成的資料）
-      const k = Math.floor((t - A.dotOffset) / A.dotEvery); const age = t - A.dotOffset - k * A.dotEvery; const dur = LEN_B / doc.data.travelSpeed;
+      const k = Math.floor((t - A.dotOffset) / A.dotEvery); const age = t - A.dotOffset - k * A.dotEvery; const dur = T_ANNOTATE_DATA;
       if (age >= 0 && age < dur) { const [x, y] = polyAt(PATH_B, age / dur); dot(Math.round(x), Math.round(y)); info.dots += 1; }
     }
 
