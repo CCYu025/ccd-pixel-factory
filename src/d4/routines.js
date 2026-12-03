@@ -47,20 +47,23 @@ function scheduleCycle(doc, cycle) {
   const { lookUp } = actors.insp.routines;
   const m0 = timeline.motion(origin);
   const m1 = timeline.motion(origin + doc.cycle);
-  let previous = origin - lookUp.interval[1];
-  let sequence = 0;
-  for (const photo of arrivals(m0, m1)) {
-    if (photo.tA < origin || photo.tA >= origin + doc.cycle || timeline.isStop(photo.tA)) continue;
-    if (photo.tL < timeline.lastStopEnd(photo.tA)) continue;
-    const [lo, hi] = lookUp.interval;
-    if (photo.tA - previous < lo + (hi - lo) * routineSample('insp/lookUp', cycle * 100 + sequence)) continue;
-    const item = make('insp', 'lookUp', Math.ceil(photo.tA * tickRate), tick(lookUp.duration));
-    if (fits(item) && !timeline.isStop((item.end - 1) / tickRate)) {
-      items.push(item);
-      previous = photo.tA;
-      sequence++;
+  const photos = arrivals(m0, m1);
+  const reserveLooks = (attempt) => {
+    let previous = origin - lookUp.interval[1];
+    let sequence = 0;
+    for (const photo of photos) {
+      if (photo.tA < origin || photo.tA >= origin + doc.cycle || timeline.isStop(photo.tA)) continue;
+      if (photo.tL < timeline.lastStopEnd(photo.tA)) continue;
+      const [lo, hi] = lookUp.interval;
+      if (photo.tA - previous < lo + (hi - lo) * routineSample('insp/lookUp', cycle * 100 + sequence + attempt * 101)) continue;
+      const item = make('insp', 'lookUp', Math.ceil(photo.tA * tickRate), tick(lookUp.duration));
+      if (item.end <= cycleEnd && fits(item) && !timeline.isStop((item.end - 1) / tickRate)) {
+        items.push(item);
+        previous = photo.tA;
+        sequence++;
+      }
     }
-  }
+  };
 
   const spans = timeline.segs.map(({ from, to, state }) => ({ from: tick(origin + from), to: tick(origin + to), state }));
   const start = tick(origin);
@@ -71,7 +74,7 @@ function scheduleCycle(doc, cycle) {
     if (prior && prior.to === span.from) prior.to = span.to;
     else movingSpans.push({ ...span });
   }
-  // Try bounded schedules in deadline order so blocked slots cannot stall rendering.
+  // 搜尋每輪完整排程。任一時段排不進去就放棄該次配置。
   const jobs = [
     ['eng', 'tablet', start, cycleEnd],
     ['insp', 'type', start, cycleEnd],
@@ -88,10 +91,11 @@ function scheduleCycle(doc, cycle) {
   });
   const reserved = items.slice();
   const step = tickRate / 30;
-  let best = { missed: Infinity, items: reserved };
-  for (let attempt = 0; attempt < 64; attempt++) {
+
+  for (let attempt = 0; attempt < 4096; attempt++) {
     items.length = 0;
     items.push(...reserved);
+    reserveLooks(attempt);
     const pending = jobs.map((job) => ({ ...job, previous: job.from, sequence: 0 }));
     let missed = 0;
     while (pending.length) {
@@ -119,13 +123,12 @@ function scheduleCycle(doc, cycle) {
         job.sequence++;
       } else {
         missed++;
-        job.previous += hi;
+        break;
       }
     }
     if (!missed) return items;
-    if (missed < best.missed) best = { missed, items: items.slice() };
   }
-  return best.items;
+  throw new Error('無法完成日常動作排程，輪次 ' + cycle);
 }
 
 export function routineAt(id, t, doc) {

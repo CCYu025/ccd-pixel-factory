@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import { actorsAt } from '../../src/d4/actors.js';
 import { actorFrames, drawActor } from '../../src/d4/actor-sprites.js';
 import { B1_CELLS, B2_GLASS, PATH_B } from '../../src/d4/layout.js';
@@ -24,14 +24,15 @@ const classify = ({ id, frame }) => Object.keys(specs).find((name) =>
 const stateAt = (doc, t) => doc.segments.find(({ from, to }) => t >= from && t < to)?.state;
 const inRange = (n, [min, max]) => n >= min - tolerance && n <= max + tolerance;
 
-export function scanRoutines(doc) {
+export function scanRoutines(doc, cycle = 0) {
+  const origin = cycle * doc.cycle;
   const instances = Object.fromEntries(Object.keys(specs).map((name) => [name, []]));
   let previous = new Map();
   const simultaneous = [];
   const changes = {};
   for (let i = 0; i < end * rate; i++) {
     const t = i / rate;
-    const cast = actorsAt(t, doc);
+    const cast = actorsAt(origin + t, doc);
     const busy = cast.filter(classify);
     if (busy.length > 2) simultaneous.push(t);
     for (const actor of cast) {
@@ -73,7 +74,7 @@ export function scanRoutines(doc) {
           const prior = visits[index - 1];
           const reset = prior && ['pick', 'turn'].includes(name) && doc.segments.some(({ from, state }) =>
             from > prior.t && from <= visit.t && state === 'stop');
-          if (prior && spec.gap && !reset) assert.ok(inRange(visit.t - prior.t, spec.gap), name + ' 間隔不符 ' + visit.t);
+          if (prior && spec.gap && !reset) assert.ok(inRange(visit.t - prior.t, spec.gap), name + ' 間隔不符 ' + (origin + visit.t));
         }
       }
       for (const [name, spanList] of Object.entries({
@@ -88,13 +89,33 @@ export function scanRoutines(doc) {
         assert.ok(times.length > 0 && inRange(times[0] - from, specs[name].gap) &&
           to - times.at(-1) <= maximum + tolerance, name + ' 首尾間隔不符');
       }
+      const { period, boxAt, dotEvery, dotOffset } = doc.annotate;
+      const count = (first, step) => Math.ceil((origin + end - first) / step) - Math.ceil((origin - first) / step);
+      assert.equal(instances.click.length, count(boxAt, period), '黃框與點擊次數不符');
+      assert.equal(instances.drag.length, instances.click.length, '拖曳與點擊次數不符');
+      assert.equal(instances.antenna.length, count(dotOffset, dotEvery), '光點與天線亮次數不符');
+      const runTime = doc.segments.filter(({ state }) => state === 'run').reduce((sum, { from, to }) => sum + to - from, 0);
+      const looks = instances.lookUp.filter(({ state }) => state === 'run').length;
+      assert.ok(looks >= runTime / 8 - 1 && looks <= runTime / 5 + 1, '運轉時抬頭次數不符，輪次 ' + cycle + ' 次數 ' + looks);
       return Object.entries(instances).map(([name, visits]) => name + ' ' + visits.length).join('、');
     },
     frequency() {
+      const peaks = {};
       for (const [id, frames] of Object.entries(changes)) {
         assert.ok(frames.every((frame, i) => i < 4 || frame - frames[i - 4] >= rate), id + ' 一秒內換格超過四次');
       }
-      return '以每秒 ' + rate + ' 格檢查所有人物的換格';
+      for (const name of ['tablet', 'type']) {
+        const gaps = instances[name].flatMap(({ frames }) => frames.slice(1).map(({ t }, i) => t - frames[i].t));
+        const peak = gaps.length ? 1 / Math.min(...gaps) : 0;
+        assert.ok(peak <= 2 + 1e-8, name + ' 換格頻率超過 2 Hz');
+        peaks[name] = peak.toFixed(2);
+      }
+      const handTransitions = [...instances.drag, ...instances.click].map(({ t }) => t).sort((a, b) => a - b);
+      const handGaps = handTransitions.slice(1).map((t, i) => t - handTransitions[i]);
+      const handPeak = 1 / Math.min(...handGaps);
+      assert.ok(handPeak <= 2 + 1e-8, '拖曳與點擊換格頻率超過 2 Hz');
+      peaks['drag/click'] = handPeak.toFixed(2);
+      return Object.entries(peaks).map(([name, peak]) => name + ' ' + peak + ' Hz').join('、');
     },
   };
 }
