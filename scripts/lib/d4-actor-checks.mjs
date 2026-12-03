@@ -40,7 +40,7 @@ function frameFor(doc, actor) {
 }
 
 export function actorLight(doc, render) {
-  let peak = 0;
+  const peaks = Object.fromEntries(Object.keys(CAST).map((id) => [id, 0]));
   let previous = actorsAt(0, doc);
   for (let i = 1; i <= doc.cycle * 60; i++) {
     const t = i / 60;
@@ -70,7 +70,7 @@ export function actorLight(doc, render) {
             integral[p] = integral[p - stride] + sum;
             if (x >= 10 && y >= 10) {
               const top = p - 10 * stride;
-              peak = Math.max(peak, Math.abs(integral[p] - integral[p - 10] - integral[top] + integral[top - 10]) / 100);
+              peaks[actor.id] = Math.max(peaks[actor.id], Math.abs(integral[p] - integral[p - 10] - integral[top] + integral[top - 10]) / 100);
             }
           }
         }
@@ -78,7 +78,7 @@ export function actorLight(doc, render) {
     }
     previous = next;
   }
-  return peak;
+  return peaks;
 }
 
 export async function runActorChecks({ ROOT, add, guard, json }) {
