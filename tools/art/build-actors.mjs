@@ -241,6 +241,69 @@ function quantize(variants) {
   return { samples, extra };
 }
 
+// Match nearby palette colours in linear light so large sprite changes stay below the flash budget.
+function softenRoutine(id, floor, frames, extra) {
+  const weights = {
+    eng: { 6: 0.21, 7: 0.21 }, op: { 6: 0.28, 7: 0.28 },
+    insp: { 2: 0.52, 3: 0.52, 4: 0.35, 5: 0.25 },
+    lab: { 2: 0.55, 3: 0.55, 4: 0.55 }, robot: { 2: 0.55, 3: 0.55 },
+  };
+  if (id === 'eng' && floor !== '1F') return frames;
+  const palette = [...BG, ...RESERVED.map(({ hex }) => hex), ...STEEL, ...extra];
+  const colors = palette.map((hex, index) => {
+    const lab = hexToLab(hex);
+    const rgb = hex.slice(1).match(/../g).map((channel) => parseInt(channel, 16) / 255)
+      .map((channel) => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+    return { index, lab, light: rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722 };
+  });
+  const allowed = colors.filter(({ index }) => index < BG.length || index >= BG.length + RESERVED.length + STEEL.length);
+  const reference = frames[id === 'eng' || id === 'op' ? 4 : 0];
+  const backdrop = { eng: 25, op: 25, insp: 19, lab: 19, robot: 14 }[id];
+  const remaps = new Map();
+  return frames.map((frame, index) => {
+    const weight = weights[id][index];
+    if (!weight) return frame;
+    const w = Math.max(reference.w, frame.w);
+    const h = Math.max(reference.h, frame.h);
+    function read(subject, x, y) {
+      const xx = id === 'op' ? x - (w - subject.w) : x;
+      const yy = y - (h - subject.h);
+      return xx < 0 || yy < 0 || xx >= subject.w ? 255 : subject.indices[yy * subject.w + xx];
+    }
+    const indices = Array.from({ length: w * h }, (_, offset) => {
+      const x = offset % w, y = Math.floor(offset / w);
+      const original = read(frame, x, y);
+      const idle = read(reference, x, y);
+      if (id === 'robot' && y >= 16 && y <= 23 && x >= 8 && x <= 25) {
+        const cyan = BG.length + RESERVED.length + STEEL.length + extra.indexOf('#0ec6ba');
+        const shift = index === 2 ? -1 : 1;
+        return read(reference, x - shift, y) === cyan ? cyan :
+          idle === cyan ? BG.indexOf('#0a1524') : idle;
+      }
+      if (original === idle || (id === 'robot' && y < 13)) return original;
+      const key = original + '/' + idle + '/' + weight;
+      if (!remaps.has(key)) {
+        const source = colors[original === 255 ? backdrop : original];
+        const before = colors[idle === 255 ? backdrop : idle];
+        const light = before.light + weight * (source.light - before.light);
+        const target = before.lab.map((value, i) => value + weight * (source.lab[i] - value));
+        let best;
+        let score = Infinity;
+        for (const candidate of allowed) {
+          const error = Math.abs(candidate.light - light) * 1.5 + dist(candidate.lab, target);
+          if (error < score) {
+            best = candidate;
+            score = error;
+          }
+        }
+        remaps.set(key, best.index === backdrop && idle === 255 ? 255 : best.index);
+      }
+      return remaps.get(key);
+    });
+    return { w, h, indices };
+  });
+}
+
 export function buildActors() {
   const sources = {};
   const variants = [];
@@ -265,6 +328,7 @@ export function buildActors() {
       const y = Math.floor(i / standingFrame.w);
       return y >= from && y < to ? pixel(breath, i % standingFrame.w, y) : q;
     }) };
+    if (id === 'robot') finished.push(breath);
     for (const floor of id === 'eng' ? Object.keys(lights) : [homes[id]]) {
       const colorize = (q) => rgbToHex(tint(id === 'robot' ? q.map((value) => value * 0.85) : q, lights[floor]));
       variants.push({ id, floor, ink: colorize(ink), frames: finished.map(({ w, h, pixels, eyes }) => ({
@@ -282,7 +346,7 @@ export function buildActors() {
     const actorOffset = BG.length + RESERVED.length + STEEL.length;
     const robotShell = actorOffset + extra.indexOf('#c3d4e5');
     const dimRobotShell = actorOffset + extra.indexOf('#97a6df');
-    sheets[id][floor] = frames.map((frame) => {
+    const indexedFrames = frames.map((frame, frameIndex) => {
       const { w, h, pixels } = frame;
       const antenna = id === 'robot' ? antennaRows(w, h, (i) => Boolean(pixels[i])) : null;
       const eyeCyan = BG.length + RESERVED.length + STEEL.length + extra.indexOf('#0ec6ba');
@@ -290,6 +354,7 @@ export function buildActors() {
       const indices = pixels.map((hex, i) => {
         if (frame.eyes?.lit.has(i)) {
           if (!extra.includes('#0ec6ba')) throw new Error('Missing visor cyan in actor palette');
+          if (id === 'robot' && frameIndex === 8) return BG.indexOf('#369caa');
           return eyeCyan;
         }
         if (frame.eyes?.region.has(i)) return maskColor;
@@ -305,8 +370,10 @@ export function buildActors() {
         if (id === 'robot' && robotShell >= actorOffset && dimRobotShell >= actorOffset && outlined === robotShell) return dimRobotShell;
         return outlined;
       });
-      return { w, h, packed: packBytes(indices) };
+      return { w, h, indices };
     });
+    sheets[id][floor] = softenRoutine(id, floor, indexedFrames, extra)
+      .map(({ w, h, indices }) => ({ w, h, packed: packBytes(indices) }));
   }
   const palette = 'export const ACTOR_COLORS = ' + JSON.stringify(extra, null, 2) + ';\n';
   const sprites = 'export const ACTOR_SHEETS = ' + JSON.stringify(sheets, null, 2) + ';\n';

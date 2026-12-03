@@ -6,6 +6,7 @@ import { BG, PALETTE, RGB, ROLE, STEEL } from '../palette-d4.js';
 import { W, H, getIndices } from '../art/bg-plate.js';
 import { DIM, OFF, applyLighting, getMask, ZONES } from '../art/bg-light.js';
 import { rings, smallRings, stackedRings, racks, TRANSPARENT } from '../art/sprites.js';
+import { createDeliveryTiming, pathLen } from './delivery.js';
 import { actorsAt } from './actors.js';
 import { actorFrames, drawActor } from './actor-sprites.js';
 import { SEG } from '../pixel.js';
@@ -72,6 +73,7 @@ const ringHighlights = new Map([
 export function createCompositor({ doc, world }) {
   const seed = doc.seed;
   const M = doc.machine; const TL = world.timeline;
+  const { exists, arrivals, LEN_A, LEN_B, T_DATA, T_ANNOTATE_DATA } = createDeliveryTiming(doc, TL);
   const FLK = doc.flicker;
   const base = getIndices();
   const mask = getMask();
@@ -90,7 +92,6 @@ export function createCompositor({ doc, world }) {
   const D1 = M.spiralSec; const D2 = D1 + M.chuteSec; const RIDE = M.rideTurns * M.turntablePeriod;
   const D3 = D2 + RIDE; const D4 = D3 + M.transferSec; const D5 = D4 + M.beltSec; const DROP = 0.65 * M.armSec;
   // 零件是否存在：用黃金比例的低差異序列，讓稀疏時零件均勻分布（不會一團一團）；密度 1 時全部存在
-const exists = (j) => { const u = (((j * 0.6180339887498949) % 1) + 1) % 1; return u < doc.states[TL.stateAtM(j * M.spawnEvery)].density; };
   const isNg = (j) => rnd(seed, j, 2) < M.defectRate;
   const partsAt = (m, from, to) => { // 年齡落在 [from, to) 的存在零件
     const out = [];
@@ -100,25 +101,10 @@ const exists = (j) => { const u = (((j * 0.6180339887498949) % 1) + 1) % 1; retu
     }
     return out;
   };
-  const pathLen = (P) => { let s = 0; for (let i = 1; i < P.length; i += 1) s += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); return s; };
   const polyAt = (P, u) => {
     const total = pathLen(P); let d = Math.max(0, Math.min(1, u)) * total;
     for (let i = 1; i < P.length; i += 1) { const sl = Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); if (d <= sl || i === P.length - 1) { const k = sl ? Math.min(1, d / sl) : 0; return [lerp(P[i - 1][0], P[i][0], k), lerp(P[i - 1][1], P[i][1], k)]; } d -= sl; }
     return P[P.length - 1];
-  };
-  const LEN_A = pathLen(PATH_A); const LEN_B = pathLen(PATH_B);
-  const T_DATA = LEN_A / doc.data.travelSpeed;
-  const T_ANNOTATE_DATA = LEN_B / doc.data.travelSpeed;
-  const PHOTO_AGE = D2 + M.photoTurn * M.turntablePeriod; // 零件經過相機的年齡（動作時鐘）
-  const arrivals = (lo, hi) => { // 有效的拍照事件（動作時鐘區間內），回傳 {j, mL, mA, tL, tA}
-    const out = [];
-    for (let j = Math.ceil((lo - T_DATA - PHOTO_AGE) / M.spawnEvery); j <= Math.floor((hi - PHOTO_AGE) / M.spawnEvery); j += 1) {
-      if (!exists(j)) continue;
-      const mL = j * M.spawnEvery + PHOTO_AGE; const mA = mL + T_DATA; const tL = TL.tOfM(mL); const tA = TL.tOfM(mA);
-      if (Math.abs(tA - tL - T_DATA) > 1e-6) continue; // 中途停機：光點消失，照片沒有送達
-      out.push({ j, mL, mA, tL, tA });
-    }
-    return out;
   };
 
   // ---------- 環境：窗燈 ----------
