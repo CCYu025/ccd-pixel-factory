@@ -368,27 +368,32 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
   });
 
   await guard('D4-actor-brightest', () => {
-    const compose = render();
-    const details = [];
-    for (const t of [16, 35, 64]) {
-      const output = compose(t).indices;
-      const averages = [];
-      for (const actor of actorsAt(t, doc)) {
-        let total = 0, count = 0;
-        drawActor((x, y, color) => {
-          if (output[y * 960 + x] !== color) return;
-          total += luminance[color];
-          count++;
-        }, actor, frameFor(doc, actor));
-        averages.push([actor.id, total / count]);
+    const sampleHz = 60;
+    const requiredMargin = 0.01;
+    const used = new Map();
+    for (let i = 0; i <= doc.cycle * sampleHz; i++) {
+      for (const actor of actorsAt(i / sampleHz, doc)) {
+        used.set([actor.id, actor.floor, actor.frame].join('/'), actor);
       }
-      const brightest = averages.find(([id]) => id === 'eng')?.[1];
-      const detail = averages.map(([id, value]) => id + ' ' + value.toFixed(4)).join('、');
-      assert.ok(averages.length === 5 && averages.every(([id, value]) =>
-        Number.isFinite(value) && (id === 'eng' || value < brightest)), 't=' + t + ' ' + detail);
-      details.push('t=' + t + ' ' + detail);
     }
-    add('D4-actor-brightest', true, details.join(' | '));
-
+    let dimmestEngineer = Infinity;
+    let brightestOther = -Infinity;
+    const detail = [];
+    for (const [label, actor] of used) {
+      let total = 0, count = 0;
+      drawActor((_x, _y, color) => {
+        total += luminance[color];
+        count++;
+      }, actor, frameFor(doc, actor));
+      const average = total / count;
+      assert.ok(Number.isFinite(average), label + ' 無法量測格亮度');
+      if (actor.id === 'eng') dimmestEngineer = Math.min(dimmestEngineer, average);
+      else brightestOther = Math.max(brightestOther, average);
+      detail.push(label + ' ' + average.toFixed(4));
+    }
+    const margin = dimmestEngineer - brightestOther;
+    const summary = '工程師最暗格與其他人物最亮格的差值 ' + margin.toFixed(5) + '，下限 ' + requiredMargin;
+    assert.ok(Number.isFinite(margin) && margin >= requiredMargin, summary + '。' + detail.join('、'));
+    add('D4-actor-brightest', true, summary + '。' + detail.join('、'));
   });
 }

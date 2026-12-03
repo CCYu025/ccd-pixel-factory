@@ -279,6 +279,9 @@ export function buildActors() {
     const inkIndex = samples.get(ink).index;
     const neckMask = BG.indexOf('#0a1524');
     const neckInk = BG.indexOf('#06060d');
+    const actorOffset = BG.length + RESERVED.length + STEEL.length;
+    const robotShell = actorOffset + extra.indexOf('#c3d4e5');
+    const dimRobotShell = actorOffset + extra.indexOf('#97a6df');
     sheets[id][floor] = frames.map((frame) => {
       const { w, h, pixels } = frame;
       const antenna = id === 'robot' ? antennaRows(w, h, (i) => Boolean(pixels[i])) : null;
@@ -298,6 +301,8 @@ export function buildActors() {
         const outlined = index < BG.length && neighbors(frame, i, cardinal).includes(null) ? inkIndex : index;
         // 深色天線在 B3 藍色背景上需要連續且清楚的輪廓。
         if (antenna && y >= antenna.tip && y <= antenna.head && outlined === neckMask) return neckInk;
+        // 降低機器人外殼與手部的高光，保留面罩眼燈與天線的配色。
+        if (id === 'robot' && robotShell >= actorOffset && dimRobotShell >= actorOffset && outlined === robotShell) return dimRobotShell;
         return outlined;
       });
       return { w, h, packed: packBytes(indices) };
