@@ -277,6 +277,8 @@ export function buildActors() {
   for (const { id, floor, frames, ink } of variants) {
     sheets[id] ??= {};
     const inkIndex = samples.get(ink).index;
+    const neckMask = BG.indexOf('#0a1524');
+    const neckInk = BG.indexOf('#06060d');
     sheets[id][floor] = frames.map((frame) => {
       const { w, h, pixels } = frame;
       const antenna = id === 'robot' ? antennaRows(w, h, (i) => Boolean(pixels[i])) : null;
@@ -293,7 +295,10 @@ export function buildActors() {
         const { index, lab } = samples.get(hex);
         // Preserve dark pixels in the narrow band bounded by the tip and head.
         if (antenna && y > antenna.tip && y < antenna.head && lab[0] < 0.35) return ROLE.ink;
-        return index < BG.length && neighbors(frame, i, cardinal).includes(null) ? inkIndex : index;
+        const outlined = index < BG.length && neighbors(frame, i, cardinal).includes(null) ? inkIndex : index;
+        // 深色天線在 B3 藍色背景上需要連續且清楚的輪廓。
+        if (antenna && y >= antenna.tip && y <= antenna.head && outlined === neckMask) return neckInk;
+        return outlined;
       });
       return { w, h, packed: packBytes(indices) };
     });

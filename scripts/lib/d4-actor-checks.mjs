@@ -147,7 +147,7 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
           if (id === 'robot') {
             // Dark blue tones behind the robot in B3, including the old stem color.
             const background = [13, 14, 19].map((index) => hexToLab(PALETTE[index]));
-            const visible = PALETTE.map((hex) => background.every((lab) => dist(lab, hexToLab(hex)) >= 0.045));
+            const visible = PALETTE.map((hex) => background.every((lab) => dist(lab, hexToLab(hex)) >= 0.11));
             const { tip, head } = antennaRows(w, h, (p) => indices[p] !== 255);
             const queue = Array.from({ length: w }, (_, x) => tip * w + x).filter((p) => visible[indices[p]]);
             const visited = new Set(queue);
