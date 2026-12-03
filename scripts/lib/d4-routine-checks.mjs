@@ -84,9 +84,9 @@ export function scanRoutines(doc) {
         const times = instances[name].filter(({ t }) => t >= from && t < to).map(({ t }) => t);
         const [minimum, maximum] = specs[name].gap;
         assert.ok(times.length >= Math.floor((to - from) / maximum) &&
-          times.length <= Math.ceil((to - from) / minimum), name + ' ??????');
+          times.length <= Math.ceil((to - from) / minimum), name + ' 動作次數不符');
         assert.ok(times.length > 0 && inRange(times[0] - from, specs[name].gap) &&
-          to - times.at(-1) <= maximum + tolerance, name + ' ??????');
+          to - times.at(-1) <= maximum + tolerance, name + ' 首尾間隔不符');
       }
       return Object.entries(instances).map(([name, visits]) => name + ' ' + visits.length).join('、');
     },
@@ -155,10 +155,10 @@ export function routineSync(doc, render) {
       hasColor(at(i), B2_GLASS, 52) && !hasColor(at(i - 1), B2_GLASS, 52), '點擊未對準黃框 ' + visit.t);
   }
   const { period, boxAt, dotOffset, dotEvery } = doc.annotate;
-  assert.equal(instances.click.length, Math.ceil((end - boxAt) / period), '?????????');
-  assert.equal(instances.antenna.length, Math.ceil((end - dotOffset) / dotEvery), '??????????');
+  assert.equal(instances.click.length, Math.ceil((end - boxAt) / period), '黃框與點擊次數不符');
+  assert.equal(instances.antenna.length, Math.ceil((end - dotOffset) / dotEvery), '光點與天線亮次數不符');
   for (const [index, drag] of instances.drag.entries()) {
-    assert.ok(Math.abs(drag.end - instances.click[index]?.t) <= tolerance, '????????');
+    assert.ok(Math.abs(drag.end - instances.click[index]?.t) <= tolerance, '拖曳與點擊未接合');
   }
   const [x, y] = PATH_B.at(-1);
   for (const visit of instances.antenna) {

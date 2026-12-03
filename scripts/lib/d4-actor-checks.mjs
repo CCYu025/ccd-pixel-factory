@@ -205,7 +205,7 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
       assert.equal(reviews[id].sourceSha256, manifest.sources[id].sha256, id + ' 核可來源雜湊不符');
       for (const [floor, frames] of Object.entries(floors)) for (const [i, frame] of frames.entries()) {
         const approved = reviews[id].features[floor][i];
-        assert.ok(approved && typeof approved === 'object', id + ' ???????? ' + i);
+        assert.ok(approved && typeof approved === 'object', id + ' 缺少逐格核可清單 ' + i);
         const observed = new Map(textCandidates(frame).map((feature) => [keyOf(feature), feature]));
         const label = id + ' ' + floor + ' 格 ' + i;
         for (const key of Object.keys(approved)) {
@@ -372,7 +372,7 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
     }
     const nondeterminism = /\b(?:Math\s*(?:\.\s*random\b|\[\s*(['"])random\1\s*\])|globalThis\s*\.\s*Math\b|Date\b|performance\b)/;
     for (const path of ['src/d4/actors.js', 'src/d4/actor-sprites.js', 'src/d4/routines.js']) {
-      assert.doesNotMatch(read(path).toString(), nondeterminism);
+      assert.ok(!nondeterminism.test(read(path).toString()), path + ' 使用非決定性來源');
     }
     add('D4-actor-interface', true, '人物介面與無效的世界劇本均已驗證');
 
@@ -396,9 +396,19 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
       const action = classify(actor);
       return action ? [action] : [];
     } });
+
+    const closed = actorFrames.robot.B3[8];
+    const { y, centers, width, height } = visorEyes(actorFrames.robot.B3[0]);
+    const eyeLight = centers.flatMap((x) =>
+      Array.from({ length: height + 2 }, (_, row) =>
+        Array.from(closed.indices.slice((y - 1 + row) * closed.w + x - 2,
+          (y - 1 + row) * closed.w + x + width + 1), (color) => luminance[color] ?? 0)).flat());
+    const closedPeak = Math.max(...eyeLight);
+    const closedLimit = 0.35;
+    assert.ok(closedPeak < closedLimit, '閉眼線亮度 ' + closedPeak.toFixed(5) + ' 超過上限 ' + closedLimit);
     const summary = Object.entries(peaks).map(([action, delta]) => action + ' ' + delta.toFixed(5)).join(', ');
     assert.ok(Object.keys(peaks).length === 11 && Object.values(peaks).every((peak) => peak < 0.08), summary);
-    add('D4-routine-light', true, summary);
+    add('D4-routine-light', true, summary + '；閉眼線 ' + closedPeak.toFixed(5));
   });
 
   await guard('D4-actor-brightest', () => {

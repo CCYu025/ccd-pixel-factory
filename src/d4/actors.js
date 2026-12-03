@@ -36,7 +36,7 @@ const actions = new Map([['idle', idle], ['routine', routine]]);
 function validateRoutines(config, frames, id) {
   if (!config || typeof config !== 'object' || !expectedRoutines[id] ||
     Object.keys(config).length !== expectedRoutines[id].length) throw new Error('Invalid routines: ' + id);
-  const positive = (value) => Number.isFinite(value) && value > 0;
+  const positive = (value) => Number.isFinite(value) && value >= 1 / 300;
   const range = (value) => Array.isArray(value) && value.length === 2 &&
     value.every(positive) && value[0] <= value[1];
   for (const action of expectedRoutines[id]) {

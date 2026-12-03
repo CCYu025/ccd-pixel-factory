@@ -1,4 +1,4 @@
-﻿import { createTimeline } from './state.js';
+import { createTimeline } from './state.js';
 import { createDeliveryTiming } from './delivery.js';
 
 const schedules = new WeakMap();
@@ -62,30 +62,6 @@ function scheduleCycle(doc, cycle) {
     }
   }
 
-  function place(id, action, from, to) {
-    const { interval, duration } = actors[id].routines[action];
-    const [lo, hi] = interval.map(tick);
-    const [short, long] = Array.isArray(duration) ? duration.map(tick) : [tick(duration), tick(duration)];
-    function search(previous, sequence) {
-      if (previous + hi >= to) return true;
-      const key = cycle * 100 + sequence;
-      const length = short + Math.floor((long - short + 1) * routineSample(id + '/' + action + '/duration', key));
-      const wanted = previous + lo + Math.floor((hi - lo + 1) * routineSample(id + '/' + action, key));
-      const step = tickRate / 30;
-      const candidates = [];
-      for (let start = previous + lo; start <= previous + hi; start += step) candidates.push(start);
-      candidates.sort((a, b) => Math.abs(a - wanted) - Math.abs(b - wanted));
-      for (const start of candidates) {
-        const item = make(id, action, start, length);
-        if (item.end > to || !fits(item)) continue;
-        items.push(item);
-        if (search(start, sequence + 1)) return true;
-        items.pop();
-      }
-      return false;
-    }
-    return search(from, 0);
-  }
   const spans = timeline.segs.map(({ from, to, state }) => ({ from: tick(origin + from), to: tick(origin + to), state }));
   const start = tick(origin);
   const stopSpans = spans.filter(({ state }) => state === 'stop');
@@ -95,26 +71,61 @@ function scheduleCycle(doc, cycle) {
     if (prior && prior.to === span.from) prior.to = span.to;
     else movingSpans.push({ ...span });
   }
-  for (const span of stopSpans) place('insp', 'turn', span.from, span.to);
-  place('eng', 'tablet', start, cycleEnd);
-  place('insp', 'type', start, cycleEnd);
-  for (const span of movingSpans) place('op', 'pick', span.from, span.to);
-  const flexible = [['lab', 'lean'], ['robot', 'scan'], ['robot', 'blink']];
-  flexible.sort(([a], [b]) => routineSample(a, cycle) - routineSample(b, cycle));
-  const fixedLength = items.length;
-  let best = [];
-  const alternatives = flexible.flatMap((first) => {
-    const [second, third] = flexible.filter((entry) => entry !== first);
-    return [[first, second, third], [first, third, second]];
+  // Try bounded schedules in deadline order so blocked slots cannot stall rendering.
+  const jobs = [
+    ['eng', 'tablet', start, cycleEnd],
+    ['insp', 'type', start, cycleEnd],
+    ['lab', 'lean', start, cycleEnd],
+    ['robot', 'scan', start, cycleEnd],
+    ['robot', 'blink', start, cycleEnd],
+    ...movingSpans.map(({ from, to }) => ['op', 'pick', from, to]),
+    ...stopSpans.map(({ from, to }) => ['insp', 'turn', from, to]),
+  ].map(([id, action, from, to]) => {
+    const { interval, duration } = actors[id].routines[action];
+    const [lo, hi] = interval.map(tick);
+    const [short, long] = Array.isArray(duration) ? duration.map(tick) : [tick(duration), tick(duration)];
+    return { id, action, from, to, lo, hi, short, long };
   });
-  for (const order of [flexible, ...alternatives]) {
-    let placed = 0;
-    for (const [id, action] of order) if (place(id, action, start, cycleEnd)) placed++;
-    if (placed === flexible.length) return items;
-    if (items.length - fixedLength > best.length) best = items.slice(fixedLength);
-    items.length = fixedLength;
+  const reserved = items.slice();
+  const step = tickRate / 30;
+  let best = { missed: Infinity, items: reserved };
+  for (let attempt = 0; attempt < 64; attempt++) {
+    items.length = 0;
+    items.push(...reserved);
+    const pending = jobs.map((job) => ({ ...job, previous: job.from, sequence: 0 }));
+    let missed = 0;
+    while (pending.length) {
+      const keyOf = (job) => cycle * 100 + attempt * 10093 + job.sequence;
+      pending.sort((a, b) => (a.previous + a.hi) - (b.previous + b.hi) ||
+        routineSample(a.id, keyOf(a)) - routineSample(b.id, keyOf(b)));
+      const job = pending[0];
+      const { id, action, lo, hi, short, long, previous, to } = job;
+      if (previous + hi >= to) {
+        pending.shift();
+        continue;
+      }
+      const seed = keyOf(job);
+      const length = short + Math.floor((long - short + 1) * routineSample(id + '/' + action + '/duration', seed));
+      const span = Math.floor((hi - lo) / step);
+      const wanted = Math.floor((span + 1) * routineSample(id + '/' + action, seed));
+      const candidates = Array.from({ length: span + 1 }, (_, index) => previous + lo + index * step);
+      candidates.sort((a, b) => Math.abs(a - (previous + lo + wanted * step)) -
+        Math.abs(b - (previous + lo + wanted * step)));
+      const next = candidates.map((at) => make(id, action, at, length))
+        .find((item) => item.end <= to && fits(item));
+      if (next) {
+        items.push(next);
+        job.previous = next.start;
+        job.sequence++;
+      } else {
+        missed++;
+        job.previous += hi;
+      }
+    }
+    if (!missed) return items;
+    if (missed < best.missed) best = { missed, items: items.slice() };
   }
-  return [...items, ...best];
+  return best.items;
 }
 
 export function routineAt(id, t, doc) {
