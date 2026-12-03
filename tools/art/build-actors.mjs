@@ -100,6 +100,11 @@ function scale3x(frame) {
   return { w, h, pixels };
 }
 
+const cardinal = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+const diagonals = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
+const neighbors = (frame, i, offsets) => offsets.map(([dx, dy]) =>
+  pixel(frame, i % frame.w + dx, Math.floor(i / frame.w) + dy));
+
 function finishFrame(frame, ink) {
   const scaled = scale3x(frame);
   const w = Math.floor(scaled.w / 2), h = Math.floor(scaled.h / 2);
@@ -108,12 +113,16 @@ function finishFrame(frame, ink) {
     return mode([pixel(scaled, x, y), pixel(scaled, x + 1, y), pixel(scaled, x, y + 1), pixel(scaled, x + 1, y + 1)],
       (q) => q, (a, b) => (a ? luminance(a) : Infinity) - (b ? luminance(b) : Infinity));
   });
-  const outlined = pixels.map((q, i) => {
-    if (!q || luminance(q) <= 60 || (q[0] < 120 && q[1] > 200 && q[2] > 200)) return q;
-    const x = i % w, y = Math.floor(i / w);
-    const edge = [[-1, 0], [1, 0], [0, -1], [0, 1]].some(([dx, dy]) => !pixel({ w, h, pixels }, x + dx, y + dy));
-    return edge ? ink : q;
+  const sampled = { w, h, pixels };
+  const cleaned = pixels.map((q, i) => {
+    if (!q) return q;
+    const adjacent = neighbors(sampled, i, cardinal);
+    if (adjacent.filter(Boolean).length <= 1 && neighbors(sampled, i, diagonals).every((color) => !color)) return null;
+    if (adjacent[0] && adjacent.every((color) => color === adjacent[0])) return adjacent[0];
+    return q;
   });
+  const shape = { w, h, pixels: cleaned };
+  const outlined = cleaned.map((q, i) => q && (neighbors(shape, i, cardinal).includes(null) ? ink : q));
   return { w, h, pixels: outlined };
 }
 
@@ -177,27 +186,38 @@ export function buildActors() {
     const frames = sampleFrames(source, standing);
     const ink = sharedColors(frames);
     const finished = frames.map((f) => fitFrame(finishFrame(f, ink)));
-    // 呼吸格沿用待機格的頭盔，避免生成圖的高光在換格時跳動。
-    if (id === 'eng') {
-      const standing = finished[4];
-      const breath = finished[5];
-      finished[5] = { ...standing, pixels: standing.pixels.map((q, i) => {
-        const y = Math.floor(i / standing.w);
-        return y < 15 ? q : pixel(breath, i % standing.w, y);
-      }) };
-    }
+    const idleFrame = id === "eng" || id === "op" ? 4 : 0;
+    const standingFrame = finished[idleFrame];
+    const breath = finished[idleFrame + 1];
+    const torsoTop = Math.floor(standingFrame.h * 0.55);
+    // 工程師保留頭盔，機器人只動天線，其餘人物只取軀幹中段的呼吸變化。
+    const [from, to] = id === 'eng' ? [15, standingFrame.h] :
+      id === 'robot' ? [0, 10] : [torsoTop, torsoTop + 4];
+    finished[idleFrame + 1] = { ...standingFrame, pixels: standingFrame.pixels.map((q, i) => {
+      const y = Math.floor(i / standingFrame.w);
+      return y >= from && y < to ? pixel(breath, i % standingFrame.w, y) : q;
+    }) };
     for (const floor of id === 'eng' ? Object.keys(lights) : [homes[id]]) {
-      variants.push({ id, floor, frames: finished.map(({ w, h, pixels }) => ({
-        w, h, pixels: pixels.map((q) => q && rgbToHex(tint(id === 'robot' ? q.map((value) => value * 0.85) : q, lights[floor]))),
+      const colorize = (q) => rgbToHex(tint(id === 'robot' ? q.map((value) => value * 0.85) : q, lights[floor]));
+      variants.push({ id, floor, ink: colorize(ink), frames: finished.map(({ w, h, pixels }) => ({
+        w, h, pixels: pixels.map((q) => q && colorize(q)),
       })) });
     }
   }
   const { samples, extra } = quantize(variants);
   const sheets = {};
-  for (const { id, floor, frames } of variants) {
+  for (const { id, floor, frames, ink } of variants) {
     sheets[id] ??= {};
-    sheets[id][floor] = frames.map(({ w, h, pixels }) =>
-      ({ w, h, packed: packBytes(pixels.map((hex) => hex ? samples.get(hex).index : 255)) }));
+    const inkIndex = samples.get(ink).index;
+    sheets[id][floor] = frames.map((frame) => {
+      const { w, h, pixels } = frame;
+      const indices = pixels.map((hex, i) => {
+        if (!hex) return 255;
+        const { index } = samples.get(hex);
+        return index < BG.length && neighbors(frame, i, cardinal).includes(null) ? inkIndex : index;
+      });
+      return { w, h, packed: packBytes(indices) };
+    });
   }
   const palette = 'export const ACTOR_COLORS = ' + JSON.stringify(extra, null, 2) + ';\n';
   const sprites = 'export const ACTOR_SHEETS = ' + JSON.stringify(sheets, null, 2) + ';\n';
