@@ -105,7 +105,66 @@ const diagonals = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
 const neighbors = (frame, i, offsets) => offsets.map(([dx, dy]) =>
   pixel(frame, i % frame.w + dx, Math.floor(i / frame.w) + dy));
 
-function finishFrame(frame, ink) {
+// Locate the narrow neck between the first broad tip and the head silhouette.
+export function antennaRows(w, h, opaque) {
+  const counts = Array.from({ length: h }, (_, y) =>
+    Array.from({ length: w }, (_, x) => opaque(y * w + x)).filter(Boolean).length);
+  const top = counts.findIndex(Boolean);
+  const head = counts.findIndex((count, y) => y > top && count >= w / 3);
+  const tipWidth = Math.max(...counts.slice(top, top + 5));
+  const widest = counts.indexOf(tipWidth, top);
+  let tip = widest;
+  while (tip + 1 < head && counts[tip + 1] >= tipWidth - 1) tip++;
+  if (top < 0 || tipWidth < 3 || head <= tip + 1) throw new Error('Cannot locate antenna neck');
+  return { tip, head };
+}
+
+function robotEyes(frame) {
+  const { w, pixels } = frame;
+  const { head } = antennaRows(w, frame.h, (i) => Boolean(pixels[i]));
+  const cyan = (q) => q && q[1] > 130 && q[2] > 130 && q[0] < 120;
+  const remaining = new Set(pixels.flatMap((q, i) => cyan(q) && i >= head * w ? [i] : []));
+  const groups = [];
+  while (remaining.size) {
+    const seed = remaining.values().next().value;
+    const group = [seed];
+    remaining.delete(seed);
+    for (const i of group) for (const [dx, dy] of [...cardinal, ...diagonals]) {
+      const x = i % w + dx;
+      const j = i + dy * w + dx;
+      if (x >= 0 && x < w && remaining.delete(j)) group.push(j);
+    }
+    if (group.every((i) => neighbors(frame, i, cardinal).every(Boolean))) groups.push(group);
+  }
+  const eyes = groups.sort((a, b) => b.length - a.length).slice(0, 2);
+  if (eyes.length !== 2) throw new Error('Cannot locate both visor eyes');
+  const boxes = eyes.map((group) => {
+    const xs = group.map((i) => i % w), ys = group.map((i) => Math.floor(i / w));
+    return { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) };
+  }).sort((a, b) => a.left - b.left);
+  const top = Math.min(...boxes.map((box) => box.top));
+  const bottom = Math.max(...boxes.map((box) => box.bottom));
+  const blink = bottom - top < 2;
+  const width = blink ? 5 : 4, height = blink ? 3 : 5;
+  const y0 = Math.round((top + bottom - height + 1) / 2);
+  const region = new Set();
+  const lit = new Set();
+  for (const box of boxes) {
+    const x0 = Math.round((box.left + box.right - width + 1) / 2);
+    for (let y = Math.min(y0, box.top) - 1; y <= Math.max(y0 + height - 1, box.bottom) + 1; y++) {
+      for (let x = Math.min(x0, box.left) - 1; x <= Math.max(x0 + width - 1, box.right) + 1; x++) {
+        const i = y * w + x;
+        region.add(i);
+        const inside = x >= x0 && x < x0 + width && y >= y0 && y < y0 + height;
+        const corner = (x === x0 || x === x0 + width - 1) && (y === y0 || y === y0 + height - 1);
+        if (inside && !corner) lit.add(i);
+      }
+    }
+  }
+  return { region, lit };
+}
+
+function finishFrame(frame, ink, robot) {
   const scaled = scale3x(frame);
   const w = Math.floor(scaled.w / 2), h = Math.floor(scaled.h / 2);
   const pixels = Array.from({ length: w * h }, (_, i) => {
@@ -114,16 +173,17 @@ function finishFrame(frame, ink) {
       (q) => q, (a, b) => (a ? luminance(a) : Infinity) - (b ? luminance(b) : Infinity));
   });
   const sampled = { w, h, pixels };
+  const eyes = robot ? robotEyes(sampled) : null;
   const cleaned = pixels.map((q, i) => {
-    if (!q) return q;
+    if (!q || eyes?.region.has(i)) return q;
     const adjacent = neighbors(sampled, i, cardinal);
     if (adjacent.filter(Boolean).length <= 1 && neighbors(sampled, i, diagonals).every((color) => !color)) return null;
     if (adjacent[0] && adjacent.every((color) => color === adjacent[0])) return adjacent[0];
     return q;
   });
   const shape = { w, h, pixels: cleaned };
-  const outlined = cleaned.map((q, i) => q && (neighbors(shape, i, cardinal).includes(null) ? ink : q));
-  return { w, h, pixels: outlined };
+  const outlined = cleaned.map((q, i) => q && (!eyes?.region.has(i) && neighbors(shape, i, cardinal).includes(null) ? ink : q));
+  return { w, h, pixels: outlined, eyes };
 }
 
 function fitFrame(frame) {
@@ -136,7 +196,13 @@ function fitFrame(frame) {
     return pixel(frame, frame.w > w ? Math.floor((x + 0.5) * frame.w / w) : x - xOffset,
       frame.h > h ? Math.floor((y + 0.5) * frame.h / h) : y - yOffset);
   });
-  return { w, h, pixels };
+  const eyes = frame.eyes && { region: new Set(), lit: new Set() };
+  if (eyes) for (const i of frame.eyes.region) {
+    const j = (Math.floor(i / frame.w) + yOffset) * w + i % frame.w + xOffset;
+    eyes.region.add(j);
+    if (frame.eyes.lit.has(i)) eyes.lit.add(j);
+  }
+  return { w, h, pixels, eyes };
 }
 
 function tint(q, light) {
@@ -185,7 +251,7 @@ export function buildActors() {
       references: id === 'eng' ? ['plate/D4-b.png'] : ['plate/D4-b.png', 'chars/eng.png'] };
     const frames = sampleFrames(source, standing);
     const ink = sharedColors(frames);
-    const finished = frames.map((f) => fitFrame(finishFrame(f, ink)));
+    const finished = frames.map((f) => fitFrame(finishFrame(f, ink, id === 'robot')));
     const idleFrame = id === "eng" || id === "op" ? 4 : 0;
     const standingFrame = finished[idleFrame];
     const breath = finished[idleFrame + 1];
@@ -199,8 +265,8 @@ export function buildActors() {
     }) };
     for (const floor of id === 'eng' ? Object.keys(lights) : [homes[id]]) {
       const colorize = (q) => rgbToHex(tint(id === 'robot' ? q.map((value) => value * 0.85) : q, lights[floor]));
-      variants.push({ id, floor, ink: colorize(ink), frames: finished.map(({ w, h, pixels }) => ({
-        w, h, pixels: pixels.map((q) => q && colorize(q)),
+      variants.push({ id, floor, ink: colorize(ink), frames: finished.map(({ w, h, pixels, eyes }) => ({
+        w, h, eyes, pixels: pixels.map((q) => q && colorize(q)),
       })) });
     }
   }
@@ -211,7 +277,11 @@ export function buildActors() {
     const inkIndex = samples.get(ink).index;
     sheets[id][floor] = frames.map((frame) => {
       const { w, h, pixels } = frame;
+      const eyeCyan = BG.indexOf('#07cfdf');
+      const maskColor = BG.indexOf('#0a1524');
       const indices = pixels.map((hex, i) => {
+        if (frame.eyes?.lit.has(i)) return eyeCyan;
+        if (frame.eyes?.region.has(i)) return maskColor;
         if (!hex) return 255;
         const { index } = samples.get(hex);
         return index < BG.length && neighbors(frame, i, cardinal).includes(null) ? inkIndex : index;
