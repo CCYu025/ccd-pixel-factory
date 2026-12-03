@@ -25,7 +25,9 @@ function validateIdle({ frames, period }, atlas, id) {
 
 export function validateActors({ definitions, script }) {
   const times = new Map();
-  for (const [id, { atlas, floor, idle }] of Object.entries(definitions)) {
+  for (const [id, { atlas, floor, x, y, facing, idle }] of Object.entries(definitions)) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('Invalid actor coordinates: ' + id);
+    if (facing !== 'left' && facing !== 'right') throw new Error('Invalid actor facing: ' + id);
     if (!Object.hasOwn(actorFrames, atlas)) throw new Error('Unknown atlas: ' + atlas);
     if (!Object.hasOwn(actorFrames[atlas], floor)) throw new Error('Unknown floor: ' + floor);
     validateIdle(idle, actorFrames[atlas][floor], id);

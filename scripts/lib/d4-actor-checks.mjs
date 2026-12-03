@@ -35,6 +35,31 @@ const luminance = RGB.map(([r, g, b]) => 0.2126 * linear(r) + 0.7152 * linear(g)
 const textHash = (value) => sha256(value.toString().replace(/\r\n/g, '\n'));
 const keyOf = ({ x, y, width, height, color, shape }) => [x, y, width, height, color, shape].join(':');
 
+function matchesCategory(category, { x, y, width, height, shape }, frame, id) {
+  // 點列即使出現在已核可區域，也不能沿用筆畫的核可。
+  if (shape.startsWith('dots.')) return false;
+  const top = y / frame.h;
+  const bottom = (y + height) / frame.h;
+  const left = x / frame.w;
+  const right = (x + width) / frame.w;
+  switch (category) {
+    case 'eye': {
+      if (id !== 'robot') return top >= 0.23 && bottom <= 0.5 && left >= 0.35 && right <= 0.86;
+      const { y: visorTop, centers, width: eyeWidth, height: eyeHeight } = visorEyes(frame);
+      return y >= visorTop && y + height <= visorTop + eyeHeight &&
+        x >= centers[0] - 1 && x + width <= centers.at(-1) - 1 + eyeWidth;
+    }
+    case 'tablet-edge': return id === 'eng' && top >= 0.6 && bottom <= 0.86;
+    case 'clothing-fold': return id !== 'robot' && top >= 0.4 && bottom <= 0.8;
+    case 'chair-leg': return (id === 'insp' || id === 'lab') && top >= 0.55;
+    case 'antenna': return id === 'robot' && y + height <= antennaRows(frame.w, frame.h, (p) => frame.indices[p] !== 255).head;
+    case 'hair': return (id === 'eng' || id === 'op') && top >= 0.25 && bottom <= 0.48 && right <= 0.45;
+    case 'glove': return (id === 'op' || id === 'robot') && top >= 0.58 && bottom <= 0.83;
+    case 'outline': return left < 0.2 || right > 0.8 || top < 0.38 || bottom > 0.88 || (id === 'robot' && top > 0.6) || (width >= 8 && height >= 8);
+    default: return false;
+  }
+}
+
 function visorEyes({ w, h, indices }) {
   const { head } = antennaRows(w, h, (p) => indices[p] !== 255);
   const cyan = PALETTE.indexOf('#0ec6ba');
@@ -162,18 +187,23 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
         assert.ok(read(path).equals(Buffer.from(output)), path + ' 重建內容有差異');
       }
     }
-    add('D4-actor-sprites', true, '64 格，合法尺寸與色位。' + (present ? '五張原圖雜湊與重建內容相符' : '本機未提供人物原圖'));
+    add('D4-actor-sprites', true, Object.values(actorFrames).flatMap(Object.values).reduce((count, frames) => count + frames.length, 0) + ' 格，尺寸與色位合法。' + (present ? '五張原圖雜湊與重建內容相符' : '本機未提供人物原圖'));
   });
 
   await guard('D4-actor-text', () => {
     const reviews = json('art/actor-text-review.json');
-    const categories = new Set(['eye', 'tablet-edge', 'outline', 'clothing-fold', 'chair-leg', 'antenna', 'hair', 'glove']);
     for (const [id, floors] of Object.entries(actorFrames)) {
       assert.equal(reviews[id].sourceSha256, manifest.sources[id].sha256, id + ' 核可來源雜湊不符');
       for (const [floor, frames] of Object.entries(floors)) for (const [i, frame] of frames.entries()) {
         const approved = reviews[id].features[floor][i];
-        for (const feature of textCandidates(frame)) {
-          assert.ok(categories.has(approved[keyOf(feature)]), id + ' ' + floor + ' 格 ' + i + ' 未核可細筆畫 ' + keyOf(feature));
+        const observed = new Map(textCandidates(frame).map((feature) => [keyOf(feature), feature]));
+        const label = id + ' ' + floor + ' 格 ' + i;
+        for (const key of Object.keys(approved)) {
+          assert.ok(observed.has(key), label + ' 核可項已過期 ' + key);
+        }
+        for (const [key, feature] of observed) {
+          assert.ok(Object.hasOwn(approved, key), label + ' 未核可細筆畫 ' + key);
+          assert.ok(matchesCategory(approved[key], feature, frame, id), label + ' 核可類別與形狀或位置不符 ' + key);
         }
       }
     }
@@ -222,18 +252,18 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
   };
   const canvasWidth = 960;
   await guard('D4-actor-equipment', () => {
-    for (const t of [4, 16, 25, 35, 49, 56, ...stopTimes]) {
+    const times = [4, 16, 25, 35, 49, 56, ...stopTimes];
+    for (const t of times) {
       const { actual, expected, cast } = sample(t);
       for (const actor of cast) {
-        const { w, h } = frameFor(doc, actor);
-        for (let y = actor.y - h; y < actor.y; y++) {
-          const left = y * canvasWidth + actor.x;
-          expected.set(actual.subarray(left, left + w), left);
-        }
+        drawActor((x, y) => {
+          const p = y * canvasWidth + x;
+          expected[p] = actual[p];
+        }, actor, frameFor(doc, actor));
       }
-      assert.equal(Buffer.compare(actual, expected), 0, 'Equipment differs outside actor bounds at t=' + t);
+      assert.equal(Buffer.compare(actual, expected), 0, '人物不透明範圍外的設備像素有變動，秒數 ' + t);
     }
-    add('D4-actor-equipment', true, '151 samples match outside actor bounds');
+    add('D4-actor-equipment', true, times.length + ' 個取樣點在人物不透明範圍外逐像素相符');
   });
 
   await guard('D4-actor-stop', () => {
@@ -258,7 +288,7 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
       assert.equal(Buffer.compare(actual, expected), 0, 'Unexpected pixels at t=' + t);
     }
     for (const [id, frames] of visibleFrames) assert.ok(frames.size >= 2, id + ' did not change frames');
-    add('D4-actor-stop', true, '145 samples match fixed anchors and show a frame change for each actor');
+    add('D4-actor-stop', true, stopTimes.length + ' 個停機取樣點的人物位置固定，各自均有換格');
   });
 
   await guard('D4-actor-idle', () => {
@@ -299,6 +329,10 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
     const cases = [
       [(d) => { d.script[0].actor = 'missing'; }, /Unknown actor/],
       [(d) => { d.script[0].action = 'missing'; }, /Unknown action/],
+      [(d) => { d.definitions.eng.facing = 'up'; }, /Invalid actor facing/],
+      ...['x', 'y'].flatMap((axis) => [NaN, Infinity, '0', null].map((value) => [
+        (d) => { d.definitions.eng[axis] = value; }, /Invalid actor coordinates/,
+      ])),
       [(d) => { d.definitions.eng.floor = 'B9'; }, /Unknown floor/],
       [(d) => { d.definitions.eng.atlas = 'missing'; }, /Unknown atlas/],
       [(d) => { d.definitions.eng.idle.frames = [4, 99]; }, /Invalid frames/],
@@ -329,7 +363,7 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
     for (const path of ['src/d4/actors.js', 'src/d4/actor-sprites.js']) {
       assert.doesNotMatch(read(path).toString(), nondeterminism);
     }
-    add('D4-actor-interface', true, 'Actor API and invalid world scripts checked');
+    add('D4-actor-interface', true, '人物介面與無效的世界劇本均已驗證');
 
   });
 
