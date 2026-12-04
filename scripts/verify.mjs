@@ -714,7 +714,7 @@ const localNames = selected(localNamesId) ? new Promise((done) => {
       if (terms === null) { parentPort.postMessage({ skipped: true }); return; }
       const hashes = readFileSync(join(root, 'scripts/sensitive.sha256'), 'utf8');
       const { hits, files } = scanRepo(root, hashes, entriesFromTerms(terms));
-      const localHits = hits.filter(({ kind }) => kind === 'hash:local');
+      const localHits = hits.filter(({ kind }) => kind === 'hash:local' || kind.endsWith(':hash:local'));
       parentPort.postMessage({
         count: terms.length, files, hitCount: localHits.length,
         hitFiles: localHits.slice(0, 5).map(({ file }) => file),
