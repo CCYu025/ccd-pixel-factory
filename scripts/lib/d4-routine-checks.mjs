@@ -90,6 +90,17 @@ export function scanRoutines(doc, cycle = 0) {
 }
 
 export function checkRoutineFrequency(doc) {
+  const crowded = structuredClone(doc);
+  const hold = 0.18;
+  crowded.actors.definitions.insp.routines.type.hold = hold;
+  const events = routineEvents(crowded, doc.cycle).filter(({ id }) => id === 'insp');
+  const type = events.find((event) => event.action === 'type' && events.every((other) =>
+    other === event || other.start >= event.end || other.end <= event.start));
+  assert.ok(type && type.end - type.start > 1 && Math.floor(1 / hold) === 5);
+  const frames = Array.from({ length: rate }, (_, i) =>
+    actorsAt(type.start + i / rate, crowded).find(({ id }) => id === 'insp').frame);
+  const changes = frames.filter((frame, i) => i > 0 && frame !== frames[i - 1]);
+  assert.ok(changes.length > 0 && changes.length <= 4, '合成排程應限制一秒內的五次候選換格');
   return sampledCycles.map((cycle) => '第 ' + (cycle + 1) + ' 輪 ' +
     scanRoutines(doc, cycle).frequency()).join('；');
 }
