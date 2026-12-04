@@ -281,6 +281,9 @@ export async function runD4(ctx) {
 
   // ---------- D4-seg 七段字解碼（逐格）與狀態對應的速度範圍 ----------
   await guard('D4-seg speed-decode', () => open(Q, OPT, async (pg) => {
+    const movingRate = 4;
+    const stoppedRate = 60;
+    const minStopFrames = 30 * stoppedRate / movingRate;
     const NV = (k) => numbers[k].value;
     const scans = await pg.eval(`(() => {
       const minDigit = __dv.ly.SPEED_PANEL.dw + 'x' + __dv.ly.SPEED_PANEL.dh;
@@ -291,12 +294,12 @@ export async function runD4(ctx) {
         };
         const duration = offset === 0 ? 180 : __pf.doc.cycle;
         const samples = [];
-        for (let i = 0; i < duration * 4; i++) {
-          const t = offset + i / 4;
+        for (let i = 0; i < duration * ${movingRate}; i++) {
+          const t = offset + i / ${movingRate};
           if (!__pf.world.timeline.isStop(t)) samples.push(t);
         }
-        for (let i = 0; i < duration * 60; i++) {
-          const t = offset + i / 60;
+        for (let i = 0; i < duration * ${stoppedRate}; i++) {
+          const t = offset + i / ${stoppedRate};
           if (__pf.world.timeline.isStop(t)) samples.push(t);
         }
         // 速度表在人物之後不透明描繪，遠端時間樣本可省略被覆蓋的人物層。
@@ -329,7 +332,7 @@ export async function runD4(ctx) {
       const label = `自 t=${r.offset}`;
       if (r.bad.length) probs.push(...r.bad.slice(0, 2));
       if (r.mismatch) probs.push(`${label} 有 ${r.mismatch} 格畫面解碼與資料不一致`);
-      if (r.run.n < 100 || r.slow.n < 100 || r.stop.n < 30) probs.push(`${label} 取樣不足（run ${r.run.n}、slow ${r.slow.n}、stop ${r.stop.n}）`);
+      if (r.run.n < 100 || r.slow.n < 100 || r.stop.n < minStopFrames) probs.push(`${label} 取樣不足（run ${r.run.n}、slow ${r.slow.n}、stop ${r.stop.n}）`);
       if (!(r.run.min >= NV('speed.floatMin') && r.run.max <= NV('speed.floatMax'))) probs.push(`${label} run 解碼 ${r.run.min}–${r.run.max} 超出 ${NV('speed.floatMin')}–${NV('speed.floatMax')}`);
       if (!(r.slow.min >= NV('speed.lowMin') && r.slow.max <= NV('speed.lowMax'))) probs.push(`${label} slow 解碼 ${r.slow.min}–${r.slow.max} 超出 ${NV('speed.lowMin')}–${NV('speed.lowMax')}`);
       if (r.run.max - r.run.min < 5 || r.slow.max - r.slow.min < 5) probs.push(`${label} 速度沒有浮動（檢查失效）`);
