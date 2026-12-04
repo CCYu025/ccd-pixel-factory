@@ -18,13 +18,22 @@ export async function installD4(SEGI) {
   const litOf = (st) => lits[st] || (lits[st] = lt.applyLighting(base, __pf.doc.states[st].lights));
   const fnv = (d, x0, y0, x1, y1, seed = 0x811c9dc5) => { let h = seed; for (let y = y0; y < y1; y += 1) for (let x = x0; x < x1; x += 1) { const q = (y * W + x) * 4; for (let k = 0; k < 3; k += 1) { h ^= d[q + k]; h = Math.imul(h, 0x01000193) >>> 0; } } return h >>> 0; };
   const SP = ly.SPEED_PANEL;
+  const panelWidth = SP.digits * SP.dw + (SP.digits - 1) * SP.gap + 2 * SP.pad;
+  const panelHeight = SP.dh + 2 * SP.pad;
+  const panelIndices = (indices) => Uint8Array.from({ length: panelWidth * panelHeight }, (_, i) =>
+    indices[(SP.y + Math.floor(i / panelWidth)) * W + SP.x + i % panelWidth]);
   /** 解碼速度表：回傳 { s, bad, on, off }；全部線段都是暗的視為熄滅（s 為空字串）。 */
-  const decode = (d) => {
+  const decode = (d, indexed = false) => {
+    const pixels = d ?? g.getImageData(SP.x, SP.y, panelWidth, panelHeight).data;
+    const full = d && !indexed;
+    const width = full ? W : panelWidth;
+    const x = full ? SP.x : 0;
+    const y = full ? SP.y : 0;
     let s = ''; let bad = 0; let on = 0; let off = 0;
     for (let n = 0; n < SP.digits; n += 1) {
-      const ox = SP.x + SP.pad + n * (SP.dw + SP.gap); const oy = SP.y + SP.pad; let bits = '';
+      const ox = x + SP.pad + n * (SP.dw + SP.gap); const oy = y + SP.pad; let bits = '';
       for (const k of 'abcdefg') {
-        const [px, py] = cp.DIGIT_PROBE[k]; const c = col(d, ((oy + py) * W + ox + px) * 4);
+        const [px, py] = cp.DIGIT_PROBE[k]; const p = (oy + py) * width + ox + px; const c = indexed ? PAL[pixels[p]] : col(pixels, p * 4);
         if (c === PAL[pal.ROLE.segOn]) { bits += k; on += 1; } else if (c === PAL[pal.ROLE.segOff]) off += 1; else bad += 1;
       }
       if (bits === '') s += ''; else s += SEGI[[...bits].sort().join('')] !== undefined ? SEGI[[...bits].sort().join('')] : '?';
@@ -38,6 +47,6 @@ export async function installD4(SEGI) {
     for (let y = r.y0; y < r.y1; y += 1) for (let x = r.x0; x < r.x1; x += 1) if (col(d, (y * W + x) * 4) !== PAL[lit[y * W + x]]) n += 1;
     return n;
   };
-  window.__dv = { W, H, PAL, base, mask, zid, lt, pal, cp, ly, grab, col, litOf, fnv, decode, inRect, diffCount };
+  window.__dv = { W, H, PAL, base, mask, zid, lt, pal, cp, ly, grab, col, litOf, fnv, decode, panelIndices, inRect, diffCount };
   return true;
 }

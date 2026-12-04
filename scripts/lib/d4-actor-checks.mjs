@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { actorFrames, drawActor } from '../../src/d4/actor-sprites.js';
 import { actorsAt } from '../../src/d4/actors.js';
 import { createCompositor } from '../../src/d4/compose.js';
+import { checkRoutineSchedule, crossCheckRoutineEvents, checkRoutinePurity, checkRoutineFrequency, routineSync, sampledCycles } from './d4-routine-checks.mjs';
 import { createD4World } from '../../src/d4/state.js';
 import { ACTOR_COLORS, PALETTE, RESERVED, RGB } from '../../src/palette-d4.js';
 import { antennaRows, buildActors } from '../../tools/art/build-actors.mjs';
@@ -33,7 +34,73 @@ const protectedAt = (x, y) =>
 const linear = (value) => value <= 10 ? value / 3294.6 : ((value / 255 + 0.055) / 1.055) ** 2.4;
 const luminance = RGB.map(([r, g, b]) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b));
 const textHash = (value) => sha256(value.toString().replace(/\r\n/g, '\n'));
+function assertSilhouette({ w, h, indices }, label) {
+  const stride = w + 2;
+  const area = stride * (h + 2);
+  const foreground = new Set(Array.from(indices.keys())
+    .filter((i) => indices[i] !== 255)
+    .map((i) => (Math.floor(i / w) + 1) * stride + i % w + 1));
+  const adjacent = (p) => [p - 1, p + 1, p - stride, p + stride]
+    .filter((q, i) => q >= 0 && q < area && (i >= 2 || Math.floor(p / stride) === Math.floor(q / stride)));
+  const touching = (p) => [...adjacent(p), ...adjacent(p).filter((q) => Math.abs(q - p) === 1)
+    .flatMap((q) => adjacent(q).filter((r) => Math.abs(r - q) === stride))];
+  const trace = (start, neighbors, take) => {
+    const pixels = [start];
+    for (const p of pixels) for (const q of neighbors(p)) if (take(q)) pixels.push(q);
+    return pixels;
+  };
+
+  const remaining = new Set(foreground);
+  let main = [];
+  while (remaining.size) {
+    const first = remaining.values().next().value;
+    remaining.delete(first);
+    const component = trace(first, touching, (q) => remaining.delete(q));
+    if (component.length > main.length) main = component;
+  }
+  assert.ok(main.length >= foreground.size * 0.95, label + ' 缺少單一主要輪廓');
+
+  const exterior = new Set([0]);
+  trace(0, adjacent, (q) => {
+    if (foreground.has(q) || exterior.has(q)) return false;
+    exterior.add(q);
+    return true;
+  });
+  const border = new Set(main.filter((p) => adjacent(p).some((q) => exterior.has(q))));
+  const first = border.values().next().value;
+  assert.ok(border.delete(first), label + ' 缺少外圍描邊');
+  trace(first, touching, (q) => border.delete(q));
+  assert.equal(border.size, 0, label + ' 外圍描邊斷開');
+}
+
 const keyOf = ({ x, y, width, height, color, shape }) => [x, y, width, height, color, shape].join(':');
+
+function matchesCategory(category, { x, y, width, height, shape }, frame, id) {
+  // 點列即使出現在已核可區域，也不能沿用筆畫的核可。
+  if (shape.startsWith('dots.')) return false;
+  const top = y / frame.h;
+  const bottom = (y + height) / frame.h;
+  const left = x / frame.w;
+  const right = (x + width) / frame.w;
+  switch (category) {
+    case 'eye': {
+      if (id !== 'robot') return top >= 0.23 && bottom <= 0.5 && left >= 0.35 && right <= 0.86;
+      const { y: visorTop, centers, width: eyeWidth, height: eyeHeight } = visorEyes(frame);
+      return y >= visorTop && y + height <= visorTop + eyeHeight &&
+        x >= centers[0] - 1 && x + width <= centers.at(-1) - 1 + eyeWidth;
+    }
+    case 'tablet-edge': return id === 'eng' && top >= 0.6 && bottom <= 0.86;
+    case 'clothing-fold': return id !== 'robot' && top >= 0.4 && bottom <= 0.8;
+    case 'chair-back': return id === 'lab' && left >= 0.29 && right <= 0.45 && top >= 0.5 && bottom <= 0.79 && width <= 3 && height >= 4;
+    case 'chair-leg': return (id === 'insp' || id === 'lab') && top >= 0.55;
+    case 'antenna': return id === 'robot' && y + height <= antennaRows(frame.w, frame.h, (p) => frame.indices[p] !== 255).head;
+    case 'hair': return (id === 'eng' || id === 'op') && top >= 0.25 && bottom <= 0.48 && right <= 0.45;
+    case 'glove': return (id === 'op' || id === 'robot') && top >= 0.58 && bottom <= 0.83;
+    case 'boot': return id === 'op' && top >= 0.75 && bottom <= 0.9 && right <= 0.45;
+    case 'outline': return left < 0.2 || right > 0.8 || top < 0.38 || bottom > 0.88 || (id === 'robot' && top > 0.6) || (width >= 8 && height >= 8);
+    default: return false;
+  }
+}
 
 function visorEyes({ w, h, indices }) {
   const { head } = antennaRows(w, h, (p) => indices[p] !== 255);
@@ -60,17 +127,26 @@ function frameFor(doc, actor) {
   return actorFrames[doc.actors.definitions[actor.id].atlas][actor.floor][actor.frame];
 }
 
-export function actorLight(doc, render) {
-  const peaks = Object.fromEntries(Object.keys(CAST).map((id) => [id, 0]));
-  let previous = actorsAt(0, doc);
+const idleDoc = (doc) => ({
+  ...doc,
+  actors: { ...doc.actors, script: doc.actors.script.map((entry) => ({ ...entry, action: 'idle' })) },
+});
+
+export function actorLight(doc, render, { cast = idleDoc(doc), classify = (actor) => [actor.id],
+  include = () => true, cycle = 0 } = {}) {
+  const peaks = {};
+  const from = cycle * doc.cycle;
+  let previous = actorsAt(from, cast);
   for (let i = 1; i <= doc.cycle * 60; i++) {
-    const t = i / 60;
-    const next = actorsAt(t, doc);
-    const changed = next.filter((actor, index) => actor.frame !== previous[index].frame);
+    const t = from + i / 60;
+    const next = actorsAt(t, cast);
+    const changed = next.filter((actor, index) =>
+      actor.frame !== previous[index].frame && include(previous[index], actor));
     if (changed.length) {
       const base = render(t, { omitActors: true }).indices;
       for (const actor of changed) {
         const before = previous.find(({ id }) => id === actor.id);
+        const keys = new Set([...classify(actor), ...classify(before)]);
         const x0 = actor.x - 9, y0 = actor.y - 59;
         const w = 58, h = 68;
         const light = new Float64Array(w * h);
@@ -91,7 +167,8 @@ export function actorLight(doc, render) {
             integral[p] = integral[p - stride] + sum;
             if (x >= 10 && y >= 10) {
               const top = p - 10 * stride;
-              peaks[actor.id] = Math.max(peaks[actor.id], Math.abs(integral[p] - integral[p - 10] - integral[top] + integral[top - 10]) / 100);
+              const delta = Math.abs(integral[p] - integral[p - 10] - integral[top] + integral[top - 10]) / 100;
+              for (const key of keys) peaks[key] = Math.max(peaks[key] ?? 0, delta);
             }
           }
         }
@@ -109,6 +186,7 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
   await guard('D4-actor-sprites', () => {
     assert.deepEqual(Object.keys(actorFrames).sort(), Object.keys(CAST).sort());
     assert.equal(ACTOR_COLORS.length, manifest.colors);
+    assert.doesNotMatch(read('tools/art/build-actors.mjs').toString(), /\b(?:softenRoutine|blendFrames?|mixFrames?|globalAlpha|opacity|weights)\b/);
     assert.ok(ACTOR_COLORS.length <= 32 && PALETTE.length <= 108, '人物調色盤超量');
     for (const hex of ACTOR_COLORS) for (const reserved of RESERVED) {
       assert.ok(dist(hexToLab(hex), hexToLab(reserved.hex)) >= 0.05, '人物色過於接近保留色');
@@ -116,13 +194,20 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
     for (const [id, spec] of Object.entries(CAST)) {
       assert.deepEqual(Object.keys(actorFrames[id]), spec.floors);
       for (const [floor, frames] of Object.entries(actorFrames[id])) {
-        assert.equal(frames.length, 8);
+        assert.equal(frames.length, id === "robot" ? 9 : 8);
         for (const [i, { w, h, indices }] of frames.entries()) {
           assert.ok(w >= 24 && w <= 40 && h >= 44 && h <= 50, id + ' ' + floor + ' 格 ' + i + ' 尺寸不符');
+          const label = id + ' ' + floor + ' 格 ' + i;
+          const cell = manifest.cells[id][floor][i];
+          assert.equal(cell.sourceFrame, id === 'robot' && i === 8 ? 1 : i, label + ' 來源格號不符');
+          assert.equal(sha256(Buffer.from([w, h, ...indices])), cell.sha256, label + ' 格內容雜湊不符');
+          assert.ok(indices.every((color) => color === 255 || cell.colors.includes(color)), label + ' 使用核可集合外的顏色');
+          const idle = CAST[id].frames.includes(i);
+          if (!idle) assertSilhouette({ w, h, indices }, label);
           if (id === 'robot') {
             // Dark blue tones behind the robot in B3, including the old stem color.
             const background = [13, 14, 19].map((index) => hexToLab(PALETTE[index]));
-            const visible = PALETTE.map((hex) => background.every((lab) => dist(lab, hexToLab(hex)) >= 0.045));
+            const visible = PALETTE.map((hex) => background.every((lab) => dist(lab, hexToLab(hex)) >= 0.11));
             const { tip, head } = antennaRows(w, h, (p) => indices[p] !== 255);
             const queue = Array.from({ length: w }, (_, x) => tip * w + x).filter((p) => visible[indices[p]]);
             const visited = new Set(queue);
@@ -162,18 +247,24 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
         assert.ok(read(path).equals(Buffer.from(output)), path + ' 重建內容有差異');
       }
     }
-    add('D4-actor-sprites', true, '64 格，合法尺寸與色位。' + (present ? '五張原圖雜湊與重建內容相符' : '本機未提供人物原圖'));
+    add('D4-actor-sprites', true, Object.values(actorFrames).flatMap(Object.values).reduce((count, frames) => count + frames.length, 0) + ' 格，尺寸與色位合法。' + (present ? '五張原圖雜湊與重建內容相符' : '本機未提供人物原圖'));
   });
 
   await guard('D4-actor-text', () => {
     const reviews = json('art/actor-text-review.json');
-    const categories = new Set(['eye', 'tablet-edge', 'outline', 'clothing-fold', 'chair-leg', 'antenna', 'hair', 'glove']);
     for (const [id, floors] of Object.entries(actorFrames)) {
       assert.equal(reviews[id].sourceSha256, manifest.sources[id].sha256, id + ' 核可來源雜湊不符');
       for (const [floor, frames] of Object.entries(floors)) for (const [i, frame] of frames.entries()) {
         const approved = reviews[id].features[floor][i];
-        for (const feature of textCandidates(frame)) {
-          assert.ok(categories.has(approved[keyOf(feature)]), id + ' ' + floor + ' 格 ' + i + ' 未核可細筆畫 ' + keyOf(feature));
+        assert.ok(approved && typeof approved === 'object', id + ' 缺少逐格核可清單 ' + i);
+        const observed = new Map(textCandidates(frame).map((feature) => [keyOf(feature), feature]));
+        const label = id + ' ' + floor + ' 格 ' + i;
+        for (const key of Object.keys(approved)) {
+          assert.ok(observed.has(key), label + ' 核可項已過期 ' + key);
+        }
+        for (const [key, feature] of observed) {
+          assert.ok(Object.hasOwn(approved, key), label + ' 未核可細筆畫 ' + key);
+          assert.ok(matchesCategory(approved[key], feature, frame, id), label + ' 核可類別與形狀或位置不符 ' + key);
         }
       }
     }
@@ -214,7 +305,8 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
   const stopHz = 12;
   const stopTimes = Array.from({ length: (stopEnd - stopStart) * stopHz + 1 },
     (_, i) => stopStart + i / stopHz);
-  const compose = render();
+  let compositor;
+  const compose = (...args) => (compositor ??= render())(...args);
   const sample = (t) => {
     const { indices: actual } = compose(t);
     const expected = compose(t, { omitActors: true }).indices;
@@ -222,18 +314,18 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
   };
   const canvasWidth = 960;
   await guard('D4-actor-equipment', () => {
-    for (const t of [4, 16, 25, 35, 49, 56, ...stopTimes]) {
+    const times = [4, 16, 25, 35, 49, 56, ...stopTimes];
+    for (const t of times) {
       const { actual, expected, cast } = sample(t);
       for (const actor of cast) {
-        const { w, h } = frameFor(doc, actor);
-        for (let y = actor.y - h; y < actor.y; y++) {
-          const left = y * canvasWidth + actor.x;
-          expected.set(actual.subarray(left, left + w), left);
-        }
+        drawActor((x, y) => {
+          const p = y * canvasWidth + x;
+          expected[p] = actual[p];
+        }, actor, frameFor(doc, actor));
       }
-      assert.equal(Buffer.compare(actual, expected), 0, 'Equipment differs outside actor bounds at t=' + t);
+      assert.equal(Buffer.compare(actual, expected), 0, '人物不透明範圍外的設備像素有變動，秒數 ' + t);
     }
-    add('D4-actor-equipment', true, '151 samples match outside actor bounds');
+    add('D4-actor-equipment', true, times.length + ' 個取樣點在人物不透明範圍外逐像素相符');
   });
 
   await guard('D4-actor-stop', () => {
@@ -258,17 +350,18 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
       assert.equal(Buffer.compare(actual, expected), 0, 'Unexpected pixels at t=' + t);
     }
     for (const [id, frames] of visibleFrames) assert.ok(frames.size >= 2, id + ' did not change frames');
-    add('D4-actor-stop', true, '145 samples match fixed anchors and show a frame change for each actor');
+    add('D4-actor-stop', true, stopTimes.length + ' 個停機取樣點的人物位置固定，各自均有換格');
   });
 
   await guard('D4-actor-idle', () => {
-    const [idle, breath] = actorFrames.robot.B3.map(visorEyes);
+    const [idle, breath] = actorFrames.robot.B3.slice(0, 2).map(visorEyes);
     assert.deepEqual(breath, idle, 'robot breathing changes the visor eyes');
+    const idleWorld = idleDoc(doc);
     const transitions = new Map(Object.keys(CAST).map((id) => [id, []]));
     for (const start of [0, 61]) {
       let previous = new Map();
       for (let i = 0; i <= 600; i++) {
-        for (const { id, frame } of actorsAt(start + i / 60, doc)) {
+        for (const { id, frame } of actorsAt(start + i / 60, idleWorld)) {
           assert.ok(CAST[id].frames.includes(frame), id + ' 使用待機範圍以外的格號');
           if (i && previous.get(id) !== frame) transitions.get(id).push(start + i / 60);
           previous.set(id, frame);
@@ -299,6 +392,10 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
     const cases = [
       [(d) => { d.script[0].actor = 'missing'; }, /Unknown actor/],
       [(d) => { d.script[0].action = 'missing'; }, /Unknown action/],
+      [(d) => { d.definitions.eng.facing = 'up'; }, /Invalid actor facing/],
+      ...['x', 'y'].flatMap((axis) => [NaN, Infinity, '0', null].map((value) => [
+        (d) => { d.definitions.eng[axis] = value; }, /Invalid actor coordinates/,
+      ])),
       [(d) => { d.definitions.eng.floor = 'B9'; }, /Unknown floor/],
       [(d) => { d.definitions.eng.atlas = 'missing'; }, /Unknown atlas/],
       [(d) => { d.definitions.eng.idle.frames = [4, 99]; }, /Invalid frames/],
@@ -326,35 +423,98 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
       assert.throws(() => actorsAt(t, small), /Invalid actor time/);
     }
     const nondeterminism = /\b(?:Math\s*(?:\.\s*random\b|\[\s*(['"])random\1\s*\])|globalThis\s*\.\s*Math\b|Date\b|performance\b)/;
-    for (const path of ['src/d4/actors.js', 'src/d4/actor-sprites.js']) {
-      assert.doesNotMatch(read(path).toString(), nondeterminism);
+    for (const path of ['src/d4/actors.js', 'src/d4/actor-sprites.js', 'src/d4/routines.js']) {
+      assert.ok(!nondeterminism.test(read(path).toString()), path + ' 使用非決定性來源');
     }
-    add('D4-actor-interface', true, 'Actor API and invalid world scripts checked');
+    add('D4-actor-interface', true, '人物介面與無效的世界劇本均已驗證');
 
   });
 
-  await guard('D4-actor-brightest', () => {
-    const compose = render();
-    const details = [];
-    for (const t of [16, 35, 64]) {
-      const output = compose(t).indices;
-      const averages = [];
-      for (const actor of actorsAt(t, doc)) {
-        let total = 0, count = 0;
-        drawActor((x, y, color) => {
-          if (output[y * 960 + x] !== color) return;
-          total += luminance[color];
-          count++;
-        }, actor, frameFor(doc, actor));
-        averages.push([actor.id, total / count]);
-      }
-      const brightest = averages.find(([id]) => id === 'eng')?.[1];
-      const detail = averages.map(([id, value]) => id + ' ' + value.toFixed(4)).join('、');
-      assert.ok(averages.length === 5 && averages.every(([id, value]) =>
-        Number.isFinite(value) && (id === 'eng' || value < brightest)), 't=' + t + ' ' + detail);
-      details.push('t=' + t + ' ' + detail);
-    }
-    add('D4-actor-brightest', true, details.join(' | '));
 
+  await guard('D4-routine-schedule', () => {
+    const { peak, ranges, coldMs, visiblePeak, typing } = checkRoutineSchedule(doc);
+    const summary = Object.entries(ranges).map(([action, [min, max]]) =>
+      action + ' ' + min.toFixed(3) + '–' + max.toFixed(3) + ' 秒').join('、');
+    add('D4-routine-schedule', true, '排程最多 ' + peak + ' 人；畫面最多 ' + visiblePeak + ' 人；完整打字畫面 ' +
+      typing.map((seconds) => seconds.toFixed(3)).join('–') + ' 秒；冷啟動 ' + coldMs.toFixed(2) + ' 毫秒；' + summary);
+  });
+  await guard('D4-routine-event-match', () => {
+    crossCheckRoutineEvents(doc);
+    add('D4-routine-event-match', true, '短暫動作逐格核對人物格（60 fps），含覆蓋後回復與長時間抽樣');
+  });
+  await guard('D4-routine-pure', () => {
+    checkRoutinePurity(doc);
+    add('D4-routine-pure', true, '順序、倒序及亂序呼叫的人物動作一致');
+  });
+  await guard('D4-routine-frequency', () => {
+    const summary = checkRoutineFrequency(doc);
+    add('D4-routine-frequency', true, summary);
+  });
+  await guard('D4-routine-sync', () => {
+    add('D4-routine-sync', true, routineSync(doc, compose));
+  });
+  await guard('D4-routine-light', () => {
+    const peaks = actorLight(doc, compose);
+    const { definitions } = doc.actors;
+    const typing = definitions.insp.routines.type.frames;
+    const hands = [definitions.lab.routines.drag.frames[0], definitions.lab.routines.click.frames[0]];
+    const samples = sampledCycles.map((cycle) => actorLight(doc, compose, {
+      cycle,
+      cast: doc,
+      include: (before, after) => {
+        const pair = after.id === 'insp' ? typing : after.id === 'lab' ? hands : [];
+        return pair.includes(before.frame) && pair.includes(after.frame);
+      },
+    }));
+    const alternating = {
+      insp: Math.max(...samples.map(({ insp }) => insp)),
+      lab: Math.max(...samples.map(({ lab }) => lab)),
+    };
+    assert.ok(alternating.insp < 0.1 && alternating.lab < 0.1,
+      '交替格每區塊亮度差須小於 0.1，打字 ' + alternating.insp + '、拖曳與點擊 ' + alternating.lab);
+
+    const closed = actorFrames.robot.B3[8];
+    const { y, centers, width, height } = visorEyes(actorFrames.robot.B3[0]);
+    const eyeLight = centers.flatMap((x) =>
+      Array.from({ length: height + 2 }, (_, row) =>
+        Array.from(closed.indices.slice((y - 1 + row) * closed.w + x - 2,
+          (y - 1 + row) * closed.w + x + width + 1), (color) => luminance[color] ?? 0)).flat());
+    const closedPeak = Math.max(...eyeLight);
+    const closedLimit = 0.35;
+    assert.ok(closedPeak < closedLimit, '閉眼線亮度 ' + closedPeak.toFixed(5) + ' 超過上限 ' + closedLimit);
+    const summary = Object.entries(peaks).map(([action, delta]) => action + ' ' + delta.toFixed(5)).join(', ');
+    assert.ok(Object.keys(peaks).length === 5 && Object.values(peaks).every((peak) => peak < 0.06), summary);
+    add('D4-routine-light', true, summary + '；打字 ' + alternating.insp.toFixed(5) +
+      '；拖曳與點擊 ' + alternating.lab.toFixed(5) + '；閉眼線 ' + closedPeak.toFixed(5));
+  });
+
+  await guard('D4-actor-brightest', () => {
+    const sampleHz = 60;
+    const requiredMargin = 0.01;
+    const used = new Map();
+    for (let i = 0; i <= doc.cycle * sampleHz; i++) {
+      for (const actor of actorsAt(i / sampleHz, doc)) {
+        used.set([actor.id, actor.floor, actor.frame].join('/'), actor);
+      }
+    }
+    let dimmestEngineer = Infinity;
+    let brightestOther = -Infinity;
+    const detail = [];
+    for (const [label, actor] of used) {
+      let total = 0, count = 0;
+      drawActor((_x, _y, color) => {
+        total += luminance[color];
+        count++;
+      }, actor, frameFor(doc, actor));
+      const average = total / count;
+      assert.ok(Number.isFinite(average), label + ' 無法量測格亮度');
+      if (actor.id === 'eng') dimmestEngineer = Math.min(dimmestEngineer, average);
+      else brightestOther = Math.max(brightestOther, average);
+      detail.push(label + ' ' + average.toFixed(4));
+    }
+    const margin = dimmestEngineer - brightestOther;
+    const summary = '工程師最暗格與其他人物最亮格的差值 ' + margin.toFixed(5) + '，下限 ' + requiredMargin;
+    assert.ok(Number.isFinite(margin) && margin >= requiredMargin, summary + '。' + detail.join('、'));
+    add('D4-actor-brightest', true, summary + '。' + detail.join('、'));
   });
 }

@@ -265,6 +265,7 @@ export function buildActors() {
       const y = Math.floor(i / standingFrame.w);
       return y >= from && y < to ? pixel(breath, i % standingFrame.w, y) : q;
     }) };
+    if (id === 'robot') finished.push(breath);
     for (const floor of id === 'eng' ? Object.keys(lights) : [homes[id]]) {
       const colorize = (q) => rgbToHex(tint(id === 'robot' ? q.map((value) => value * 0.85) : q, lights[floor]));
       variants.push({ id, floor, ink: colorize(ink), frames: finished.map(({ w, h, pixels, eyes }) => ({
@@ -274,10 +275,17 @@ export function buildActors() {
   }
   const { samples, extra } = quantize(variants);
   const sheets = {};
+  const cells = {};
   for (const { id, floor, frames, ink } of variants) {
     sheets[id] ??= {};
+    cells[id] ??= {};
     const inkIndex = samples.get(ink).index;
-    sheets[id][floor] = frames.map((frame) => {
+    const neckMask = BG.indexOf('#0a1524');
+    const neckInk = BG.indexOf('#06060d');
+    const actorOffset = BG.length + RESERVED.length + STEEL.length;
+    const robotShell = actorOffset + extra.indexOf('#c3d4e5');
+    const dimRobotShell = actorOffset + extra.indexOf('#97a6df');
+    const indexedFrames = frames.map((frame, frameIndex) => {
       const { w, h, pixels } = frame;
       const antenna = id === 'robot' ? antennaRows(w, h, (i) => Boolean(pixels[i])) : null;
       const eyeCyan = BG.length + RESERVED.length + STEEL.length + extra.indexOf('#0ec6ba');
@@ -285,6 +293,7 @@ export function buildActors() {
       const indices = pixels.map((hex, i) => {
         if (frame.eyes?.lit.has(i)) {
           if (!extra.includes('#0ec6ba')) throw new Error('Missing visor cyan in actor palette');
+          if (id === 'robot' && frameIndex === 8) return BG.indexOf('#369caa');
           return eyeCyan;
         }
         if (frame.eyes?.region.has(i)) return maskColor;
@@ -293,14 +302,26 @@ export function buildActors() {
         const { index, lab } = samples.get(hex);
         // Preserve dark pixels in the narrow band bounded by the tip and head.
         if (antenna && y > antenna.tip && y < antenna.head && lab[0] < 0.35) return ROLE.ink;
-        return index < BG.length && neighbors(frame, i, cardinal).includes(null) ? inkIndex : index;
+        const outlined = index < BG.length && neighbors(frame, i, cardinal).includes(null) ? inkIndex : index;
+        // 深色天線在 B3 藍色背景上需要連續且清楚的輪廓。
+        if (antenna && y >= antenna.tip && y <= antenna.head && outlined === neckMask) return neckInk;
+        // 降低機器人外殼與手部的高光，保留面罩眼燈與天線的配色。
+        if (id === 'robot' && robotShell >= actorOffset && dimRobotShell >= actorOffset && outlined === robotShell) return dimRobotShell;
+        return outlined;
       });
-      return { w, h, packed: packBytes(indices) };
+      return { w, h, indices };
     });
+    cells[id][floor] = indexedFrames.map(({ w, h, indices }, i) => ({
+      sourceFrame: id === 'robot' && i === 8 ? 1 : i,
+      sha256: sha256(Buffer.from([w, h, ...indices])),
+      colors: [...new Set(indices)].filter((color) => color !== 255).sort((a, b) => a - b),
+    }));
+    sheets[id][floor] = indexedFrames
+      .map(({ w, h, indices }) => ({ w, h, packed: packBytes(indices) }));
   }
   const palette = 'export const ACTOR_COLORS = ' + JSON.stringify(extra, null, 2) + ';\n';
   const sprites = 'export const ACTOR_SHEETS = ' + JSON.stringify(sheets, null, 2) + ';\n';
-  const manifest = { sources, outputs: { palette: sha256(palette), sprites: sha256(sprites) },
+  const manifest = { sources, cells, outputs: { palette: sha256(palette), sprites: sha256(sprites) },
     colors: extra.length, maxError: Math.max(...[...samples.values()].map(({ error }) => error)) };
   return { 'src/art/actor-colors.js': palette, 'src/art/actors.js': sprites,
     'art/actors-manifest.json': JSON.stringify(manifest, null, 2) + '\n' };
