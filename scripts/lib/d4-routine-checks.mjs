@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { routineAt, routineEvents } from '../../src/d4/routines.js';
 import { createTimeline } from '../../src/d4/state.js';
 import { createDeliveryTiming } from '../../src/d4/delivery.js';
-import { actorsAt } from '../../src/d4/actors.js';
+import { actorsAt, phaseOf } from '../../src/d4/actors.js';
 import { actorFrames, drawActor } from '../../src/d4/actor-sprites.js';
 import { B1_CELLS, B2_GLASS, PATH_B } from '../../src/d4/layout.js';
 
@@ -147,6 +147,40 @@ export function routineSync(doc, render) {
   return '新照片 ' + instances.lookUp.length + ' 次、黃框 ' + instances.click.length + ' 次、光點 ' + instances.antenna.length + ' 次';
 }
 
+function checkEventFrequency(doc, events, finish) {
+  const epsilon = 1e-7;
+  for (const [id, { idle, routines }] of Object.entries(doc.actors.definitions)) {
+    const phase = phaseOf(id);
+    const idleStep = idle.period / 2;
+    const boundaries = [];
+    for (let n = 1; n * idleStep - phase * idle.period < finish; n++) {
+      boundaries.push(n * idleStep - phase * idle.period);
+    }
+    for (const event of events) {
+      if (event.id !== id) continue;
+      const { action, start, end } = event;
+      boundaries.push(start, end);
+      const { hold } = routines[action];
+      if (hold === undefined) continue;
+      if (action === 'tablet' || action === 'type') {
+        assert.ok(hold >= 0.5, action + ' 換格頻率超過 2 Hz ' + start);
+        for (let t = start + hold; t < end - epsilon; t += hold) boundaries.push(t);
+      } else {
+        assert.ok(Math.abs(hold - specs[action].phases[0]) < epsilon, action + ' 分段時間不符 ' + start);
+        boundaries.push(start + hold);
+      }
+    }
+    boundaries.sort((a, b) => a - b);
+    const frame = (t) => actorsAt(t, doc).find((actor) => actor.id === id).frame;
+    const changes = boundaries.filter((t, i) => t > epsilon && t < finish - epsilon &&
+      (i === 0 || t - boundaries[i - 1] > epsilon) && frame(t - epsilon) !== frame(t + epsilon));
+    for (let i = 4; i < changes.length; i++) {
+      assert.ok(changes[i] - changes[i - 4] >= 1 - epsilon,
+        id + ' 一秒內換格超過四次 ' + changes[i - 4] + ' → ' + changes[i]);
+    }
+  }
+}
+
 export function checkRoutineSchedule(doc, events = routineEvents(doc, 50 * doc.cycle)) {
   const finish = 50 * doc.cycle;
   const timeline = createTimeline(doc);
@@ -232,6 +266,7 @@ export function checkRoutineSchedule(doc, events = routineEvents(doc, 50 * doc.c
     grouped[action].forEach(({ start }, i) => assert.ok(Math.abs(start - times[i]) <=
       (action === 'antenna' ? 0.1 : epsilon), action + ' 未對準同步事件 ' + start));
   }
+  checkEventFrequency(doc, events, finish);
   return { peak, ranges };
 }
 

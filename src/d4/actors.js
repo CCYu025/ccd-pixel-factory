@@ -53,7 +53,7 @@ function validateRoutines(config, frames, id) {
   }
 }
 
-function phaseOf(id) {
+export function phaseOf(id) {
   let hash = 2166136261;
   for (const ch of id) hash = Math.imul(hash ^ ch.codePointAt(0), 16777619);
   return (hash >>> 0) / 4294967296;

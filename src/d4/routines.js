@@ -93,6 +93,11 @@ function scheduleBlock(doc, schedule, block, from, to, stop, firstAttempt, attem
       const spec = actors[id].routines[action];
       const [lo, hi] = spec.interval.map((seconds) => tick(seconds) / step);
       const duration = tick(Array.isArray(spec.duration) ? spec.duration[0] : spec.duration);
+      // 末三次打字換格落在一秒內，留下空間給待機格切換與下一個姿勢。
+      const hold = tick(spec.hold ?? 0);
+      const typingRest = action === 'type'
+        ? Math.max(0, tick(1) + (Math.ceil(duration / hold) - 2) * hold - duration)
+        : 0;
       const last = previous[action];
       const limit = action === 'pick' ? stop : to;
       const lastSlot = Math.floor((limit - duration - from) / step);
@@ -111,7 +116,7 @@ function scheduleBlock(doc, schedule, block, from, to, stop, firstAttempt, attem
         const { start, end } = item;
         if (item.id === id) {
           const spacing = id === 'robot' ? tick(0.45) : 0;
-          exclude(start - spacing, end + spacing);
+          exclude(start - Math.max(spacing, typingRest), end + spacing);
         }
         for (let j = i + 1; j < items.length; j++) {
           const other = items[j];
