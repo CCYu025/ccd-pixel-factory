@@ -1,7 +1,7 @@
 // 去識別化掃描：敏感字串只以雜湊存在 scripts/sensitive.sha256，以 n-gram 滑動視窗比對。
 // 掃描前先還原常見的繞過手法（零寬字元、\u 跳脫、HTML 實體、全形字），並掃檔名與所有非二進位檔。
 // 格式規則一律用泛化描述，不寫出任何真實編號、料號或日期。
-import { createHash } from 'node:crypto';
+import { hash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, relative, sep } from 'node:path';
@@ -23,7 +23,7 @@ export function decode(s) {
 }
 
 export const norm = (s) => decode(s).toLowerCase().replace(/\s+/g, '');
-export const hashTerm = (s) => createHash('sha256').update(norm(s), 'utf8').digest('hex');
+export const hashTerm = (s) => hash('sha256', norm(s));
 
 /** 檔案格式：每行「類別 長度 雜湊」，# 開頭為註解。類別 path＝個人路徑類，content＝內容類。 */
 export function parseHashFile(text) {
@@ -103,10 +103,13 @@ function indexEntries(entries) {
 // 滑動視窗比對雜湊
 function windowHits(rel, str, byLen, tag) {
   const hits = [];
-  const cps = Array.from(str);
+  // BMP 文字可直接切片。補充平面的字元仍以 Unicode 碼點計算位置和長度。
+  const cps = /[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(str) ? Array.from(str) : null;
+  const length = cps?.length ?? str.length;
   for (const [len, hashes] of byLen) {
-    for (let i = 0; i + len <= cps.length; i += 1) {
-      const h = createHash('sha256').update(cps.slice(i, i + len).join(''), 'utf8').digest('hex');
+    for (let i = 0; i + len <= length; i += 1) {
+      const fragment = cps ? cps.slice(i, i + len).join('') : str.slice(i, i + len);
+      const h = hash('sha256', fragment);
       if (hashes.has(h)) hits.push({ file: rel, kind: `${tag}hash:${hashes.get(h)}`, at: i });
     }
   }
@@ -134,8 +137,14 @@ export function scanText(rel, rawText, entries) {
   const text = decode(rawText).replace(/127\.0\.0\.1|0\.0\.0\.0/g, '');
   const byLen = indexEntries(entries);
   // 直接比對（保留底線，供本來就含底線的詞）＋去除底線再比對（名稱中間夾底線）
-  hits.push(...windowHits(rel, stripWs(text), byLen, ''));
-  hits.push(...windowHits(rel, stripWsUnderscore(text), byLen, 'underscore:'));
+  const direct = stripWs(text);
+  const withoutUnderscores = stripWsUnderscore(text);
+  const directHits = windowHits(rel, direct, byLen, '');
+  hits.push(...directHits);
+  const underscoreHits = direct === withoutUnderscores
+    ? directHits.map((hit) => ({ ...hit, kind: 'underscore:' + hit.kind }))
+    : windowHits(rel, withoutUnderscores, byLen, 'underscore:');
+  hits.push(...underscoreHits);
   // base64 編碼的名稱：解碼後同樣比對雜湊與格式規則
   for (const d of base64Decodes(text)) {
     const dec = decode(d);
