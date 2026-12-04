@@ -1784,7 +1784,7 @@ try {
 await guard(localNamesId, async () => {
   const parts = ['虛構', '詞彙', '樣本'];
   const entries = entriesFromTerms([parts.join('')]);
-  const separators = ['-', '.', '　', '·', '・', '/'];
+  const separators = ['-', '.', '　', '·', '・', '/', '\\'];
   const missed = separators.filter((separator) =>
     !scanText('selftest', parts.join(separator), entries).some(({ kind }) => kind.endsWith('hash:local')));
   if (missed.length) throw new Error('合成名稱漏報，分隔符：' + missed.join('、'));
