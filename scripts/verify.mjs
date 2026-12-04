@@ -1782,10 +1782,16 @@ try {
 }
 
 await guard(localNamesId, async () => {
+  const parts = ['虛構', '詞彙', '樣本'];
+  const entries = entriesFromTerms([parts.join('')]);
+  const separators = ['-', '.', '　', '·', '・', '/'];
+  const missed = separators.filter((separator) =>
+    !scanText('selftest', parts.join(separator), entries).some(({ kind }) => kind.endsWith('hash:local')));
+  if (missed.length) throw new Error('合成名稱漏報，分隔符：' + missed.join('、'));
   const { error, skipped, count, files, hitCount, hitFiles, ms } = await localNames;
   if (error) throw new Error(error);
   if (skipped) {
-    checks.push({ id: localNamesId, pass: true, skipped: true, detail: '略過：此機器沒有本機名稱清單（例如在 CI）。專有名詞只存在本機，不進 repo。' });
+    checks.push({ id: localNamesId, pass: true, skipped: true, detail: '合成名稱分隔符測試通過。此機器沒有本機名稱清單，略過清單掃描。' });
     return;
   }
   add(localNamesId, count > 0 && hitCount === 0, hitCount

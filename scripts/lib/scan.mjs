@@ -90,6 +90,7 @@ const FORMAT_RULES = [
 const NOREPLY = /[\w.+-]*noreply[\w.+-]*@[\w-]+(?:\.[\w-]+)+/gi;
 const stripWs = (t) => t.toLowerCase().replace(/\s+/g, '');
 const stripWsUnderscore = (t) => t.toLowerCase().replace(/[\s_]+/g, '');
+const stripSeparators = (t) => stripWsUnderscore(t).replace(/[\p{Pd}.·・\/\\]+/gu, '');
 
 function indexEntries(entries) {
   const byLen = new Map();
@@ -145,10 +146,17 @@ export function scanText(rel, rawText, entries) {
     ? directHits.map((hit) => ({ ...hit, kind: 'underscore:' + hit.kind }))
     : windowHits(rel, withoutUnderscores, byLen, 'underscore:');
   hits.push(...underscoreHits);
+  const compact = stripSeparators(text);
+  if (compact !== withoutUnderscores) {
+    hits.push(...windowHits(rel, compact, byLen, "separator:"));
+  }
   // base64 編碼的名稱：解碼後同樣比對雜湊與格式規則
   for (const d of base64Decodes(text)) {
     const dec = decode(d);
-    hits.push(...windowHits(rel, stripWsUnderscore(dec), byLen, 'base64:'));
+    const base64Text = stripWsUnderscore(dec);
+    hits.push(...windowHits(rel, base64Text, byLen, 'base64:'));
+    const compactDecoded = stripSeparators(dec);
+    if (compactDecoded !== base64Text) hits.push(...windowHits(rel, compactDecoded, byLen, 'base64:separator:'));
     if (printableRatio(dec) >= 0.9 && dec.length >= 8) {
       for (const [name, re] of FORMAT_RULES) if (re.test(dec)) hits.push({ file: rel, kind: `base64:format:${name}` });
     }
