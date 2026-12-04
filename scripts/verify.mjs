@@ -8,7 +8,7 @@ import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Browser, Page } from './lib/cdp.mjs';
 import { validate } from './lib/validate.mjs';
-import { entriesFromTerms, loadLocalTerms, parseHashFile, scanRepo, scanText } from './lib/scan.mjs';
+import { entriesFromTerms, parseHashFile, scanRepo, scanText } from './lib/scan.mjs';
 import { previewCheck, runStatic } from './lib/a3-art.mjs';
 import { checkSprites } from './lib/d4-sprite-checks.mjs';
 import { runActorChecks } from './lib/d4-actor-checks.mjs';
@@ -699,16 +699,33 @@ await guard('L1-4 deidentify', () => {
   const ok = hits.length === 0 && terms > 0 && weak.length === 0;
   add('L1-4 deidentify', ok, weak.length ? `repo 雜湊檔含不該公開的條目 ${weak.length} 筆（專有名詞或過短）` : hits.length ? `命中 ${hits.length} 處：${hits.slice(0, 5).map((h) => `${h.file}[${h.kind}]`).join('、')}` : `掃描 ${files} 個檔案、${terms} 筆通用雜湊與格式規則，命中 0（含個人路徑類）`);
 });
-await guard('L1-4b local-names', () => {
-  const local = loadLocalTerms();
-  if (!local) {
-    checks.push({ id: 'L1-4b local-names', pass: true, skipped: true, detail: '略過：此機器沒有本機名稱清單（例如在 CI）。專有名詞只存在本機，不進 repo。' });
-    return;
-  }
-  const { hits, files } = scanRepo(ROOT, readFileSync(join(ROOT, 'scripts/sensitive.sha256'), 'utf8'), entriesFromTerms(local));
-  const localHits = hits.filter((h) => h.kind === 'hash:local');
-  add('L1-4b local-names', local.length > 0 && localHits.length === 0, localHits.length ? `命中本機名稱 ${localHits.length} 處：${localHits.slice(0, 5).map((h) => h.file).join('、')}` : `以 ${local.length} 個本機專有名詞（明文只在本機）掃描 ${files} 個檔案與檔名，命中 0`);
-});
+// 名稱掃描與其他檢查共用同一份檔案規則，並行執行以減少等待。
+const localNamesId = 'L1-4b local-names';
+const localNames = selected(localNamesId) ? new Promise((done) => {
+  const worker = new Worker(`
+    const { parentPort, workerData } = require('node:worker_threads');
+    const { readFileSync } = require('node:fs');
+    const { join } = require('node:path');
+    (async () => {
+      const start = performance.now();
+      const { root, scanner } = workerData;
+      const { loadLocalTerms, scanRepo, entriesFromTerms } = await import(scanner);
+      const terms = loadLocalTerms();
+      if (terms === null) { parentPort.postMessage({ skipped: true }); return; }
+      const hashes = readFileSync(join(root, 'scripts/sensitive.sha256'), 'utf8');
+      const { hits, files } = scanRepo(root, hashes, entriesFromTerms(terms));
+      const localHits = hits.filter(({ kind }) => kind === 'hash:local');
+      parentPort.postMessage({
+        count: terms.length, files, hitCount: localHits.length,
+        hitFiles: localHits.slice(0, 5).map(({ file }) => file),
+        ms: Math.round(performance.now() - start),
+      });
+    })().catch((error) => parentPort.postMessage({ error: error.message }));
+  `, { eval: true, workerData: { root: ROOT, scanner: new URL('./lib/scan.mjs', import.meta.url).href } });
+  worker.once('message', done);
+  worker.once('error', (error) => done({ error: error.message }));
+  worker.once('exit', (code) => done({ error: '名稱掃描執行緒未回傳結果（結束碼 ' + code + '）' }));
+}) : null;
 
 // ============================================================
 // L1-4c 掃描器自我測試：L2 漏網的七種寫法都必須被抓到；乾淨文字不能被誤報
@@ -1763,6 +1780,18 @@ try {
   if (browser) await browser.close();
   server.close();
 }
+
+await guard(localNamesId, async () => {
+  const { error, skipped, count, files, hitCount, hitFiles, ms } = await localNames;
+  if (error) throw new Error(error);
+  if (skipped) {
+    checks.push({ id: localNamesId, pass: true, skipped: true, detail: '略過：此機器沒有本機名稱清單（例如在 CI）。專有名詞只存在本機，不進 repo。' });
+    return;
+  }
+  add(localNamesId, count > 0 && hitCount === 0, hitCount
+    ? `命中本機名稱 ${hitCount} 處：${hitFiles.join('、')}`
+    : `以 ${count} 個本機專有名詞（明文只在本機）掃描 ${files} 個檔案與檔名，命中 0`, ms);
+});
 
 // ---------- 套件零依賴 ----------
 await guard('P-1 no-dependencies', () => {
