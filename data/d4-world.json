@@ -4,8 +4,8 @@
   "actors": {
     "patrol": {
       "period": 180,
-      "shaftX": 70,
-      "speed": 32,
+      "shaftX": 68,
+      "speed": 32.3,
       "fps": 4,
       "frames": [0, 1, 2, 3],
       "travel": 2.5,
