@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { actorFrames, drawActor } from '../../src/d4/actor-sprites.js';
+import { actorFrames, drawActor, opaqueActorPixels } from '../../src/d4/actor-sprites.js';
 import { actorsAt } from '../../src/d4/actors.js';
 import { createCompositor } from '../../src/d4/compose.js';
 import { checkRoutineSchedule, crossCheckRoutineEvents, checkRoutinePurity, checkRoutineFrequency, routineSync, sampledCycles } from './d4-routine-checks.mjs';
@@ -11,6 +11,7 @@ import { ACTOR_COLORS, PALETTE, RESERVED, RGB } from '../../src/palette-d4.js';
 import { antennaRows, buildActors } from '../../tools/art/build-actors.mjs';
 import { sha256 } from '../../tools/art/encode.mjs';
 import { dist, hexToLab } from '../../tools/art/oklab.mjs';
+import { checkPatrolRoute, checkPatrolOcclusion, checkPatrolElevator, checkPatrolTint } from './d4-patrol-checks.mjs';
 import { textCandidates } from './d4-text-check.mjs';
 
 const CAST = {
@@ -285,12 +286,14 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
       assert.deepEqual(cast.map(({ id }) => id).sort(), Object.keys(CAST).sort());
       for (const actor of cast) {
         const { id, floor, y } = actor;
-        assert.equal(floor, CAST[id].floor);
-        assert.equal(y, CAST[id].y);
+        if (id !== 'eng') {
+          assert.equal(floor, CAST[id].floor);
+          assert.equal(y, CAST[id].y);
+        }
         let visible = 0;
         drawActor((px, py, color) => {
-          assert.ok(px >= 122 && px < 935 && py >= BANDS[floor][0] && py < BANDS[floor][1], id + ' 超出樓層');
-          assert.ok(!protectedAt(px, py), id + ' 蓋住受保護區域 ' + px + ',' + py);
+          if (id !== 'eng') assert.ok(px >= 122 && px < 935 && py >= BANDS[floor][0] && py < BANDS[floor][1], id + ' 超出樓層');
+          if (id !== 'eng') assert.ok(!protectedAt(px, py), id + ' 蓋住受保護區域 ' + px + ',' + py);
           const p = py * 960 + px;
           if (frame.indices[p] === color && background[p] !== color) visible++;
         }, actor, frameFor(doc, actor));
@@ -313,6 +316,13 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
     return { actual, expected, cast: actorsAt(t, doc) };
   };
   const canvasWidth = 960;
+  for (const [id, check] of [
+    ['D4-patrol-route', checkPatrolRoute],
+    ['D4-patrol-elevator', checkPatrolElevator],
+    ['D4-patrol-occlusion', checkPatrolOcclusion],
+    ['D4-patrol-tint', checkPatrolTint],
+  ]) await guard(id, () => add(id, true, check(doc, compose)));
+
   await guard('D4-actor-equipment', () => {
     const times = [4, 16, 25, 35, 49, 56, ...stopTimes];
     for (const t of times) {
@@ -332,14 +342,17 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
     const visibleFrames = new Map(Object.keys(CAST).map((id) => [id, new Set()]));
     for (const t of stopTimes) {
       const { actual, expected, cast } = sample(t);
+      const engineer = cast.find(({ id }) => id === 'eng');
+      const foreground = opaqueActorPixels(engineer, frameFor(doc, engineer));
       for (const actor of cast) {
         const { id } = actor;
-        const { floor, x, y } = CAST[id];
+        const { floor, x, y } = id === 'eng' ? actor : CAST[id];
         assert.deepEqual([actor.floor, actor.x, actor.y], [floor, x, y], id + ' stop anchor');
         const frame = frameFor(doc, actor);
         let visible = false;
         drawActor((px, py, color) => {
           const index = py * canvasWidth + px;
+          if (id !== 'eng' && foreground.has(index)) return;
           visible ||= expected[index] !== color;
           assert.equal(actual[index], color, id + ' sprite differs at t=' + t + ' (' + px + ',' + py + ')');
           expected[index] = color;
@@ -350,7 +363,9 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
       assert.equal(Buffer.compare(actual, expected), 0, 'Unexpected pixels at t=' + t);
     }
     for (const [id, frames] of visibleFrames) assert.ok(frames.size >= 2, id + ' did not change frames');
-    add('D4-actor-stop', true, stopTimes.length + ' 個停機取樣點的人物位置固定，各自均有換格');
+    const travel = new Set(stopTimes.map((t) => actorsAt(t, doc).find(({ id }) => id === 'eng').position));
+    assert.ok(travel.size > 10, '停機時工程師未繼續巡視');
+    add('D4-actor-stop', true, stopTimes.length + ' 個停機取樣點，配角留在原地，工程師照常巡視，各自均有換格');
   });
 
   await guard('D4-actor-idle', () => {
@@ -492,7 +507,7 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
     const sampleHz = 60;
     const requiredMargin = 0.01;
     const used = new Map();
-    for (let i = 0; i <= doc.cycle * sampleHz; i++) {
+    for (let i = 0; i <= 180 * sampleHz; i++) {
       for (const actor of actorsAt(i / sampleHz, doc)) {
         used.set([actor.id, actor.floor, actor.frame].join('/'), actor);
       }

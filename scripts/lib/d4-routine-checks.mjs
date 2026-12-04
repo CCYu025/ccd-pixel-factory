@@ -3,11 +3,11 @@ import { isOptional, routineEvents } from '../../src/d4/routines.js';
 import { createTimeline } from '../../src/d4/state.js';
 import { createDeliveryTiming } from '../../src/d4/delivery.js';
 import { actorsAt } from '../../src/d4/actors.js';
-import { actorFrames, drawActor } from '../../src/d4/actor-sprites.js';
+import { actorFrames, drawActor, opaqueActorPixels } from '../../src/d4/actor-sprites.js';
 import { B1_CELLS, B2_GLASS, PATH_B } from '../../src/d4/layout.js';
 
 const specs = {
-  tablet: { id: 'eng', frames: [6], duration: [3, 4], gap: [8, 14] },
+  tablet: { id: 'eng', frames: [6], duration: [3, 4] },
   pick: { id: 'op', frames: [6, 7], duration: [2.8, 2.8], phases: [0.8, 2], gap: [10, 16] },
   type: { id: 'insp', frames: [2, 3], duration: [2, 3], gap: [6, 10] },
   lookUp: { id: 'insp', frames: [4], duration: [1.2, 1.2] },
@@ -126,8 +126,11 @@ export function routineSync(doc, render) {
     const { id, frames } = specs[action];
     const actor = actorsAt(visit.t, doc).find((candidate) => candidate.id === id);
     assert.ok(frames.includes(actor.frame), action);
+    const eng = actorsAt(visit.t, doc).find(({ id }) => id === 'eng');
+    const covered = opaqueActorPixels(eng, actorFrames.eng[eng.floor][eng.frame]);
     let count = 0;
     drawActor((x, y, color) => {
+      if (covered.has(y * 960 + x)) return;
       assert.equal(pixel(rendered, x, y), color, action + ' 人物格未完整合成');
       count++;
     }, actor, actorFrames[id][actor.floor][actor.frame]);
@@ -277,6 +280,7 @@ export function checkRoutineSchedule(doc) {
         const action = classify(actor);
         const visible = optionalActions.includes(action);
         if (visible) count++;
+        if (action === 'tablet') assert.equal(actor.mode, 'dwell', '工程師在巡視點以外看平板');
         const scheduled = grouped[action]?.find(({ start, end }) => start <= t && t < end);
         if (visible) assert.ok(scheduled, action + " 顯示在排程時段外 " + round + "/" + i);
         if (visible) displayed.set(scheduled, (displayed.get(scheduled) ?? 0) + 1);

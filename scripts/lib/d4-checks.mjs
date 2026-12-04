@@ -420,14 +420,6 @@ export async function runD4(ctx) {
         const frame = __dv.grab();
         o.scan.frames++;
         o.reservedRack ??= reservedInRack(frame, ${JSON.stringify(RACK_RECTS)});
-        L.racks.forEach((rack, ri) => {
-          if (rackChanges[ri]) return;
-          for (let y = rack.y0; y < rack.y1; y++) for (let x = rack.x0; x < rack.x1; x++) {
-            const p = (y * 960 + x) * 4;
-            const a = __dv.col(d, p); const b = __dv.col(frame, p);
-            if (a !== b && (a === __dv.PAL[8] || b === __dv.PAL[8]) && (ledColors.includes(a) || ledColors.includes(b))) rackChanges[ri] = true;
-          }
-        });
         if (Math.abs(world.at(t).m - before - 1 / 12) > 1e-9) o.scan.motion ??= t;
         for (const [name, region] of regions) {
           const hash = __dv.fnv(frame, region.x0, region.y0, region.x1, region.y1);
@@ -460,6 +452,31 @@ export async function runD4(ctx) {
       for (const i of [0, 1]) {
         const t = stop.to + i / 12;
         if (Math.abs(world.at(t).m - before - (i + 1) / 12) > 1e-9) o.scan.motion ??= t;
+      }
+      for (const shift of [0, __pf.doc.cycle]) {
+        const previous = new Map();
+        for (let t = stop.from + shift; t < stop.to + shift; t += 1 / 12) {
+          __pf.renderAt(t);
+          const frame = __dv.grab();
+          const hidden = __dv.engineerMask(t);
+          L.racks.forEach((rack, ri) => {
+            if (rackChanges[ri] && shift === 0) return;
+            for (let y = rack.y0; y < rack.y1; y++) for (let x = rack.x0; x < rack.x1; x++) {
+              const p = y * 960 + x;
+              if (hidden.has(p)) {
+                previous.delete(p);
+                continue;
+              }
+              const a = previous.get(p);
+              const b = __dv.col(frame, p * 4);
+              if (a !== b && (a === __dv.PAL[8] || b === __dv.PAL[8]) &&
+                  (ledColors.includes(a) || ledColors.includes(b))) rackChanges[ri] = true;
+              previous.set(p, b);
+            }
+          });
+        }
+        if (rackChanges.some((changed) => !changed)) break;
+        if (!shift) rackChanges.fill(false);
       }
       o.rackChanges = rackChanges;
       o.cone = { n: cone, ok: coneOk, skip: coneSkip };
@@ -586,14 +603,26 @@ export async function runD4(ctx) {
       const L = __dv.ly.L; const pos = [];
       for (const rk of L.racks) for (let y = rk.y0; y < rk.y1; y++) for (let x = rk.x0; x < rk.x1; x++) pos.push([x, y]);
       const series = pos.map(() => []);
-      for (let i = 0; i < 12 * 60; i++) { __pf.renderAt(2 + i / 60); const d = __dv.grab(); pos.forEach(([x, y], n) => series[n].push(__dv.col(d, (y * 960 + x) * 4))); }
+      for (const start of [2, 145]) {
+        for (const values of series) values.push(null);
+        for (let i = 0; i < 12 * 60; i++) {
+          const t = start + i / 60;
+          __pf.renderAt(t);
+          const d = __dv.grab();
+          const hidden = __dv.engineerMask(t);
+          pos.forEach(([x, y], n) => {
+            const p = y * 960 + x;
+            series[n].push(hidden.has(p) ? null : __dv.col(d, p * 4));
+          });
+        }
+      }
       let worst = 0; const active = new Set();
       const off = __dv.PAL[8]; const on = new Set([__dv.PAL[37], __dv.PAL[42]]);
       series.forEach((s, n) => {
         const ch = [];
         const [x, y] = pos[n];
         for (let i = 1; i < s.length; i++) {
-          if (s[i] === s[i - 1]) continue;
+          if (s[i] === null || s[i - 1] === null || s[i] === s[i - 1]) continue;
           ch.push(i);
           if ((s[i] === off && on.has(s[i - 1])) || (s[i - 1] === off && on.has(s[i]))) active.add(y * 960 + x);
         }
@@ -612,7 +641,7 @@ export async function runD4(ctx) {
     })()`);
     if (led.worst > 4) probs.push(`機櫃 LED 在任意 1 秒內變化 ${led.worst} 次（>4 次，即超過 2 次閃爍）`);
     if (led.changing < 107) probs.push(`只有 ${led.changing} 顆 LED 有明滅（檢查失效）`);
-    add('D4-flicker registry', probs.length === 0, probs.length ? probs.slice(0, 5).join('；') : `d4-world.json 登記的 ${KEYS.length} 個週期性明滅，頻率皆 ≤2Hz（${rows.join('、')}），實際使用的週期都不比登記的快；src/d4 靜態掃描沒有寫死頻率的明暗切換；機櫃 ${led.n} 個像素逐格量測 12 秒，任意 1 秒內最多變化 ${led.worst} 次（≤4，即 ≤2Hz），${led.changing} 顆 LED 有明滅`);
+    add('D4-flicker registry', probs.length === 0, probs.length ? probs.slice(0, 5).join('；') : `d4-world.json 登記的 ${KEYS.length} 個週期性明滅，頻率皆 ≤2Hz（${rows.join('、')}），實際使用的週期都不比登記的快；src/d4 靜態掃描沒有寫死頻率的明暗切換；機櫃 ${led.n} 個像素逐格量測兩段各 12 秒，任意 1 秒內最多變化 ${led.worst} 次（≤4，即 ≤2Hz），${led.changing} 顆 LED 有明滅`);
   }));
 
   // ---------- D4-flash 光敏：沿用 V-D wcag-flash 的演算法與門檻，分析一個完整示範循環（60fps） ----------

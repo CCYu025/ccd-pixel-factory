@@ -7,6 +7,12 @@ export const actorFrames = Object.fromEntries(Object.entries(ACTOR_SHEETS).map((
   ])),
 ]));
 
+export function opaqueActorPixels(actor, frame) {
+  const pixels = new Set();
+  drawActor((x, y) => pixels.add(y * 960 + x), actor, frame);
+  return pixels;
+}
+
 export function drawActor(set, actor, frame) {
   const { w, h, indices } = frame;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
