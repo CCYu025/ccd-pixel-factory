@@ -12,6 +12,11 @@ export async function installD4(SEGI) {
     const actor = actorsAt(t, __pf.doc).find(({ id }) => id === 'eng');
     return opaqueActorPixels(actor, actorFrames.eng[actor.floor][actor.frame]);
   };
+  const compareMask = (hidden, expected, t) => {
+    if (hidden.size !== expected.length || expected.some((p) => !hidden.has(p))) {
+      throw new Error('工程師排除像素與 Node 不符，t=' + t);
+    }
+  };
   const W = 960; const H = 540;
   const PAL = pal.PALETTE.map((h) => parseInt(h.slice(1), 16));
   const base = bg.getIndices();
@@ -53,6 +58,6 @@ export async function installD4(SEGI) {
     for (let y = r.y0; y < r.y1; y += 1) for (let x = r.x0; x < r.x1; x += 1) if (col(d, (y * W + x) * 4) !== PAL[lit[y * W + x]]) n += 1;
     return n;
   };
-  window.__dv = { W, H, PAL, base, mask, zid, lt, pal, cp, ly, grab, col, litOf, fnv, decode, panelIndices, inRect, diffCount, engineerMask };
+  window.__dv = { W, H, PAL, base, mask, zid, lt, pal, cp, ly, grab, col, litOf, fnv, decode, panelIndices, inRect, diffCount, engineerMask, compareMask };
   return true;
 }
