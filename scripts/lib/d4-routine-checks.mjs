@@ -20,10 +20,12 @@ const specs = {
   antenna: { id: 'robot', frames: [6], duration: [0.5, 0.5] },
 };
 const rate = 60;
-const sampledCycles = [0, 1, 2, 49, 2142, 111110];
+// 固定種子 verify/round5 的雜湊映射至 0–111111。
+export const sampledCycles = [0, 1, 2, 49, 2142, 111110, 50870, 80391, 104616, 44874, 88190];
 const optionalActions = ["tablet", "pick", "type", "lean", "scan"];
 const scheduleCycles = [...new Set([
   ...Array.from({ length: 50 }, (_, round) => round),
+  ...sampledCycles,
   ...[1000, 2141, 2142, 11111, 100000, 111110].flatMap((round) => [round - 1, round]),
 ])];
 const end = 90;

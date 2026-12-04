@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { actorFrames, drawActor } from '../../src/d4/actor-sprites.js';
 import { actorsAt } from '../../src/d4/actors.js';
 import { createCompositor } from '../../src/d4/compose.js';
-import { checkRoutineSchedule, crossCheckRoutineEvents, checkRoutinePurity, checkRoutineFrequency, routineSync } from './d4-routine-checks.mjs';
+import { checkRoutineSchedule, crossCheckRoutineEvents, checkRoutinePurity, checkRoutineFrequency, routineSync, sampledCycles } from './d4-routine-checks.mjs';
 import { createD4World } from '../../src/d4/state.js';
 import { ACTOR_COLORS, PALETTE, RESERVED, RGB } from '../../src/palette-d4.js';
 import { antennaRows, buildActors } from '../../tools/art/build-actors.mjs';
@@ -133,11 +133,12 @@ const idleDoc = (doc) => ({
 });
 
 export function actorLight(doc, render, { cast = idleDoc(doc), classify = (actor) => [actor.id],
-  include = () => true } = {}) {
+  include = () => true, cycle = 0 } = {}) {
   const peaks = {};
-  let previous = actorsAt(0, cast);
+  const from = cycle * doc.cycle;
+  let previous = actorsAt(from, cast);
   for (let i = 1; i <= doc.cycle * 60; i++) {
-    const t = i / 60;
+    const t = from + i / 60;
     const next = actorsAt(t, cast);
     const changed = next.filter((actor, index) =>
       actor.frame !== previous[index].frame && include(previous[index], actor));
@@ -457,13 +458,18 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
     const { definitions } = doc.actors;
     const typing = definitions.insp.routines.type.frames;
     const hands = [definitions.lab.routines.drag.frames[0], definitions.lab.routines.click.frames[0]];
-    const alternating = actorLight(doc, compose, {
+    const samples = sampledCycles.map((cycle) => actorLight(doc, compose, {
+      cycle,
       cast: doc,
       include: (before, after) => {
         const pair = after.id === 'insp' ? typing : after.id === 'lab' ? hands : [];
         return pair.includes(before.frame) && pair.includes(after.frame);
       },
-    });
+    }));
+    const alternating = {
+      insp: Math.max(...samples.map(({ insp }) => insp)),
+      lab: Math.max(...samples.map(({ lab }) => lab)),
+    };
     assert.ok(alternating.insp < 0.1 && alternating.lab < 0.1,
       '交替格每區塊亮度差須小於 0.1，打字 ' + alternating.insp + '、拖曳與點擊 ' + alternating.lab);
 
