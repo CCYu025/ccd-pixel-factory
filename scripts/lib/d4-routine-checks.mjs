@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { routineAt, routineEvents } from '../../src/d4/routines.js';
+import { isOptional, routineEvents } from '../../src/d4/routines.js';
 import { createTimeline } from '../../src/d4/state.js';
 import { createDeliveryTiming } from '../../src/d4/delivery.js';
-import { actorsAt, phaseOf } from '../../src/d4/actors.js';
+import { actorsAt } from '../../src/d4/actors.js';
 import { actorFrames, drawActor } from '../../src/d4/actor-sprites.js';
 import { B1_CELLS, B2_GLASS, PATH_B } from '../../src/d4/layout.js';
 
@@ -20,7 +20,11 @@ const specs = {
   antenna: { id: 'robot', frames: [6], duration: [0.5, 0.5] },
 };
 const rate = 60;
-const sampledCycles = [0, 1, 2, 49];
+const sampledCycles = [0, 1, 2, 49, 2142, 111110];
+const scheduleCycles = [...new Set([
+  ...Array.from({ length: 50 }, (_, round) => round),
+  ...[1000, 2141, 2142, 11111, 100000, 111110].flatMap((round) => [round - 1, round]),
+])];
 const end = 90;
 const tolerance = 1 / rate + 1e-8;
 const classify = ({ id, frame }) => Object.keys(specs).find((name) =>
@@ -32,13 +36,17 @@ export function scanRoutines(doc, cycle = 0) {
   const instances = Object.fromEntries(Object.keys(specs).map((name) => [name, []]));
   const previous = new Map();
   const changes = {};
-  for (let i = 0; i < doc.cycle * rate; i++) {
+  for (let i = cycle > 0 ? -rate - 1 : 0; i < doc.cycle * rate; i++) {
     const t = cycle * doc.cycle + i / rate;
     const cast = actorsAt(t, doc);
     for (const actor of cast) {
       const name = classify(actor);
       const prior = previous.get(actor.id);
-      if (i && prior.frame !== actor.frame) (changes[actor.id] ??= []).push(i);
+      if (prior && prior.frame !== actor.frame) (changes[actor.id] ??= []).push(i);
+      if (i < 0) {
+        previous.set(actor.id, { frame: actor.frame });
+        continue;
+      }
       let visit;
       if (name) {
         if (prior?.name !== name) {
@@ -56,6 +64,8 @@ export function scanRoutines(doc, cycle = 0) {
     frequency() {
       const peaks = {};
       for (const [id, frames] of Object.entries(changes)) {
+        assert.ok(frames.every((frame, i) => i === 0 || frame < 0 || frame - frames[i - 1] >= 8),
+          id + ' 相鄰換格間隔小於 0.125 秒');
         assert.ok(frames.every((frame, i) => i < 4 || frame - frames[i - 4] >= rate), id + ' 一秒內換格超過四次');
       }
       for (const name of ['type']) {
@@ -156,7 +166,7 @@ export function routineSync(doc, render) {
   for (const cycle of sampledCycles.slice(1)) {
     const from = cycle * doc.cycle;
     const to = from + doc.cycle;
-    for (const event of routineEvents(doc, to).filter(({ start, end }) => end > from && start < to)) {
+    for (const event of routineEvents(doc, to, from).filter(({ id, action }) => !isOptional(id, action))) {
       const startFrame = Math.ceil(Math.max(from, event.start) * rate - 1e-8);
       const endFrame = Math.ceil(Math.min(to, event.end) * rate - 1e-8) - 1;
       for (const frame of new Set([startFrame, endFrame])) {
@@ -168,167 +178,128 @@ export function routineSync(doc, render) {
   return '新照片 ' + instances.lookUp.length + ' 次、黃框 ' + instances.click.length + ' 次、光點 ' + instances.antenna.length + ' 次';
 }
 
-function checkEventFrequency(doc, events, finish) {
-  const epsilon = 1e-7;
-  for (const [id, { idle, routines }] of Object.entries(doc.actors.definitions)) {
-    const phase = phaseOf(id);
-    const idleStep = idle.period / 2;
-    const boundaries = [];
-    for (let n = 1; n * idleStep - phase * idle.period < finish; n++) {
-      boundaries.push(n * idleStep - phase * idle.period);
-    }
-    for (const event of events) {
-      if (event.id !== id) continue;
-      const { action, start, end } = event;
-      boundaries.push(start, end);
-      const { hold } = routines[action];
-      if (hold === undefined) continue;
-      if (action === 'tablet' || action === 'type') {
-        assert.ok(hold >= 0.5, action + ' 換格頻率超過 2 Hz ' + start);
-        for (let t = start + hold; t < end - epsilon; t += hold) boundaries.push(t);
-      } else {
-        assert.ok(Math.abs(hold - specs[action].phases[0]) < epsilon, action + ' 分段時間不符 ' + start);
-        boundaries.push(start + hold);
-      }
-    }
-    boundaries.sort((a, b) => a - b);
-    const frame = (t) => actorsAt(t, doc).find((actor) => actor.id === id).frame;
-    const changes = boundaries.filter((t, i) => t > epsilon && t < finish - epsilon &&
-      (i === 0 || t - boundaries[i - 1] > epsilon) && frame(t - epsilon) !== frame(t + epsilon));
-    for (let i = 4; i < changes.length; i++) {
-      assert.ok(changes[i] - changes[i - 4] >= 1 - epsilon,
-        id + ' 一秒內換格超過四次 ' + changes[i - 4] + ' → ' + changes[i]);
-    }
-  }
-}
-
-export function checkRoutineSchedule(doc, events = routineEvents(doc, 50 * doc.cycle)) {
-  const finish = 50 * doc.cycle;
+export function checkRoutineSchedule(doc) {
+  const cold = structuredClone(doc);
+  const began = performance.now();
+  assert.equal(actorsAt(1e7, cold).length, 5);
+  const coldMs = performance.now() - began;
+  assert.ok(coldMs < 50, '冷啟動超過 50 毫秒：' + coldMs.toFixed(2));
   const timeline = createTimeline(doc);
   const { arrivals, T_ANNOTATE_DATA } = createDeliveryTiming(doc, timeline);
-  const photos = arrivals(timeline.motion(0), timeline.motion(finish))
-    .map(({ tA }) => tA).filter((t) => t >= 0 && t < finish);
-  const stops = Array.from({ length: 51 }, (_, cycle) => doc.segments
-    .filter(({ state }) => state === 'stop')
-    .map(({ from, to }) => ({ from: from + cycle * doc.cycle, to: to + cycle * doc.cycle }))).flat();
   const epsilon = 1e-8;
-  const grouped = Object.fromEntries(Object.keys(specs).map((action) => [action, []]));
-  const edges = [];
-  for (const { id, action, start, end } of events) {
-    const spec = specs[action];
-    assert.ok(spec && spec.id === id && start >= 0 && start < finish && end > start, action + ' 事件不符');
-    assert.ok(end - start >= spec.duration[0] - epsilon && end - start <= spec.duration[1] + epsilon,
-      action + ' 持續時間不符 ' + start);
-    const stop = stops.find(({ from, to }) => start < to && end > from);
-    if (action === 'pick') assert.ok(!stop, '停機時撿零件 ' + start);
-    if (action === 'lookUp') assert.ok(!stop, '停機時抬頭 ' + start);
-    if (action === 'turn') assert.ok(stop && start >= stop.from && end <= stop.to, '非停機段內轉頭 ' + start);
-    grouped[action].push({ start, end });
-    edges.push({ time: start, id, change: 1 }, { time: end, id, change: -1 });
-  }
   const ranges = {};
-  for (const [action, visits] of Object.entries(grouped)) {
-    assert.ok(visits.length, action + ' 沒有出現');
-    if (action === 'tablet' || action === 'type') {
-      const durations = new Set(visits.map(({ start, end }) => Math.round((end - start) * 300)));
-      assert.ok(durations.size > 1, action + ' 在 50 輪內的持續時間沒有變化');
-    }
-    visits.sort((a, b) => a.start - b.start);
-    const gaps = [];
-    for (let i = 1; i < visits.length; i++) {
-      const a = visits[i - 1].start;
-      const b = visits[i].start;
-      const stopped = stops.some(({ from }) => from > a && from <= b);
-      if (action === 'turn' && stopped) continue;
-      const gap = b - a;
-      gaps.push(gap);
-      if (specs[action].gap) {
-        const [min, max] = specs[action].gap;
-        assert.ok(gap >= min - epsilon && gap <= max + epsilon, action + ' 間隔不符 ' + a + ' → ' + b);
+  let peak = 0;
+  for (const round of scheduleCycles) {
+    const from = round * doc.cycle;
+    const to = from + doc.cycle;
+    const startWindow = Math.max(0, from - doc.cycle);
+    const events = routineEvents(doc, to, startWindow);
+    const grouped = Object.fromEntries(Object.keys(specs).map((action) => [action, []]));
+    const edges = [];
+    const photos = arrivals(timeline.motion(startWindow), timeline.motion(to))
+      .map(({ tA }) => tA).filter((t) => t >= startWindow && t < to);
+    for (const event of events) grouped[event.action].push(event);
+    for (const [action, visits] of Object.entries(grouped)) {
+      assert.ok(visits.some(({ start }) => start >= from), action + ' 沒有出現 ' + round);
+      let previous;
+      for (const { id, start, end } of visits) {
+        if (start >= from) {
+          const spec = specs[action];
+          assert.equal(id, spec.id);
+          assert.ok(end - start >= spec.duration[0] - epsilon && end - start <= spec.duration[1] + epsilon,
+            action + ' 持續時間不符 ' + start);
+          if (action === 'pick' || action === 'lookUp') {
+            assert.ok(!timeline.isStop(start) && !timeline.isStop(end - epsilon), action + ' 出現在停機期間');
+          }
+          if (action === 'turn') assert.ok(timeline.isStop(start) && timeline.isStop(end - epsilon), '轉頭超出停機段');
+          if (isOptional(id, action)) edges.push([start, 1], [end, -1]);
+          const sameRun = previous !== undefined && timeline.lastStopEnd(start) === timeline.lastStopEnd(previous);
+          const gap = start - previous;
+          if (previous !== undefined && spec.gap && (action !== 'turn' || sameRun)) {
+            assert.ok(gap >= spec.gap[0] - epsilon && gap <= spec.gap[1] + epsilon,
+              action + ' 間隔不符 ' + previous + ' → ' + start);
+            const [min, max] = ranges[action] ?? [Infinity, -Infinity];
+            ranges[action] = [Math.min(gap, min), Math.max(gap, max)];
+          }
+          if (action === 'lookUp') {
+            assert.ok(photos.some((t) => Math.abs(t - start) <= 0.1), '抬頭偏離 B1 新照片 ' + start);
+            if (sameRun) {
+              assert.ok(gap >= 5 - epsilon, '抬頭間隔少於 5 秒 ' + start);
+              assert.ok(!photos.some((t) => t >= previous + 8 && t < start), '抬頭錯過 B1 新照片 ' + start);
+            }
+          }
+        }
+        previous = start;
       }
     }
-    if (gaps.length) ranges[action] = [Math.min(...gaps), Math.max(...gaps)];
-  }
-  const runningLookGaps = [];
-  const looks = grouped.lookUp.map(({ start }) => start).sort((a, b) => a - b);
-  for (const [index, start] of looks.entries()) {
-    assert.ok(photos.some((time) => Math.abs(time - start) <= 0.1), '抬頭偏離 B1 新照片 ' + start);
-    const previous = looks[index - 1];
-    if (previous === undefined || stops.some(({ from }) => from > previous && from <= start)) continue;
-    const gap = start - previous;
-    runningLookGaps.push(gap);
-    assert.ok(gap >= 5 - epsilon, '抬頭間隔少於 5 秒 ' + previous + ' → ' + start);
-    assert.ok(!photos.some((time) => time >= previous + 8 - epsilon && time < start - epsilon),
-      '抬頭錯過 B1 新照片 ' + previous + ' → ' + start);
-  }
-  const active = new Set();
-  let peak = 0;
-  edges.sort((a, b) => a.time - b.time || a.change - b.change);
-  for (const { time, id, change } of edges) {
-    if (change < 0) active.delete(id);
-    else {
-      assert.ok(!active.has(id), id + ' 動作重疊 ' + time);
-      active.add(id);
-      peak = Math.max(peak, active.size);
-      assert.ok(peak <= 2, '同時超過兩人動作 ' + time);
+    for (const { from: stop, to: restart, state } of timeline.segs) {
+      if (state !== 'stop') continue;
+      assert.ok(grouped.turn.some(({ start }) => start >= from + stop && start < from + restart), '停機段未轉頭');
+      const first = photos.find((t) => t >= from + restart);
+      if (first !== undefined) assert.ok(grouped.lookUp.some(({ start }) => Math.abs(start - first) <= 0.1),
+        '復機後第一張 B1 新照片未抬頭 ' + first);
+    }
+    const { period, boxAt, dotEvery, dotOffset } = doc.annotate;
+    for (const [action, first, step] of [
+      ['drag', boxAt - 0.6, period], ['click', boxAt, period],
+      ['antenna', dotOffset + T_ANNOTATE_DATA, dotEvery],
+    ]) {
+      const times = grouped[action].filter(({ start }) => start >= from).map(({ start }) => start);
+      const expected = [];
+      for (let n = Math.max(0, Math.ceil((from - first) / step)); first + n * step < to; n++) {
+        expected.push(first + n * step);
+      }
+      assert.equal(times.length, expected.length, action + ' 次數不符 ' + round);
+      assert.ok(times.every((t, i) => Math.abs(t - expected[i]) <= (action === 'antenna' ? 0.1 : epsilon)),
+        action + ' 未對準同步事件 ' + round);
+    }
+    let active = 0;
+    for (const [time, delta] of edges.sort(([a, da], [b, db]) => a - b || da - db)) {
+      active += delta;
+      peak = Math.max(peak, active);
+      assert.ok(active <= 2, '同時超過兩人做可選動作 ' + time);
     }
   }
-  if (runningLookGaps.length) ranges.lookUpRunning = [Math.min(...runningLookGaps), Math.max(...runningLookGaps)];
-  for (const { from, to } of stops.filter((stop) => stop.to <= finish)) {
-    assert.ok(grouped.turn.some(({ start }) => start >= from && start < to), '停機段未轉頭 ' + from);
-    const first = photos.find((time) => time >= to);
-    if (first !== undefined) assert.ok(grouped.lookUp.some(({ start }) => Math.abs(start - first) <= 0.1),
-      '復機後第一張 B1 新照片未抬頭 ' + first);
-  }
-  const { period, boxAt, dotEvery, dotOffset } = doc.annotate;
-  const expectedStarts = (first, step) => Array.from({ length: Math.ceil((finish - first) / step) }, (_, i) => first + i * step);
-  for (const [action, times] of Object.entries({
-    drag: expectedStarts(boxAt - 0.6, period),
-    click: expectedStarts(boxAt, period),
-    antenna: expectedStarts(dotOffset + T_ANNOTATE_DATA, dotEvery),
-  })) {
-    assert.equal(grouped[action].length, times.length, action + ' 次數不符');
-    grouped[action].forEach(({ start }, i) => assert.ok(Math.abs(start - times[i]) <=
-      (action === 'antenna' ? 0.1 : epsilon), action + ' 未對準同步事件 ' + start));
-  }
-  checkEventFrequency(doc, events, finish);
-  return { peak, ranges };
+  return { peak, ranges, coldMs };
 }
 
-export function crossCheckRoutineEvents(doc, events = routineEvents(doc, (sampledCycles.at(-1) + 1) * doc.cycle)) {
+export function crossCheckRoutineEvents(doc) {
+  let interruptedTyping = 0;
   for (const cycle of sampledCycles) {
     const from = cycle * doc.cycle;
     const to = from + doc.cycle;
-    const byActor = Object.keys(doc.actors.definitions).map((id) => [id,
-      events.filter((event) => event.id === id && event.start < to && event.end > from)]);
+    const events = routineEvents(doc, to, from);
     for (let i = 0; i < doc.cycle * rate; i++) {
       const t = from + i / rate;
-      const cast = actorsAt(t, doc);
-      for (const [id, visits] of byActor) {
-        const action = visits.find(({ start, end }) => t >= start && t < end)?.action;
-        assert.equal(classify(cast.find((actor) => actor.id === id)), action, '事件與人物格不符 ' + id + ' ' + t);
+      for (const actor of actorsAt(t, doc)) {
+        const active = events.filter(({ id, start, end }) => id === actor.id && start <= t && t < end);
+        const override = active.find(({ id, action }) => !isOptional(id, action));
+        if (override) {
+          assert.equal(classify(actor), override.action, '短暫動作未覆蓋畫面 ' + actor.id + ' ' + t);
+          if (override.action === 'lookUp' && active.some(({ action }) => action === 'type')) interruptedTyping++;
+        }
       }
     }
-  }
-  const { instances, frequency } = scanRoutines(doc);
-  for (const [action, visits] of Object.entries(instances)) {
-    const spec = specs[action];
-    if (spec.phases) for (const visit of visits.filter(({ end: until }) => until < doc.cycle)) {
-      assert.deepEqual(visit.frames.map(({ frame }) => frame), spec.frames, action);
+    const { instances } = scanRoutines(doc, cycle);
+    for (const action of ['tablet', 'pick', 'type', 'lean', 'scan']) {
+      assert.ok(instances[action].length, action + ' 未顯示 ' + cycle);
+    }
+    for (const visit of instances.pick) {
+      assert.deepEqual(visit.frames.map(({ frame }) => frame), specs.pick.frames);
       visit.frames.forEach(({ t }, phase) => assert.ok(inRange(
-        (visit.frames[phase + 1]?.t ?? visit.end) - t, [spec.phases[phase], spec.phases[phase]]), action + ' 分段時間不符'));
+        (visit.frames[phase + 1]?.t ?? visit.end) - t, [specs.pick.phases[phase], specs.pick.phases[phase]]),
+      '撿零件分段時間不符'));
     }
   }
-  return frequency();
+  assert.ok(interruptedTyping > 0, '未抽到打字期間抬頭的畫面');
 }
 
 export function checkRoutinePurity(doc) {
-  const times = [...new Set([10, 4000, ...Array.from({ length: 150 }, (_, i) => i * doc.cycle / 3 + (i % 7) / 30)])]
+  const times = [...new Set([10, 4000, 1e7, ...Array.from({ length: 150 }, (_, i) => i * doc.cycle / 3 + (i % 7) / 30)])]
     .sort((a, b) => a - b);
   const snapshots = (order) => {
     const world = structuredClone(doc);
-    const ids = Object.keys(world.actors.definitions);
-    return new Map(order.map((t) => [t, ids.map((id) => routineAt(id, t, world))]));
+    return new Map(order.map((t) => [t, actorsAt(t, world)]));
   };
   const expected = snapshots(times);
   for (const order of [times.slice().reverse(), [4000, 10, ...times.filter((t) => t !== 4000 && t !== 10)

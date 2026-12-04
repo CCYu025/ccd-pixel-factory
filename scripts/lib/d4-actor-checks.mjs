@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { actorFrames, drawActor } from '../../src/d4/actor-sprites.js';
 import { actorsAt } from '../../src/d4/actors.js';
 import { createCompositor } from '../../src/d4/compose.js';
-import { checkRoutineSchedule, crossCheckRoutineEvents, checkRoutinePurity, checkRoutineFrequency, scanRoutines, routineSync } from './d4-routine-checks.mjs';
+import { checkRoutineSchedule, crossCheckRoutineEvents, checkRoutinePurity, checkRoutineFrequency, routineSync } from './d4-routine-checks.mjs';
 import { createD4World } from '../../src/d4/state.js';
 import { ACTOR_COLORS, PALETTE, RESERVED, RGB } from '../../src/palette-d4.js';
 import { antennaRows, buildActors } from '../../tools/art/build-actors.mjs';
@@ -132,13 +132,15 @@ const idleDoc = (doc) => ({
   actors: { ...doc.actors, script: doc.actors.script.map((entry) => ({ ...entry, action: 'idle' })) },
 });
 
-export function actorLight(doc, render, { cast = idleDoc(doc), classify = (actor) => [actor.id] } = {}) {
+export function actorLight(doc, render, { cast = idleDoc(doc), classify = (actor) => [actor.id],
+  include = () => true } = {}) {
   const peaks = {};
   let previous = actorsAt(0, cast);
   for (let i = 1; i <= doc.cycle * 60; i++) {
     const t = i / 60;
     const next = actorsAt(t, cast);
-    const changed = next.filter((actor, index) => actor.frame !== previous[index].frame);
+    const changed = next.filter((actor, index) =>
+      actor.frame !== previous[index].frame && include(previous[index], actor));
     if (changed.length) {
       const base = render(t, { omitActors: true }).indices;
       for (const actor of changed) {
@@ -428,14 +430,14 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
 
 
   await guard('D4-routine-schedule', () => {
-    const { peak, ranges } = checkRoutineSchedule(doc);
+    const { peak, ranges, coldMs } = checkRoutineSchedule(doc);
     const summary = Object.entries(ranges).map(([action, [min, max]]) =>
       action + ' ' + min.toFixed(3) + '–' + max.toFixed(3) + ' 秒').join('、');
-    add('D4-routine-schedule', true, '50 輪，同時最多 ' + peak + ' 人；' + summary);
+    add('D4-routine-schedule', true, '同時最多 ' + peak + ' 人；冷啟動 ' + coldMs.toFixed(2) + ' 毫秒；' + summary);
   });
   await guard('D4-routine-event-match', () => {
     crossCheckRoutineEvents(doc);
-    add('D4-routine-event-match', true, '第 1、2、3、50 輪逐格核對人物動作與事件清單（60 fps）');
+    add('D4-routine-event-match', true, '短暫動作逐格核對人物格（60 fps），含兩個長時間輪次');
   });
   await guard('D4-routine-pure', () => {
     checkRoutinePurity(doc);
@@ -450,6 +452,18 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
   });
   await guard('D4-routine-light', () => {
     const peaks = actorLight(doc, compose);
+    const { definitions } = doc.actors;
+    const typing = definitions.insp.routines.type.frames;
+    const hands = [definitions.lab.routines.drag.frames[0], definitions.lab.routines.click.frames[0]];
+    const alternating = actorLight(doc, compose, {
+      cast: doc,
+      include: (before, after) => {
+        const pair = after.id === 'insp' ? typing : after.id === 'lab' ? hands : [];
+        return pair.includes(before.frame) && pair.includes(after.frame);
+      },
+    });
+    assert.ok(alternating.insp < 0.1 && alternating.lab < 0.1,
+      '交替格每區塊亮度差須小於 0.1，打字 ' + alternating.insp + '、拖曳與點擊 ' + alternating.lab);
 
     const closed = actorFrames.robot.B3[8];
     const { y, centers, width, height } = visorEyes(actorFrames.robot.B3[0]);
@@ -462,7 +476,8 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
     assert.ok(closedPeak < closedLimit, '閉眼線亮度 ' + closedPeak.toFixed(5) + ' 超過上限 ' + closedLimit);
     const summary = Object.entries(peaks).map(([action, delta]) => action + ' ' + delta.toFixed(5)).join(', ');
     assert.ok(Object.keys(peaks).length === 5 && Object.values(peaks).every((peak) => peak < 0.06), summary);
-    add('D4-routine-light', true, summary + '；閉眼線 ' + closedPeak.toFixed(5) + '；' + scanRoutines(doc).frequency());
+    add('D4-routine-light', true, summary + '；打字 ' + alternating.insp.toFixed(5) +
+      '；拖曳與點擊 ' + alternating.lab.toFixed(5) + '；閉眼線 ' + closedPeak.toFixed(5));
   });
 
   await guard('D4-actor-brightest', () => {
