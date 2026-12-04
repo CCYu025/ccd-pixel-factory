@@ -9,12 +9,13 @@
       "fps": 4,
       "frames": [0, 1, 2, 3],
       "travel": 2.5,
-      "dwell": [8, 10],
+      "dwell": [15, 25],
+      "dwellSeed": 5,
       "stops": [
         { "floor": "1F", "x": 295, "y": 224, "bandEnd": 242 },
         { "floor": "B1", "x": 330, "y": 336, "bandEnd": 345 },
         { "floor": "B2", "x": 360, "y": 418, "bandEnd": 426 },
-        { "floor": "B3", "x": 415, "delay": 3, "y": 497, "bandEnd": 505 }
+        { "floor": "B3", "x": 415, "y": 497, "bandEnd": 505 }
       ]
     },
     "definitions": {

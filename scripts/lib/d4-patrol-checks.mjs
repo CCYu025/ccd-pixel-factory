@@ -7,6 +7,8 @@ const width = 960;
 const hz = 60;
 const period = 180;
 const floors = ['1F', 'B1', 'B2', 'B3'];
+const dwellRange = [15, 25];
+const maxCarWait = 3;
 const points = [295, 330, 360, 415];
 const stops = [224, 336, 418, 497];
 const bands = [242, 345, 426, 505];
@@ -21,10 +23,20 @@ export function checkPatrolRoute(doc) {
   let walkingSamples = 0;
   const sequence = [];
   const durations = [];
+  const waits = [];
+  let waitingSince;
   const speed = [Infinity, 0];
   for (let i = 0; i <= period * hz + 16 * hz; i++) {
     const t = i / hz;
     const actor = engineer(doc, t);
+    if (actor.mode === 'elevator' && !actor.riding) {
+      waitingSince ??= i;
+    } else if (waitingSince !== undefined) {
+      const seconds = (i - waitingSince) / hz;
+      assert.ok(seconds <= maxCarWait + 1 / hz, '廂內等候 ' + seconds + ' 秒');
+      waits.push(seconds);
+      waitingSince = undefined;
+    }
     if (dwell(actor) && !dwell(previous ?? {})) {
       entered = i;
       const index = floors.indexOf(actor.floor);
@@ -36,7 +48,7 @@ export function checkPatrolRoute(doc) {
       if (dwell(actor)) assert.equal(actor.position, previous.position, '停留時移動');
       else {
         const duration = (i - entered) / hz;
-        assert.ok(duration >= 8 - 1 / hz && duration <= 10 + 1 / hz, '停留長度 ' + duration);
+        assert.ok(duration >= dwellRange[0] - 1 / hz && duration <= dwellRange[1] + 1 / hz, '停留長度 ' + duration);
         durations.push(duration);
       }
     }
@@ -52,7 +64,8 @@ export function checkPatrolRoute(doc) {
     previous = actor;
   }
   assert.deepEqual(sequence, [...floors, '1F']);
-  assert.equal(durations.length, 5);
+  assert.equal(durations.length, 4);
+  assert.equal(waits.length, 4);
   assert.ok(walkingSamples > 1000);
   for (const center of [1e5, 1e6, 9.99e6, 1e7]) {
     const first = Math.floor(center / period) * period;
@@ -65,7 +78,7 @@ export function checkPatrolRoute(doc) {
   }
   assert.doesNotThrow(() => engineer(doc, 1e7));
   return '步行 ' + speed.map((n) => n.toFixed(2)).join('–') + ' px/s；停留 ' +
-    durations.slice(0, 4).map((n) => n.toFixed(2)).join('、') + ' 秒';
+    durations.slice(0, 4).map((n) => n.toFixed(2)).join('、') + ' 秒，廂內等候 ' + waits.map((n) => n.toFixed(2)).join('、') + ' 秒';
 }
 
 export function engineerExclusion(t, doc) {

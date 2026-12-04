@@ -4,20 +4,28 @@ const plans = new WeakMap();
 
 export function patrolPlan(doc) {
   if (!plans.has(doc)) {
-    const { period, stops, speed, shaftX, travel, dwell, fps } = doc.actors.patrol;
-    const slot = period / stops.length;
-    const visits = stops.map(({ floor, x, y, bandEnd, delay = 0 }, index) => {
+    const { period, stops, speed, shaftX, travel, dwell, dwellSeed, fps } = doc.actors.patrol;
+    const timings = stops.map(({ floor, x }, index) => ({
+      walk: Math.round(Math.abs(x - shaftX) / speed * fps) / fps,
+      stay: dwell[0] + (dwell[1] - dwell[0]) * routineSample('eng/' + floor, dwellSeed),
+      ride: travel * (index === stops.length - 1 ? stops.length - 1 : 1),
+    }));
+    const occupied = timings.reduce((sum, { walk, stay, ride }) => sum + 2 * walk + stay + ride, 0);
+    const wait = (period - occupied) / stops.length;
+    if (!(wait >= 0 && wait <= 3)) throw new Error('巡視時段無法在三秒內出發');
+    let start = 0;
+    const visits = stops.map(({ floor, x, y, bandEnd }, index) => {
       const next = stops[(index + 1) % stops.length];
-      const start = slot * index + delay;
-      const end = slot * (index + 1);
-      const walk = Math.round(Math.abs(x - shaftX) / speed * fps) / fps;
+      const { walk, stay, ride } = timings[index];
+      if (!(walk > 0)) throw new Error('巡視路線缺少步行時段');
       const arrive = start + walk;
-      const leave = arrive + dwell[0] + (dwell[1] - dwell[0]) * routineSample('eng/' + floor, 0);
+      const leave = arrive + stay;
       const back = leave + walk;
-      // 每跨一層使用同樣的行進時間，回程直達 1F。
-      const rideStart = end - (index === stops.length - 1 ? travel * (stops.length - 1) : travel);
-      if (!(walk > 0 && back <= rideStart)) throw new Error('巡視時段不足');
-      return { floor, x, y, bandEnd, next, start, arrive, leave, back, walk, rideStart, end };
+      const rideStart = back + wait;
+      const end = index === stops.length - 1 ? period : rideStart + ride;
+      const visit = { floor, x, y, bandEnd, next, start, arrive, leave, back, walk, rideStart, end };
+      start = end;
+      return visit;
     });
     plans.set(doc, visits);
   }
