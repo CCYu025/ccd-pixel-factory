@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { actorsAt } from '../../src/d4/actors.js';
 import { actorFrames, drawActor, opaqueActorPixels } from '../../src/d4/actor-sprites.js';
+import { patrolDwell } from '../../src/d4/patrol.js';
 import { RGB } from '../../src/palette-d4.js';
 
 const width = 960;
@@ -19,6 +20,15 @@ const dwell = (actor) => actor.mode === 'dwell';
 const walking = (actor) => actor.mode === 'walk';
 
 export function checkPatrolRoute(doc) {
+  const range = doc.actors.patrol.dwell;
+  assert.ok(range[0] >= dwellRange[0] && range[1] <= dwellRange[1] && range[0] <= range[1],
+    '設定的巡視停留範圍超出 15–25 秒');
+  for (let seed = 0; seed < 100; seed++) {
+    for (const floor of floors) {
+      const seconds = patrolDwell(floor, range, seed);
+      assert.ok(seconds >= dwellRange[0] && seconds <= dwellRange[1], '巡視停留抽樣超界 ' + floor + '/' + seed);
+    }
+  }
   let previous;
   let entered;
   let breaths = [];

@@ -2,12 +2,23 @@ import { routineSample } from './routines.js';
 
 const plans = new WeakMap();
 
+export function validatePatrolDwell(range) {
+  if (!Array.isArray(range) || range.length !== 2 || !range.every(Number.isFinite) ||
+      range[0] < 15 || range[1] > 25 || range[0] > range[1]) {
+    throw new Error('巡視停留範圍須落在 15–25 秒內');
+  }
+}
+
+export function patrolDwell(floor, dwell, seed) {
+  return dwell[0] + (dwell[1] - dwell[0]) * routineSample('eng/' + floor, seed);
+}
+
 export function patrolPlan(doc) {
   if (!plans.has(doc)) {
     const { period, stops, speed, shaftX, travel, dwell, dwellSeed, fps } = doc.actors.patrol;
     const timings = stops.map(({ floor, x }, index) => ({
       walk: Math.round(Math.abs(x - shaftX) / speed * fps) / fps,
-      stay: dwell[0] + (dwell[1] - dwell[0]) * routineSample('eng/' + floor, dwellSeed),
+      stay: patrolDwell(floor, dwell, dwellSeed),
       ride: travel * (index === stops.length - 1 ? stops.length - 1 : 1),
     }));
     const occupied = timings.reduce((sum, { walk, stay, ride }) => sum + 2 * walk + stay + ride, 0);
