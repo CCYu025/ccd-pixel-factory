@@ -171,20 +171,7 @@ export function checkRoutineSchedule(doc, events = routineEvents(doc, 50 * doc.c
     grouped[action].push({ start, end });
     edges.push({ time: start, id, change: 1 }, { time: end, id, change: -1 });
   }
-  const active = new Set();
-  let peak = 0;
-  edges.sort((a, b) => a.time - b.time || a.change - b.change);
-  for (const { time, id, change } of edges) {
-    if (change < 0) active.delete(id);
-    else {
-      assert.ok(!active.has(id), id + ' 動作重疊 ' + time);
-      active.add(id);
-      peak = Math.max(peak, active.size);
-      assert.ok(peak <= 2, '同時超過兩人動作 ' + time);
-    }
-  }
   const ranges = {};
-  const runningLookGaps = [];
   for (const [action, visits] of Object.entries(grouped)) {
     assert.ok(visits.length, action + ' 沒有出現');
     visits.sort((a, b) => a.start - b.start);
@@ -200,18 +187,34 @@ export function checkRoutineSchedule(doc, events = routineEvents(doc, 50 * doc.c
         const [min, max] = specs[action].gap;
         assert.ok(gap >= min - epsilon && gap <= max + epsilon, action + ' 間隔不符 ' + a + ' → ' + b);
       }
-      if (action === 'lookUp' && !stopped) {
-        runningLookGaps.push(gap);
-        assert.ok(gap >= 5 - epsilon, '抬頭間隔少於 5 秒 ' + a + ' → ' + b);
-        assert.ok(!photos.some((time) => time >= a + 8 - epsilon && time < b - epsilon), '抬頭錯過 B1 新照片 ' + a + ' → ' + b);
-      }
     }
     if (gaps.length) ranges[action] = [Math.min(...gaps), Math.max(...gaps)];
   }
-  ranges.lookUpRunning = [Math.min(...runningLookGaps), Math.max(...runningLookGaps)];
-  for (const { start } of grouped.lookUp) {
+  const runningLookGaps = [];
+  const looks = grouped.lookUp.map(({ start }) => start).sort((a, b) => a - b);
+  for (const [index, start] of looks.entries()) {
     assert.ok(photos.some((time) => Math.abs(time - start) <= 0.1), '抬頭偏離 B1 新照片 ' + start);
+    const previous = looks[index - 1];
+    if (previous === undefined || stops.some(({ from }) => from > previous && from <= start)) continue;
+    const gap = start - previous;
+    runningLookGaps.push(gap);
+    assert.ok(gap >= 5 - epsilon, '抬頭間隔少於 5 秒 ' + previous + ' → ' + start);
+    assert.ok(!photos.some((time) => time >= previous + 8 - epsilon && time < start - epsilon),
+      '抬頭錯過 B1 新照片 ' + previous + ' → ' + start);
   }
+  const active = new Set();
+  let peak = 0;
+  edges.sort((a, b) => a.time - b.time || a.change - b.change);
+  for (const { time, id, change } of edges) {
+    if (change < 0) active.delete(id);
+    else {
+      assert.ok(!active.has(id), id + ' 動作重疊 ' + time);
+      active.add(id);
+      peak = Math.max(peak, active.size);
+      assert.ok(peak <= 2, '同時超過兩人動作 ' + time);
+    }
+  }
+  if (runningLookGaps.length) ranges.lookUpRunning = [Math.min(...runningLookGaps), Math.max(...runningLookGaps)];
   for (const { from, to } of stops.filter((stop) => stop.to <= finish)) {
     assert.ok(grouped.turn.some(({ start }) => start >= from && start < to), '停機段未轉頭 ' + from);
     const first = photos.find((time) => time >= to);
