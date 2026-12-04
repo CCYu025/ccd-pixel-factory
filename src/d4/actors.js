@@ -37,18 +37,22 @@ function makeTrack(defaults, { id, t, world, definition, t0 }) {
     if (time >= lo && time <= hi) boundaries.set(time, Math.max(boundaries.get(time) ?? 0, priority));
   };
   const patrol = id === 'eng' && world.actors.patrol;
-  const walkEdges = patrol ? patrolPlan(world).flatMap(({ start, arrive, leave, back }) =>
-    [start, arrive, leave, back]) : [];
+  const walkEdges = patrol ? patrolPlan(world).flatMap(({ walkStart, arrive, leave, back }) =>
+    [[walkStart, -1], [arrive, 1], [leave, -1], [back, 1]]) : [];
+  const idleSamples = new Map();
   const step = defaults.period / 2;
   const phase = defaults.phase * defaults.period;
   for (let n = Math.ceil((lo - t0 + phase) / step); t0 + n * step - phase <= hi; n++) {
     const time = t0 + n * step - phase;
-    // 步行每四分之一秒換格，待機換格與步行首尾至少間隔同樣長。
-    if (walkEdges.some((boundary) => {
-      const offset = (time - boundary) / patrol.period;
-      return Math.abs(offset - Math.round(offset)) * patrol.period < 0.25;
-    })) continue;
-    edge(time, 1);
+    let adjusted = time;
+    // 待機換格在步行首尾的靜止側保留四分之一秒間隔。
+    for (const [boundary, side] of walkEdges) {
+      const nearest = boundary + Math.round((time - boundary) / patrol.period) * patrol.period;
+      const distance = (time - nearest) * side;
+      if (distance >= 0 && distance < 0.25) adjusted = nearest + side * 0.25;
+    }
+    idleSamples.set(adjusted, time);
+    edge(adjusted, 1);
   }
   for (const { action, start, end } of events) {
     const priority = 3;
@@ -69,7 +73,7 @@ function makeTrack(defaults, { id, t, world, definition, t0 }) {
     if (priority === 1 && active) continue;
     const frame = active
       ? routines.get(active.action)(definition.routines[active.action], time - active.start + 1e-8)
-      : idle(defaults, time - t0 + 1e-8).frame;
+      : idle(defaults, (idleSamples.get(time) ?? time) - t0 + 1e-8).frame;
     if (frame !== previous) changes.push({ time, priority, frame });
     previous = frame;
   }

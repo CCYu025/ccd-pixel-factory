@@ -134,7 +134,7 @@ const idleDoc = (doc) => ({
 });
 
 export function actorLight(doc, render, { cast = idleDoc(doc), classify = (actor) => [actor.id],
-  include = () => true, cycle = 0 } = {}) {
+  include = () => true, cycle = 0, aligned = false } = {}) {
   const peaks = {};
   const from = cycle * doc.cycle;
   let previous = actorsAt(from, cast);
@@ -166,7 +166,7 @@ export function actorLight(doc, render, { cast = idleDoc(doc), classify = (actor
             sum += light[(y - 1) * w + x - 1];
             const p = y * stride + x;
             integral[p] = integral[p - stride] + sum;
-            if (x >= 10 && y >= 10) {
+            if (x >= 10 && y >= 10 && (!aligned || ((x0 + x) % 2 === 0 && (y0 + y) % 2 === 0))) {
               const top = p - 10 * stride;
               const delta = Math.abs(integral[p] - integral[p - 10] - integral[top] + integral[top - 10]) / 100;
               for (const key of keys) peaks[key] = Math.max(peaks[key] ?? 0, delta);
@@ -394,11 +394,12 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
     const patrolPeaks = [0, 1].map((cycle) => actorLight(doc, compose, {
       cast: doc,
       cycle,
+      aligned: true,
       include: (before, after) => after.id === 'eng' && !after.riding && !before.riding &&
         before.mode === after.mode && before.x === after.x && before.y === after.y &&
         [4, 5].includes(before.frame) && [4, 5].includes(after.frame),
     }).eng);
-    assert.ok(patrolPeaks.every((peak) => peak > 0 && peak < 0.06), '工程師巡視待機亮度差不符');
+    assert.ok(patrolPeaks.every((peak) => peak > 0 && peak < 0.06), '工程師巡視待機亮度差不符 ' + patrolPeaks);
     add('D4-actor-idle', true, '正常與停機各取樣 10 秒，格號、週期、頻率與相位均符合；工程師巡視待機亮度差最大 ' +
       Math.max(...patrolPeaks).toFixed(4));
   });

@@ -48,16 +48,30 @@ export function checkPatrolRoute(doc) {
   const durations = [];
   const waits = [];
   let waitingSince;
+  const waitingFrames = new Set();
+  const ridingFrames = new Set();
   const speed = [Infinity, 0];
   for (let i = 0; i <= period * hz + 16 * hz; i++) {
     const t = i / hz;
     const actor = engineer(doc, t);
+    if (actor.mode === 'elevator') {
+      assert.ok([4, 5].includes(actor.frame), '廂內及等候時須使用呼吸格');
+      (actor.riding ? ridingFrames : waitingFrames).add(actor.frame);
+    }
+    if (previous?.riding && !actor.riding) {
+      assert.equal(ridingFrames.size, 2, '電梯行程缺少呼吸換格');
+      ridingFrames.clear();
+    }
     if (actor.mode === 'elevator' && !actor.riding) {
       waitingSince ??= i;
     } else if (waitingSince !== undefined) {
       const seconds = (i - waitingSince) / hz;
       assert.ok(seconds <= maxCarWait + 1 / hz, '廂內等候 ' + seconds + ' 秒');
-      waits.push(seconds);
+      if (actor.riding) {
+        assert.equal(waitingFrames.size, 2, '廂內等候缺少呼吸換格');
+        waits.push(seconds);
+      }
+      waitingFrames.clear();
       waitingSince = undefined;
     }
     if (dwell(actor) && !dwell(previous ?? {})) {

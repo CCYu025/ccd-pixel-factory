@@ -19,22 +19,25 @@ export function patrolPlan(doc) {
     const timings = stops.map(({ floor, x }, index) => ({
       walk: Math.round(Math.abs(x - shaftX) / speed * fps) / fps,
       stay: patrolDwell(floor, dwell, dwellSeed),
+      // 在 B1 讓電梯抵達與出廂步行的亮度變化至少相隔一秒。
+      exitWait: floor === 'B1' ? 1 : 0,
       ride: travel * (index === stops.length - 1 ? stops.length - 1 : 1),
     }));
-    const occupied = timings.reduce((sum, { walk, stay, ride }) => sum + 2 * walk + stay + ride, 0);
+    const occupied = timings.reduce((sum, { walk, stay, ride, exitWait }) => sum + 2 * walk + stay + ride + exitWait, 0);
     const wait = (period - occupied) / stops.length;
     if (!(wait >= 0 && wait <= 3)) throw new Error('巡視時段無法在三秒內出發');
     let start = 0;
     const visits = stops.map(({ floor, x, y, bandEnd }, index) => {
       const next = stops[(index + 1) % stops.length];
-      const { walk, stay, ride } = timings[index];
+      const { walk, stay, ride, exitWait } = timings[index];
       if (!(walk > 0)) throw new Error('巡視路線缺少步行時段');
-      const arrive = start + walk;
+      const walkStart = start + exitWait;
+      const arrive = walkStart + walk;
       const leave = arrive + stay;
       const back = leave + walk;
       const rideStart = back + wait;
       const end = index === stops.length - 1 ? period : rideStart + ride;
-      const visit = { floor, x, y, bandEnd, next, start, arrive, leave, back, walk, rideStart, end };
+      const visit = { floor, x, y, bandEnd, next, start, walkStart, arrive, leave, back, walk, rideStart, end };
       start = end;
       return visit;
     });
@@ -49,7 +52,7 @@ export function patrolAt(t, doc, interrupt) {
   const phase = ((t % period) + period) % period;
   const visits = patrolPlan(doc);
   const visit = visits.find(({ end }) => phase < end);
-  const { floor, x, y, next, start, arrive, leave, back, walk, rideStart } = visit;
+  const { floor, x, y, next, walkStart, arrive, leave, back, walk, rideStart } = visit;
   const riding = phase >= rideStart;
   const progress = riding ? (phase - rideStart) / doc.actors.patrol.travel : 0;
   const leg = Math.floor(progress);
@@ -60,10 +63,10 @@ export function patrolAt(t, doc, interrupt) {
   const eased = (2 * u + u * u * (3 - 2 * u)) / 3;
   const carY = from + (to - from) * eased;
   const carFloor = visits.find((stop) => Math.round(carY) < stop.bandEnd)?.floor;
-  const outward = phase >= start && phase < arrive;
+  const outward = phase >= walkStart && phase < arrive;
   const returning = phase >= leave && phase < back;
   const walking = outward || returning;
-  const elapsed = phase - (outward ? start : leave);
+  const elapsed = phase - (outward ? walkStart : leave);
   const toward = x > shaftX;
   const facing = (returning ? !toward : toward) ? 'right' : 'left';
   const status = {
@@ -71,7 +74,7 @@ export function patrolAt(t, doc, interrupt) {
     x: walking ? (outward ? shaftX : x) + (outward ? x - shaftX : shaftX - x) * elapsed / walk :
       phase >= arrive && phase < leave ? x : shaftX,
     y: carY, facing,
-    mode: riding || phase >= back || phase < start ? 'elevator' : walking ? 'walk' : 'dwell',
+    mode: riding || phase >= back || phase < walkStart ? 'elevator' : walking ? 'walk' : 'dwell',
     riding,
     walkFrame: walking ? frames[Math.floor(elapsed * fps + 1e-8) % frames.length] : undefined,
   };
