@@ -45,7 +45,9 @@ export function patrolAt(t, doc, interrupt) {
   const u = progress - leg;
   const from = next.floor === visits[0].floor ? visits[visits.length - 1 - leg].y : y;
   const to = next.floor === visits[0].floor ? visits[visits.length - 2 - leg].y : next.y;
-  const carY = from + (to - from) * u * u * (3 - 2 * u);
+  // 保留緩入緩出，同時讓逐格取整後的廂底持續移動。
+  const eased = (2 * u + u * u * (3 - 2 * u)) / 3;
+  const carY = from + (to - from) * eased;
   const carFloor = visits.find((stop) => Math.round(carY) < stop.bandEnd)?.floor;
   const outward = phase >= start && phase < arrive;
   const returning = phase >= leave && phase < back;

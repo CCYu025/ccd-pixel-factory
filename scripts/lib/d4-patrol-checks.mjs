@@ -270,18 +270,23 @@ export function checkPatrolElevator(doc, render) {
   let departure;
   let lastStation;
   let lastStationBefore;
+  let previousBottom;
+  let still = 0;
   let maxStep = 0;
   const durations = [];
   for (let i = 0; i <= period * hz; i++) {
     const t = i / hz;
     const actor = engineer(doc, t);
     if (i === 0 || !actor.riding && last?.riding) lastStation = actor.y;
+    const frame = render(t);
+    const bottom = frame.info.carBottom;
     if (!actor.riding) {
-      assert.equal(render(t).info.carBottom, lastStation, '離廂後未停在原樓層');
+      assert.equal(bottom, lastStation, '離廂後未停在原樓層');
     } else {
-      if (!last.riding) departure = t;
-      const frame = render(t);
-      const bottom = frame.info.carBottom;
+      if (!last.riding) {
+        departure = t;
+        still = 0;
+      }
       assert.ok(Math.abs(actor.y - bottom) <= 1, '腳底與廂底不同步');
       assert.equal(frame.indices[(bottom - 1) * width + 56], 32, '合成畫面廂底位置錯誤');
       let visible = 0;
@@ -295,11 +300,19 @@ export function checkPatrolElevator(doc, render) {
       durations.push((t - departure) / sections);
     }
     if (actor.riding || last?.riding) {
+      const direction = lastStationBefore === stops.at(-1) ? -1 : 1;
+      const step = direction * (bottom - previousBottom);
+      assert.ok(step >= 0, '電梯行程內倒退，t=' + t);
+      if (actor.riding) {
+        still = step === 0 ? still + 1 : 0;
+        assert.ok(still <= 2, '電梯行程內停頓超過兩格，t=' + t);
+      }
       const delta = Math.abs(actor.y - last.y);
       maxStep = Math.max(maxStep, delta);
       assert.ok(delta <= 2, '電梯相鄰畫格位移 ' + delta);
     }
     if (!actor.riding) lastStationBefore = actor.y;
+    previousBottom = bottom;
     last = actor;
   }
   assert.equal(durations.length, 4);
