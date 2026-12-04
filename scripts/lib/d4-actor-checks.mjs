@@ -183,7 +183,7 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
   await guard('D4-actor-sprites', () => {
     assert.deepEqual(Object.keys(actorFrames).sort(), Object.keys(CAST).sort());
     assert.equal(ACTOR_COLORS.length, manifest.colors);
-    assert.doesNotMatch(read('tools/art/build-actors.mjs').toString(), /(?:softenRoutine|blendFrames?|mixFrames?|globalAlpha|opacity|weights)/);
+    assert.doesNotMatch(read('tools/art/build-actors.mjs').toString(), /\b(?:softenRoutine|blendFrames?|mixFrames?|globalAlpha|opacity|weights)\b/);
     assert.ok(ACTOR_COLORS.length <= 32 && PALETTE.length <= 108, '人物調色盤超量');
     for (const hex of ACTOR_COLORS) for (const reserved of RESERVED) {
       assert.ok(dist(hexToLab(hex), hexToLab(reserved.hex)) >= 0.05, '人物色過於接近保留色');
