@@ -7,6 +7,7 @@ const width = 960;
 const hz = 60;
 const period = 180;
 const floors = ['1F', 'B1', 'B2', 'B3'];
+const walkFrames = new Set([0, 1, 2, 3]);
 const dwellRange = [15, 25];
 const maxCarWait = 3;
 const points = [295, 330, 360, 415];
@@ -32,6 +33,7 @@ export function checkPatrolRoute(doc) {
     breaths = [];
   };
   let walkingSamples = 0;
+  let usedWalkFrames = new Set();
   const sequence = [];
   const durations = [];
   const waits = [];
@@ -76,6 +78,13 @@ export function checkPatrolRoute(doc) {
         assert.ok(duration >= dwellRange[0] - 1 / hz && duration <= dwellRange[1] + 1 / hz, '停留長度 ' + duration);
         durations.push(duration);
       }
+    }
+    if (walking(actor)) {
+      assert.ok(walkFrames.has(actor.frame), '步行使用非步行格 ' + actor.frame);
+      usedWalkFrames.add(actor.frame);
+    } else if (walking(previous ?? {})) {
+      assert.deepEqual(usedWalkFrames, walkFrames, '步行未使用全部四格');
+      usedWalkFrames = new Set();
     }
     if (walking(actor) && walking(previous ?? {}) && actor.floor === previous.floor) {
       const delta = (actor.position - previous.position) * hz;
