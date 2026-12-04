@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { actorFrames, drawActor } from '../../src/d4/actor-sprites.js';
 import { actorsAt } from '../../src/d4/actors.js';
 import { createCompositor } from '../../src/d4/compose.js';
-import { checkRoutineSchedule, crossCheckRoutineEvents, checkRoutinePurity, scanRoutines, routineSync } from './d4-routine-checks.mjs';
+import { checkRoutineSchedule, crossCheckRoutineEvents, checkRoutinePurity, checkRoutineFrequency, scanRoutines, routineSync } from './d4-routine-checks.mjs';
 import { createD4World } from '../../src/d4/state.js';
 import { ACTOR_COLORS, PALETTE, RESERVED, RGB } from '../../src/palette-d4.js';
 import { antennaRows, buildActors } from '../../tools/art/build-actors.mjs';
@@ -435,14 +435,14 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
   });
   await guard('D4-routine-event-match', () => {
     crossCheckRoutineEvents(doc);
-    add('D4-routine-event-match', true, '首輪每格人物動作與事件清單一致（30 fps）');
+    add('D4-routine-event-match', true, '第 1、2、3、50 輪逐格核對人物動作與事件清單（60 fps）');
   });
   await guard('D4-routine-pure', () => {
     checkRoutinePurity(doc);
     add('D4-routine-pure', true, '順序、倒序及亂序呼叫的人物動作一致');
   });
   await guard('D4-routine-frequency', () => {
-    const summary = scanRoutines(doc).frequency();
+    const summary = checkRoutineFrequency(doc);
     add('D4-routine-frequency', true, summary);
   });
   await guard('D4-routine-sync', () => {

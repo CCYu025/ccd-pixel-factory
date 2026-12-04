@@ -19,7 +19,8 @@ const specs = {
   scan: { id: 'robot', frames: [2, 3], duration: [1.6, 1.6], phases: [0.8, 0.8], gap: [10, 15] },
   antenna: { id: 'robot', frames: [6], duration: [0.5, 0.5] },
 };
-const rate = 30;
+const rate = 60;
+const sampledCycles = [0, 1, 2, 49];
 const end = 90;
 const tolerance = 1 / rate + 1e-8;
 const classify = ({ id, frame }) => Object.keys(specs).find((name) =>
@@ -27,12 +28,12 @@ const classify = ({ id, frame }) => Object.keys(specs).find((name) =>
 const stateAt = (doc, t) => doc.segments.find(({ from, to }) => t >= from && t < to)?.state;
 const inRange = (n, [min, max]) => n >= min - tolerance && n <= max + tolerance;
 
-export function scanRoutines(doc) {
+export function scanRoutines(doc, cycle = 0) {
   const instances = Object.fromEntries(Object.keys(specs).map((name) => [name, []]));
   const previous = new Map();
   const changes = {};
   for (let i = 0; i < doc.cycle * rate; i++) {
-    const t = i / rate;
+    const t = cycle * doc.cycle + i / rate;
     const cast = actorsAt(t, doc);
     for (const actor of cast) {
       const name = classify(actor);
@@ -41,11 +42,11 @@ export function scanRoutines(doc) {
       let visit;
       if (name) {
         if (prior?.name !== name) {
-          visit = { t, end: t, frames: [], state: stateAt(doc, t) };
+          visit = { t, end: t, frames: [], state: stateAt(doc, i / rate) };
           instances[name].push(visit);
         } else visit = prior.visit;
         if (!visit.frames.length || prior?.frame !== actor.frame) visit.frames.push({ t, frame: actor.frame });
-        visit.end = (i + 1) / rate;
+        visit.end = cycle * doc.cycle + (i + 1) / rate;
       }
       previous.set(actor.id, { name, frame: actor.frame, visit });
     }
@@ -58,7 +59,9 @@ export function scanRoutines(doc) {
         assert.ok(frames.every((frame, i) => i < 4 || frame - frames[i - 4] >= rate), id + ' 一秒內換格超過四次');
       }
       for (const name of ['tablet', 'type']) {
-        const gaps = instances[name].flatMap(({ frames }) => frames.slice(1).map(({ t }, i) => t - frames[i].t));
+        const gaps = instances[name].flatMap(({ t: start, frames }) => frames.slice(1)
+          .map(({ t }, i) => t - frames[i].t)
+          .slice(Number(cycle > 0 && start === cycle * doc.cycle)));
         const peak = gaps.length ? 1 / Math.min(...gaps) : 0;
         assert.ok(peak <= 2 + 1e-8, name + ' 換格頻率超過 2 Hz');
         peaks[name] = peak.toFixed(2);
@@ -71,6 +74,11 @@ export function scanRoutines(doc) {
       return Object.entries(peaks).map(([name, peak]) => name + ' ' + peak + ' Hz').join('、');
     },
   };
+}
+
+export function checkRoutineFrequency(doc) {
+  return sampledCycles.map((cycle) => '第 ' + (cycle + 1) + ' 輪 ' +
+    scanRoutines(doc, cycle).frequency()).join('；');
 }
 
 const pixel = (frame, x, y) => frame.indices[y * 960 + x];
@@ -90,12 +98,13 @@ export function routineSync(doc, render) {
   };
   function visible(visit, action) {
     const i = Math.round(visit.t * rate);
+    const rendered = at(i);
     const { id, frames } = specs[action];
     const actor = actorsAt(visit.t, doc).find((candidate) => candidate.id === id);
     assert.ok(frames.includes(actor.frame), action);
     let count = 0;
     drawActor((x, y, color) => {
-      assert.equal(pixel(at(i), x, y), color, action + ' 人物格未完整合成');
+      assert.equal(pixel(rendered, x, y), color, action + ' 人物格未完整合成');
       count++;
     }, actor, actorFrames[id][actor.floor][actor.frame]);
     assert.ok(count, action + ' 人物格透明');
@@ -143,6 +152,18 @@ export function routineSync(doc, render) {
     }
     assert.ok(last < visit.t && visit.t - last <= 0.1, '天線未對準光點終格 ' + visit.t);
     assert.ok(!sample(last + step), '光點仍在終點時天線已亮 ' + visit.t);
+  }
+  for (const cycle of sampledCycles.slice(1)) {
+    const from = cycle * doc.cycle;
+    const to = from + doc.cycle;
+    for (const event of routineEvents(doc, to).filter(({ start, end }) => end > from && start < to)) {
+      const startFrame = Math.ceil(Math.max(from, event.start) * rate - 1e-8);
+      const endFrame = Math.ceil(Math.min(to, event.end) * rate - 1e-8) - 1;
+      for (const frame of new Set([startFrame, endFrame])) {
+        visible({ t: frame / rate }, event.action);
+        frameCache.delete(frame);
+      }
+    }
   }
   return '新照片 ' + instances.lookUp.length + ' 次、黃框 ' + instances.click.length + ' 次、光點 ' + instances.antenna.length + ' 次';
 }
@@ -274,14 +295,19 @@ export function checkRoutineSchedule(doc, events = routineEvents(doc, 50 * doc.c
   return { peak, ranges };
 }
 
-export function crossCheckRoutineEvents(doc, events = routineEvents(doc, doc.cycle)) {
-  const byActor = Object.keys(doc.actors.definitions).map((id) => [id, events.filter((event) => event.id === id)]);
-  for (let i = 0; i < doc.cycle * rate; i++) {
-    const t = i / rate;
-    const cast = actorsAt(t, doc);
-    for (const [id, visits] of byActor) {
-      const action = visits.find(({ start, end }) => t >= start && t < end)?.action;
-      assert.equal(classify(cast.find((actor) => actor.id === id)), action, '首輪事件與人物格不符 ' + id + ' ' + t);
+export function crossCheckRoutineEvents(doc, events = routineEvents(doc, (sampledCycles.at(-1) + 1) * doc.cycle)) {
+  for (const cycle of sampledCycles) {
+    const from = cycle * doc.cycle;
+    const to = from + doc.cycle;
+    const byActor = Object.keys(doc.actors.definitions).map((id) => [id,
+      events.filter((event) => event.id === id && event.start < to && event.end > from)]);
+    for (let i = 0; i < doc.cycle * rate; i++) {
+      const t = from + i / rate;
+      const cast = actorsAt(t, doc);
+      for (const [id, visits] of byActor) {
+        const action = visits.find(({ start, end }) => t >= start && t < end)?.action;
+        assert.equal(classify(cast.find((actor) => actor.id === id)), action, '事件與人物格不符 ' + id + ' ' + t);
+      }
     }
   }
   const { instances, frequency } = scanRoutines(doc);
