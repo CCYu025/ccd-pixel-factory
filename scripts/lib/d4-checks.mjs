@@ -287,16 +287,34 @@ export async function runD4(ctx) {
       return [0, 3600, 86400].map((offset) => {
         const o = {
           offset, minDigit, run: { n: 0, min: 1e9, max: -1 }, slow: { n: 0, min: 1e9, max: -1 },
-          stop: { n: 0, blank: 0, off: 0 }, bad: [], mismatch: 0,
+          stop: { n: 0, blank: 0, off: 0, changedAt: null }, bad: [], mismatch: 0,
         };
         const duration = offset === 0 ? 180 : __pf.doc.cycle;
-        for (let local = 0; local < duration; local += 0.25) {
-          const t = offset + local;
-          // 速度表在所有人物之後不透明繪製。長時間取樣可略過其下方的人物層。
-          __pf.renderAt(t, { omitActors: offset !== 0 });
-          const F = __pf.world.at(t); const r = __dv.decode();
+        const samples = [];
+        for (let i = 0; i < duration * 4; i++) {
+          const t = offset + i / 4;
+          if (!__pf.world.timeline.isStop(t)) samples.push(t);
+        }
+        for (let i = 0; i < duration * 60; i++) {
+          const t = offset + i / 60;
+          if (__pf.world.timeline.isStop(t)) samples.push(t);
+        }
+        let stoppedPanel;
+        for (const t of samples) {
+          const F = __pf.world.at(t);
+          if (F.state === 'stop') {
+            const panel = __dv.panelIndices(__pf.comp.render(t).indices);
+            stoppedPanel ??= panel;
+            if (panel.some((color, i) => color !== stoppedPanel[i])) o.stop.changedAt ??= t;
+            const r = __dv.decode(panel, true);
+            o.stop.n++;
+            if (r.s === '' && !panel.includes(__dv.pal.ROLE.segOn)) o.stop.blank++;
+            if (r.on === 0 && r.off === 21) o.stop.off++;
+            continue;
+          }
+          __pf.renderAt(t);
+          const r = __dv.decode();
           if (r.bad) o.bad.push('t=' + t + ' 有 ' + r.bad + ' 個線段探測點既不是亮也不是暗');
-          if (F.state === 'stop') { o.stop.n++; if (r.s === '') o.stop.blank++; if (r.on === 0 && r.off === 21) o.stop.off++; continue; }
           const v = Number(r.s); const k = F.state; o[k].n++; o[k].min = Math.min(o[k].min, v); o[k].max = Math.max(o[k].max, v);
           if (r.s !== F.speedText) o.mismatch++;
         }
@@ -313,10 +331,11 @@ export async function runD4(ctx) {
       if (!(r.run.min >= NV('speed.floatMin') && r.run.max <= NV('speed.floatMax'))) probs.push(`${label} run 解碼 ${r.run.min}–${r.run.max} 超出 ${NV('speed.floatMin')}–${NV('speed.floatMax')}`);
       if (!(r.slow.min >= NV('speed.lowMin') && r.slow.max <= NV('speed.lowMax'))) probs.push(`${label} slow 解碼 ${r.slow.min}–${r.slow.max} 超出 ${NV('speed.lowMin')}–${NV('speed.lowMax')}`);
       if (r.run.max - r.run.min < 5 || r.slow.max - r.slow.min < 5) probs.push(`${label} 速度沒有浮動（檢查失效）`);
+      if (r.stop.changedAt !== null) probs.push(label + ' 停機時速度表區域改變，t=' + r.stop.changedAt);
       if (r.stop.blank !== r.stop.n || r.stop.off !== r.stop.n) probs.push(`${label} stop 時速度表沒有全部熄滅（解碼為空 ${r.stop.blank}／${r.stop.n}、21 個線段全暗 ${r.stop.off}／${r.stop.n}）`);
       bands.push(`${label}，run ${r.run.min}–${r.run.max}（${r.run.n} 格）、slow ${r.slow.min}–${r.slow.max}（${r.slow.n} 格）、stop 熄滅（${r.stop.n} 格）`);
     }
-    add('D4-seg speed-decode', probs.length === 0, probs.length ? probs.join('；') : `每 0.25 秒逐格解碼（每位 ${scans[0].minDigit}，線段亮＝segOn、暗＝segOff），畫面與資料逐格一致；${bands.join('；')}`);
+    add('D4-seg speed-decode', probs.length === 0, probs.length ? probs.join('；') : `運轉與降速每 0.25 秒解碼，停機以 60 fps 掃描（每位 ${scans[0].minDigit}，線段亮＝segOn、暗＝segOff），畫面與資料逐格一致；${bands.join('；')}`);
   }));
 
   // ---------- 狀態對應畫面：stop ----------
