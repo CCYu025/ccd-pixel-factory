@@ -734,6 +734,7 @@ export async function runD4(ctx) {
     if (error) { add('D4-ambient', false, error.message, ms); return; }
     for (const [id, check] of [
       ['D4-motion-light', result.flash],
+      ['D4-patrol-flicker', result.patrolFlicker],
       ['D4-rain', result.rain],
       ['D4-window-step', result.windows],
     ]) add(id, check.pass, check.detail, ms);

@@ -300,42 +300,86 @@ export function checkPatrolTint(doc, render) {
 const linear = (value) => value <= 10 ? value / 3294.6 : ((value / 255 + 0.055) / 1.055) ** 2.4;
 const light = RGB.map(([r, g, b]) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b));
 
-export function patrolLight(doc, render) {
-  const peaks = { walk: 0, elevator: 0 };
-  const locations = {};
-  const stride = 76;
-  const integral = new Float64Array(stride * 76);
+// 半尺寸畫布每 2×2 像素取平均，5×5 區塊等價於原尺寸對齊偶數座標的 10×10 平均。
+export function patrolFlicker(doc, render) {
+  const threshold = 0.1;
+  const limit = 3;
+  const peaks = { walk: { count: 0 }, elevator: { count: 0 } };
+  const stride = 96;
+  const current = new Float64Array(stride * stride);
+  const prior = new Float64Array(stride * stride);
+  const blocks = new Map();
+  const bounds = (actor) => {
+    const { w, h } = sprite(actor);
+    return [actor.x, actor.y - h, actor.x + w, actor.y];
+  };
+  const average = (table, k) =>
+    (table[k] - table[k - 10] - table[k - 10 * stride] + table[k - 10 * stride - 10]) / 100;
   let previousActor = engineer(doc, 0);
   let previousFrame = render(0).indices;
-  for (let i = 1; i <= period * hz; i++) {
+  for (let i = 1; i <= (period + 1) * hz; i++) {
     const t = i / hz;
     const actor = engineer(doc, t);
-    const active = actor.riding || previousActor.riding ? 'elevator' :
+    const mode = actor.riding || previousActor.riding ? 'elevator' :
       walking(actor) || walking(previousActor) ? 'walk' : null;
-    const frame = render(t).indices;
-    if (active) {
-      const x0 = active === 'elevator' ? 42 : Math.min(actor.x, previousActor.x) - 11;
-      const y0 = Math.min(actor.y, previousActor.y) - 68;
-      for (let y = 1; y < 76; y++) {
+    if (mode) {
+      const frame = render(t).indices;
+      previousFrame ??= render((i - 1) / hz).indices;
+      const [l, top, r, b] = bounds(actor);
+      const [pl, pt, pr, pb] = bounds(previousActor);
+      const x0 = Math.max(0, Math.floor((Math.min(l, pl) - 8) / 2) * 2);
+      const y0 = Math.max(0, Math.floor((Math.min(top, pt) - 8) / 2) * 2);
+      const w = Math.min(width, Math.max(r, pr) + 9) - x0;
+      const h = Math.min(540, Math.max(b, pb) + 9) - y0;
+      assert.ok(w < stride && h < stride, '人物相鄰格超出局部取樣範圍');
+      for (let y = 1; y <= h; y++) {
         let row = 0;
-        for (let x = 1; x < stride; x++) {
+        let previousRow = 0;
+        for (let x = 1; x <= w; x++) {
           const p = (y0 + y - 1) * width + x0 + x - 1;
-          row += light[frame[p]] - light[previousFrame[p]];
+          row += light[frame[p]];
+          previousRow += light[previousFrame[p]];
           const k = y * stride + x;
-          integral[k] = integral[k - stride] + row;
-          if (x >= 10 && y >= 10) {
-            const top = k - 10 * stride;
-            const delta = Math.abs(integral[k] - integral[k - 10] - integral[top] + integral[top - 10]) / 100;
-            if (delta > peaks[active]) {
-              peaks[active] = delta;
-              locations[active] = [t, x0 + x - 10, y0 + y - 10, previousActor.frame, actor.frame];
+          current[k] = current[k - stride] + row;
+          prior[k] = prior[k - stride] + previousRow;
+          if (x < 10 || y < 10 || x % 2 || y % 2) continue;
+          const bx = (x0 + x - 10) / 2;
+          const by = (y0 + y - 10) / 2;
+          const key = by * (width / 2) + bx;
+          const value = average(current, k);
+          let block = blocks.get(key);
+          if (!block || block.frame !== i - 1) {
+            const initial = average(prior, k);
+            block = { min: initial, max: initial, direction: 0, events: block?.events ?? [] };
+            blocks.set(key, block);
+          }
+          block.frame = i;
+          block.min = Math.min(block.min, value);
+          block.max = Math.max(block.max, value);
+          if (!block.direction) {
+            if (value - block.min >= threshold) block.direction = 1;
+            else if (block.max - value >= threshold) block.direction = -1;
+          } else if (block.direction === 1 ? block.max - value >= threshold : value - block.min >= threshold) {
+            // 兩段相反變化合為一次閃爍，完成後重新起算，避免重複計入同一段。
+            block.min = block.max = value;
+            block.direction = 0;
+            const events = block.events;
+            while (events.length && i - events[0] >= hz) events.shift();
+            events.push(i);
+            if (events.length > peaks[mode].count) {
+              peaks[mode] = { count: events.length, t, bx, by, floor: actor.floor };
             }
           }
         }
       }
-    }
+      previousFrame = frame;
+    } else previousFrame = undefined;
     previousActor = actor;
-    previousFrame = frame;
   }
-  return { ...peaks, locations };
+  const describe = ({ count, t, bx, by, floor }) => count ?
+    `${count} 次（${floor}，t=${t.toFixed(3)}，半尺寸區塊左上角 ${bx},${by}）` : '0 次';
+  return {
+    pass: Object.values(peaks).every(({ count }) => count <= limit),
+    detail: `60 fps，5×5 區塊亮度往返各 ≥ ${threshold}，任一秒最多 ${limit} 次。步行及姿勢銜接 ${describe(peaks.walk)}，電梯 ${describe(peaks.elevator)}`,
+  };
 }

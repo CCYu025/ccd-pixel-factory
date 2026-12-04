@@ -1861,6 +1861,7 @@ const EXPECTED_CHECK_IDS = [
   'D4-actor-interface',
   'D4-actor-brightest',
   'D4-motion-light',
+  'D4-patrol-flicker',
   'D4-palette',
   'D4-paths data-lines',
   'D4-perf render-time',

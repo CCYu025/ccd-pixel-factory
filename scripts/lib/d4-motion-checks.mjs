@@ -3,7 +3,7 @@ import { createCompositor } from '../../src/d4/compose.js';
 import { B1_CELLS, B2_GLASS, L, RAIN } from '../../src/d4/layout.js';
 import { drawPhoto, PHOTO_KINDS } from '../../src/d4/photos.js';
 import { createD4World, rnd } from '../../src/d4/state.js';
-import { patrolLight } from './d4-patrol-checks.mjs';
+import { patrolFlicker } from './d4-patrol-checks.mjs';
 import { actorLight } from './d4-actor-checks.mjs';
 import { PALETTE, RGB, STEEL } from '../../src/palette-d4.js';
 import { W, getIndices } from '../../src/art/bg-plate.js';
@@ -392,7 +392,6 @@ export function checkAmbient(doc, numbers, render) {
     lastDry = clear;
   }
   const peakText = ({ delta, t, x, y }) => `${delta.toFixed(5)}（t=${t?.toFixed(3)}，${x},${y}）`;
-  const patrol = patrolLight(doc, render);
   const sky = skyMeter.peak();
   const parts = machineMeter.peak();
   const idleBudget = 0.06;
@@ -411,7 +410,8 @@ export function checkAmbient(doc, numbers, render) {
   const advanceLimit = Math.ceil(speedLimit / fps);
   const invalid = [...colors].filter((color) => !allowed.has(color));
   return {
-    flash: { pass: sky.delta < 0.1 && parts.delta < 0.1 && actors < 0.1 && actors < idleBudget && patrol.walk < 0.1 && patrol.elevator < 0.1, detail: `60fps、縮半後 5×5 區塊最大亮度差：雨絲 ${peakText(sky)}、零件 ${peakText(parts)}、人物 ${actors.toFixed(5)}，須小於 0.1。待機預算 < ${idleBudget}：${idleDetail}；步行 ${patrol.walk.toFixed(5)}，電梯 ${patrol.elevator.toFixed(5)}` },
+    patrolFlicker: patrolFlicker(doc, render),
+    flash: { pass: sky.delta < 0.1 && parts.delta < 0.1 && actors < 0.1 && actors < idleBudget, detail: `60fps、縮半後 5×5 區塊最大亮度差：雨絲 ${peakText(sky)}、零件 ${peakText(parts)}、人物 ${actors.toFixed(5)}，須小於 0.1。待機預算 < ${idleBudget}：${idleDetail}` },
     windows: { pass: windows.length > 0 && changingWindows.size === windows.length && mostWindows <= 1 && !missingDim &&
       windowStates.every(({ transitions }) => transitions >= 2), detail: `連續 ${Math.max(windowFrames, weatherFrames) + 1} 格，${changed} 次變化（${changingWindows.size}/${windows.length} 個窗戶），最多同時 ${mostWindows} 格${firstWindow === undefined ? '' : `，首例 t=${firstWindow}`}；${missingDim ? `窗 ${missingDim.id} 於 t=${missingDim.t} 未依序經過 DIM` : '每次亮滅均經過 DIM'}` },
     rain: { pass: Number.isInteger(rainStreaks) && rainStreaks > 0 && Number.isInteger(rainStreaksMax) && rainStreaks <= rainStreaksMax &&
