@@ -1,4 +1,5 @@
 import { activeRoutine, isOptional, routineEvents } from './routines.js';
+import { patrolAt } from './patrol.js';
 import { actorFrames } from './actor-sprites.js';
 
 function idle({ pose, frames, phase, period }, elapsed) {
@@ -38,7 +39,7 @@ function makeTrack(defaults, { id, t, world, definition, t0 }) {
   const step = defaults.period / 2;
   const phase = defaults.phase * defaults.period;
   for (let n = Math.ceil((lo - t0 + phase) / step); t0 + n * step - phase <= hi; n++) {
-    edge(t0 + n * step - phase, 1);
+    if (id !== 'eng' || !world.actors.patrol) edge(t0 + n * step - phase, 1);
   }
   for (const { action, start, end } of events) {
     const priority = 3;
@@ -59,7 +60,7 @@ function makeTrack(defaults, { id, t, world, definition, t0 }) {
     if (priority === 1 && active) continue;
     const frame = active
       ? routines.get(active.action)(definition.routines[active.action], time - active.start + 1e-8)
-      : idle(defaults, time - t0 + 1e-8).frame;
+      : id === 'eng' && world.actors.patrol ? defaults.frames[0] : idle(defaults, time - t0 + 1e-8).frame;
     if (frame !== previous) changes.push({ time, priority, frame });
     previous = frame;
   }
@@ -178,6 +179,18 @@ export function actorsAt(t, world) {
   return Object.entries(definitions).map(([id, definition]) => {
     const { floor, x, y, facing, idle: defaults } = definition;
     const entry = active.get(id) ?? { action: 'idle', t0: 0, params: {} };
+    if (id === 'eng' && entry.action === 'routine' && world.actors.patrol) {
+      const patrol = patrolAt(t, world);
+      const { mode, riding, floor, facing } = patrol;
+      const position = Math.round(patrol.x);
+      const frame = mode === 'walk' ? patrol.walkFrame : mode === 'dwell'
+        ? actions.get('routine')({ ...defaults, ...entry.params, phase: phaseOf(id) },
+          Math.max(0, t - entry.t0), { id, t, t0: entry.t0, world, definition, entry }).frame
+        : defaults.frames[0];
+      const width = actorFrames[definition.atlas][floor][frame].w;
+      return { id, floor, facing, frame, mode, riding, position: patrol.x, pose: defaults.pose,
+        x: position - Math.floor(width / 2), y: Math.round(patrol.y) };
+    }
     return { id, floor, x, y, facing, ...actions.get(entry.action)(
       { ...defaults, ...entry.params, phase: phaseOf(id) }, Math.max(0, t - entry.t0),
       { id, t, t0: entry.t0, world, definition, entry }) };

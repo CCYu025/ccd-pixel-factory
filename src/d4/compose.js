@@ -7,6 +7,7 @@ import { W, H, getIndices } from '../art/bg-plate.js';
 import { DIM, OFF, applyLighting, getMask, ZONES } from '../art/bg-light.js';
 import { rings, smallRings, stackedRings, racks, TRANSPARENT } from '../art/sprites.js';
 import { createDeliveryTiming, pathLen } from './delivery.js';
+import { patrolAt } from './patrol.js';
 import { actorsAt } from './actors.js';
 import { actorFrames, drawActor } from './actor-sprites.js';
 import { SEG } from '../pixel.js';
@@ -312,16 +313,19 @@ export function createCompositor({ doc, world }) {
       });
     }
 
-    // 7 電梯廂（空廂停在 1F）
+    // 7 透明電梯廂
     {
-      const c = CAR;
+      const patrol = patrolAt(t, doc);
+      const bottom = Math.round(patrol?.carY ?? CAR.y1);
+      const c = { ...CAR, y0: bottom - (CAR.y1 - CAR.y0), y1: bottom };
+      info.carBottom = bottom;
       fill(c.x0, c.y0, c.x1 - c.x0, 2, 32); fill(c.x0, c.y1 - 2, c.x1 - c.x0, 2, 32); fill(c.x0, c.y0, 2, c.y1 - c.y0, 32); fill(c.x1 - 2, c.y0, 2, c.y1 - c.y0, 32);
       fill(c.x0 + 2, c.y0 + 2, c.x1 - c.x0 - 4, 1, 36); fill(c.x0 + 10, c.y0 + 3, c.x1 - c.x0 - 20, 1, 53);
       fill(c.x0 + 2, c.y1 - 3, c.x1 - c.x0 - 4, 1, 36);
     }
 
     // 人物在設備前景，速度表在人物前景。
-    if (!omitActors) for (const actor of actorsAt(t, doc)) {
+    if (!omitActors) for (const actor of actorsAt(t, doc).sort((a, b) => Number(a.id === 'eng') - Number(b.id === 'eng'))) {
       const frame = actorFrames[doc.actors.definitions[actor.id].atlas][actor.floor][actor.frame];
       drawActor(set, actor, frame);
     }
