@@ -292,7 +292,9 @@ export async function runD4(ctx) {
         const duration = offset === 0 ? 180 : __pf.doc.cycle;
         for (let local = 0; local < duration; local += 0.25) {
           const t = offset + local;
-          __pf.renderAt(t); const d = __dv.grab(); const F = __pf.world.at(t); const r = __dv.decode(d);
+          // 速度表在所有人物之後不透明繪製。長時間取樣可略過其下方的人物層。
+          __pf.renderAt(t, { omitActors: offset !== 0 });
+          const F = __pf.world.at(t); const r = __dv.decode();
           if (r.bad) o.bad.push('t=' + t + ' 有 ' + r.bad + ' 個線段探測點既不是亮也不是暗');
           if (F.state === 'stop') { o.stop.n++; if (r.s === '') o.stop.blank++; if (r.on === 0 && r.off === 21) o.stop.off++; continue; }
           const v = Number(r.s); const k = F.state; o[k].n++; o[k].min = Math.min(o[k].min, v); o[k].max = Math.max(o[k].max, v);
