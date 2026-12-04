@@ -6,7 +6,7 @@ function idle({ pose, frames, phase, period }, elapsed) {
   return { pose, frame: frames[Math.floor(cycle * 2) % 2] };
 }
 
-const tablet = ({ frames, hold }, t) => frames[Math.floor(t / hold) % 2];
+const tablet = ({ frames }) => frames[0];
 const pick = ({ frames, hold }, t) => frames[Number(t >= hold)];
 const type = ({ frames, hold }, t) => frames[Math.floor(t / hold) % 2];
 const lookUp = ({ frames }) => frames[0];
@@ -41,7 +41,7 @@ function validateRoutines(config, frames, id) {
     value.every(positive) && value[0] <= value[1];
   for (const action of expectedRoutines[id]) {
     const spec = config[action];
-    const twoFrames = ['tablet', 'pick', 'type', 'scan'].includes(action);
+    const twoFrames = ['pick', 'type', 'scan'].includes(action);
     const periodic = !['drag', 'click', 'antenna'].includes(action);
     if (!spec || !Array.isArray(spec.frames) || spec.frames.length !== (twoFrames ? 2 : 1) ||
       spec.frames.some((frame) => !Number.isInteger(frame) || frame < 0 || frame >= frames.length) ||

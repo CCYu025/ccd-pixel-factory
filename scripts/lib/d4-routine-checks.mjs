@@ -7,7 +7,7 @@ import { actorFrames, drawActor } from '../../src/d4/actor-sprites.js';
 import { B1_CELLS, B2_GLASS, PATH_B } from '../../src/d4/layout.js';
 
 const specs = {
-  tablet: { id: 'eng', frames: [6, 7], duration: [3, 4], gap: [8, 14] },
+  tablet: { id: 'eng', frames: [6], duration: [3, 4], gap: [8, 14] },
   pick: { id: 'op', frames: [6, 7], duration: [2.8, 2.8], phases: [0.8, 2], gap: [10, 16] },
   type: { id: 'insp', frames: [2, 3], duration: [2, 3], gap: [6, 10] },
   lookUp: { id: 'insp', frames: [4], duration: [1.2, 1.2] },
@@ -58,7 +58,7 @@ export function scanRoutines(doc, cycle = 0) {
       for (const [id, frames] of Object.entries(changes)) {
         assert.ok(frames.every((frame, i) => i < 4 || frame - frames[i - 4] >= rate), id + ' 一秒內換格超過四次');
       }
-      for (const name of ['tablet', 'type']) {
+      for (const name of ['type']) {
         const gaps = instances[name].flatMap(({ t: start, frames }) => frames.slice(1)
           .map(({ t }, i) => t - frames[i].t)
           .slice(Number(cycle > 0 && start === cycle * doc.cycle)));

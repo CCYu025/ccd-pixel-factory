@@ -153,7 +153,7 @@ function scheduleBlock(doc, schedule, block, from, to, stop, firstAttempt, attem
         const { id, action, start, end } = item;
         const spec = actors[id].routines[action];
         if (start < from || !Array.isArray(spec.duration)) continue;
-        const hold = tick(spec.hold);
+        const hold = tick(spec.hold ?? 0.5);
         const first = Math.ceil(tick(spec.duration[0]) / hold);
         const last = Math.floor(tick(spec.duration[1]) / hold);
         const sample = routineSample(id + '/' + action + '/duration', block * 100 + sequence);

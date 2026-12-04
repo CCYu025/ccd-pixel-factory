@@ -3,7 +3,7 @@
   "meta": { "tier": "mock", "source": "demo", "demo": true },
   "actors": {
     "definitions": {
-      "eng": { "atlas": "eng", "floor": "1F", "x": 258, "y": 229, "facing": "right", "idle": { "pose": "stand", "frames": [4, 5], "period": 2.1 }, "routines": {"tablet":{"frames":[6,7],"interval":[8,14],"duration":[3,4],"hold":0.5}} },
+      "eng": { "atlas": "eng", "floor": "1F", "x": 258, "y": 229, "facing": "right", "idle": { "pose": "stand", "frames": [4, 5], "period": 2.1 }, "routines": {"tablet":{"frames":[6],"interval":[8,14],"duration":[3,4]}} },
       "op": { "atlas": "op", "floor": "1F", "x": 712, "y": 229, "facing": "left", "idle": { "pose": "stand", "frames": [4, 5], "period": 2.2 }, "routines": {"pick":{"frames":[6,7],"interval":[10,16],"duration":2.8,"hold":0.8}} },
       "insp": { "atlas": "insp", "floor": "B1", "x": 268, "y": 336, "facing": "right", "idle": { "pose": "sit", "frames": [0, 1], "period": 2.0 }, "routines": {"type":{"frames":[2,3],"interval":[6,10],"duration":[2,3],"hold":0.65},"lookUp":{"frames":[4],"interval":[5,8],"duration":1.2},"turn":{"frames":[5],"interval":[6,9],"duration":1}} },
       "lab": { "atlas": "lab", "floor": "B2", "x": 410, "y": 418, "facing": "right", "idle": { "pose": "sit", "frames": [0, 1], "period": 2.3 }, "routines": {"drag":{"frames":[3],"duration":0.6},"click":{"frames":[2],"duration":0.3},"lean":{"frames":[4],"interval":[12,18],"duration":1.5}} },
