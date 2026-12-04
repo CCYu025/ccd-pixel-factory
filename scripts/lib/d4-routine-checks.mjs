@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { routineAt, routineEvents } from '../../src/d4/routines.js';
+import { createTimeline } from '../../src/d4/state.js';
+import { createDeliveryTiming } from '../../src/d4/delivery.js';
 import { actorsAt } from '../../src/d4/actors.js';
 import { actorFrames, drawActor } from '../../src/d4/actor-sprites.js';
 import { B1_CELLS, B2_GLASS, PATH_B } from '../../src/d4/layout.js';
@@ -24,17 +27,13 @@ const classify = ({ id, frame }) => Object.keys(specs).find((name) =>
 const stateAt = (doc, t) => doc.segments.find(({ from, to }) => t >= from && t < to)?.state;
 const inRange = (n, [min, max]) => n >= min - tolerance && n <= max + tolerance;
 
-export function scanRoutines(doc, cycle = 0) {
-  const origin = cycle * doc.cycle;
+export function scanRoutines(doc) {
   const instances = Object.fromEntries(Object.keys(specs).map((name) => [name, []]));
-  let previous = new Map();
-  const simultaneous = [];
+  const previous = new Map();
   const changes = {};
-  for (let i = 0; i < end * rate; i++) {
+  for (let i = 0; i < doc.cycle * rate; i++) {
     const t = i / rate;
-    const cast = actorsAt(origin + t, doc);
-    const busy = cast.filter(classify);
-    if (busy.length > 2) simultaneous.push(t);
+    const cast = actorsAt(t, doc);
     for (const actor of cast) {
       const name = classify(actor);
       const prior = previous.get(actor.id);
@@ -53,52 +52,6 @@ export function scanRoutines(doc, cycle = 0) {
   }
   return {
     classify, instances,
-    schedule() {
-      assert.equal(simultaneous.length, 0, '同時超過兩人動作，首格 ' + simultaneous[0]);
-      for (const [name, visits] of Object.entries(instances)) {
-        const spec = specs[name];
-        assert.ok(visits.length, name + ' 沒有出現');
-        for (const [index, visit] of visits.entries()) {
-          if (name === 'pick') assert.ok(!doc.segments.some(({ from, to, state }) =>
-            state === 'stop' && visit.t < to && visit.end > from), '停機時撿零件');
-          if (name === 'turn') assert.ok(doc.segments.some(({ from, to, state }) =>
-            state === 'stop' && visit.t >= from && visit.end <= to), '運轉時轉頭');
-          assert.ok(inRange(visit.end - visit.t, spec.duration), name + ' 持續時間不符 ' + visit.t);
-          if (spec.phases) {
-            assert.deepEqual(visit.frames.map(({ frame }) => frame), spec.frames, name);
-            visit.frames.forEach(({ t }, phase) => assert.ok(inRange(
-              (visit.frames[phase + 1]?.t ?? visit.end) - t, [spec.phases[phase], spec.phases[phase]]), name + ' 分段時間不符'));
-          }
-          if (name === 'tablet' || name === 'type') assert.ok(visit.frames.every(({ t }, j) =>
-            j === 0 || t - visit.frames[j - 1].t >= 0.5 - tolerance), name + ' 交替過快');
-          const prior = visits[index - 1];
-          const reset = prior && ['pick', 'turn'].includes(name) && doc.segments.some(({ from, state }) =>
-            from > prior.t && from <= visit.t && state === 'stop');
-          if (prior && spec.gap && !reset) assert.ok(inRange(visit.t - prior.t, spec.gap), name + ' 間隔不符 ' + (origin + visit.t));
-        }
-      }
-      for (const [name, spanList] of Object.entries({
-        tablet: [[0, end]], type: [[0, end]], lean: [[0, end]],
-        scan: [[0, end]], blink: [[0, end]],
-        pick: [[0, 60], [72, end]], turn: [[60, 72]],
-      })) for (const [from, to] of spanList) {
-        const times = instances[name].filter(({ t }) => t >= from && t < to).map(({ t }) => t);
-        const [minimum, maximum] = specs[name].gap;
-        assert.ok(times.length >= Math.floor((to - from) / maximum) &&
-          times.length <= Math.ceil((to - from) / minimum), name + ' 動作次數不符');
-        assert.ok(times.length > 0 && inRange(times[0] - from, specs[name].gap) &&
-          to - times.at(-1) <= maximum + tolerance, name + ' 首尾間隔不符');
-      }
-      const { period, boxAt, dotEvery, dotOffset } = doc.annotate;
-      const count = (first, step) => Math.ceil((origin + end - first) / step) - Math.ceil((origin - first) / step);
-      assert.equal(instances.click.length, count(boxAt, period), '黃框與點擊次數不符');
-      assert.equal(instances.drag.length, instances.click.length, '拖曳與點擊次數不符');
-      assert.equal(instances.antenna.length, count(dotOffset, dotEvery), '光點與天線亮次數不符');
-      const runTime = doc.segments.filter(({ state }) => state === 'run').reduce((sum, { from, to }) => sum + to - from, 0);
-      const looks = instances.lookUp.filter(({ state }) => state === 'run').length;
-      assert.ok(looks >= runTime / 8 - 1 && looks <= runTime / 5 + 1, '運轉時抬頭次數不符，輪次 ' + cycle + ' 次數 ' + looks);
-      return Object.entries(instances).map(([name, visits]) => name + ' ' + visits.length).join('、');
-    },
     frequency() {
       const peaks = {};
       for (const [id, frames] of Object.entries(changes)) {
@@ -167,9 +120,6 @@ export function routineSync(doc, render) {
     }
     assert.ok(seen, '抬頭前未見新照片 ' + visit.t);
   }
-  const runTime = doc.segments.filter(({ state }) => state === 'run').reduce((sum, { from, to }) => sum + to - from, 0);
-  const looks = instances.lookUp.filter(({ state }) => state === 'run').length;
-  assert.ok(looks >= runTime / 8 - 1 && looks <= runTime / 5 + 1, '運轉時抬頭次數不符 ' + looks);
   for (const visit of instances.click) {
     const i = visible(visit, 'click');
     assert.ok(Math.abs(visit.t % doc.annotate.period - doc.annotate.boxAt) <= tolerance &&
@@ -195,4 +145,127 @@ export function routineSync(doc, render) {
     assert.ok(!sample(last + step), '光點仍在終點時天線已亮 ' + visit.t);
   }
   return '新照片 ' + instances.lookUp.length + ' 次、黃框 ' + instances.click.length + ' 次、光點 ' + instances.antenna.length + ' 次';
+}
+
+export function checkRoutineSchedule(doc, events = routineEvents(doc, 50 * doc.cycle)) {
+  const finish = 50 * doc.cycle;
+  const timeline = createTimeline(doc);
+  const { arrivals, T_ANNOTATE_DATA } = createDeliveryTiming(doc, timeline);
+  const photos = arrivals(timeline.motion(0), timeline.motion(finish))
+    .map(({ tA }) => tA).filter((t) => t >= 0 && t < finish);
+  const stops = Array.from({ length: 51 }, (_, cycle) => doc.segments
+    .filter(({ state }) => state === 'stop')
+    .map(({ from, to }) => ({ from: from + cycle * doc.cycle, to: to + cycle * doc.cycle }))).flat();
+  const epsilon = 1e-8;
+  const grouped = Object.fromEntries(Object.keys(specs).map((action) => [action, []]));
+  const edges = [];
+  for (const { id, action, start, end } of events) {
+    const spec = specs[action];
+    assert.ok(spec && spec.id === id && start >= 0 && start < finish && end > start, action + ' 事件不符');
+    assert.ok(end - start >= spec.duration[0] - epsilon && end - start <= spec.duration[1] + epsilon,
+      action + ' 持續時間不符 ' + start);
+    const stop = stops.find(({ from, to }) => start < to && end > from);
+    if (action === 'pick') assert.ok(!stop, '停機時撿零件 ' + start);
+    if (action === 'lookUp') assert.ok(!stop, '停機時抬頭 ' + start);
+    if (action === 'turn') assert.ok(stop && start >= stop.from && end <= stop.to, '非停機段內轉頭 ' + start);
+    grouped[action].push({ start, end });
+    edges.push({ time: start, id, change: 1 }, { time: end, id, change: -1 });
+  }
+  const active = new Set();
+  let peak = 0;
+  edges.sort((a, b) => a.time - b.time || a.change - b.change);
+  for (const { time, id, change } of edges) {
+    if (change < 0) active.delete(id);
+    else {
+      assert.ok(!active.has(id), id + ' 動作重疊 ' + time);
+      active.add(id);
+      peak = Math.max(peak, active.size);
+      assert.ok(peak <= 2, '同時超過兩人動作 ' + time);
+    }
+  }
+  const ranges = {};
+  const runningLookGaps = [];
+  for (const [action, visits] of Object.entries(grouped)) {
+    assert.ok(visits.length, action + ' 沒有出現');
+    visits.sort((a, b) => a.start - b.start);
+    const gaps = [];
+    for (let i = 1; i < visits.length; i++) {
+      const a = visits[i - 1].start;
+      const b = visits[i].start;
+      const stopped = stops.some(({ from }) => from > a && from <= b);
+      if (action === 'turn' && stopped) continue;
+      const gap = b - a;
+      gaps.push(gap);
+      if (specs[action].gap) {
+        const [min, max] = specs[action].gap;
+        assert.ok(gap >= min - epsilon && gap <= max + epsilon, action + ' 間隔不符 ' + a + ' → ' + b);
+      }
+      if (action === 'lookUp' && !stopped) {
+        runningLookGaps.push(gap);
+        assert.ok(gap >= 5 - epsilon, '抬頭間隔少於 5 秒 ' + a + ' → ' + b);
+        assert.ok(!photos.some((time) => time >= a + 8 - epsilon && time < b - epsilon), '抬頭錯過 B1 新照片 ' + a + ' → ' + b);
+      }
+    }
+    if (gaps.length) ranges[action] = [Math.min(...gaps), Math.max(...gaps)];
+  }
+  ranges.lookUpRunning = [Math.min(...runningLookGaps), Math.max(...runningLookGaps)];
+  for (const { start } of grouped.lookUp) {
+    assert.ok(photos.some((time) => Math.abs(time - start) <= 0.1), '抬頭偏離 B1 新照片 ' + start);
+  }
+  for (const { from, to } of stops.filter((stop) => stop.to <= finish)) {
+    assert.ok(grouped.turn.some(({ start }) => start >= from && start < to), '停機段未轉頭 ' + from);
+    const first = photos.find((time) => time >= to);
+    if (first !== undefined) assert.ok(grouped.lookUp.some(({ start }) => Math.abs(start - first) <= 0.1),
+      '復機後第一張 B1 新照片未抬頭 ' + first);
+  }
+  const { period, boxAt, dotEvery, dotOffset } = doc.annotate;
+  const expectedStarts = (first, step) => Array.from({ length: Math.ceil((finish - first) / step) }, (_, i) => first + i * step);
+  for (const [action, times] of Object.entries({
+    drag: expectedStarts(boxAt - 0.6, period),
+    click: expectedStarts(boxAt, period),
+    antenna: expectedStarts(dotOffset + T_ANNOTATE_DATA, dotEvery),
+  })) {
+    assert.equal(grouped[action].length, times.length, action + ' 次數不符');
+    grouped[action].forEach(({ start }, i) => assert.ok(Math.abs(start - times[i]) <=
+      (action === 'antenna' ? 0.1 : epsilon), action + ' 未對準同步事件 ' + start));
+  }
+  return { peak, ranges };
+}
+
+export function crossCheckRoutineEvents(doc, events = routineEvents(doc, doc.cycle)) {
+  const byActor = Object.keys(doc.actors.definitions).map((id) => [id, events.filter((event) => event.id === id)]);
+  for (let i = 0; i < doc.cycle * rate; i++) {
+    const t = i / rate;
+    const cast = actorsAt(t, doc);
+    for (const [id, visits] of byActor) {
+      const action = visits.find(({ start, end }) => t >= start && t < end)?.action;
+      assert.equal(classify(cast.find((actor) => actor.id === id)), action, '首輪事件與人物格不符 ' + id + ' ' + t);
+    }
+  }
+  const { instances, frequency } = scanRoutines(doc);
+  for (const [action, visits] of Object.entries(instances)) {
+    const spec = specs[action];
+    if (spec.phases) for (const visit of visits.filter(({ end: until }) => until < doc.cycle)) {
+      assert.deepEqual(visit.frames.map(({ frame }) => frame), spec.frames, action);
+      visit.frames.forEach(({ t }, phase) => assert.ok(inRange(
+        (visit.frames[phase + 1]?.t ?? visit.end) - t, [spec.phases[phase], spec.phases[phase]]), action + ' 分段時間不符'));
+    }
+  }
+  return frequency();
+}
+
+export function checkRoutinePurity(doc) {
+  const times = [...new Set([10, 4000, ...Array.from({ length: 150 }, (_, i) => i * doc.cycle / 3 + (i % 7) / 30)])]
+    .sort((a, b) => a - b);
+  const snapshots = (order) => {
+    const world = structuredClone(doc);
+    const ids = Object.keys(world.actors.definitions);
+    return new Map(order.map((t) => [t, ids.map((id) => routineAt(id, t, world))]));
+  };
+  const expected = snapshots(times);
+  for (const order of [times.slice().reverse(), [4000, 10, ...times.filter((t) => t !== 4000 && t !== 10)
+    .sort((a, b) => Math.sin(a * 19) - Math.sin(b * 19))]]) {
+    const actual = snapshots(order);
+    for (const t of times) assert.deepEqual(actual.get(t), expected.get(t), '呼叫順序改變排程 ' + t);
+  }
 }

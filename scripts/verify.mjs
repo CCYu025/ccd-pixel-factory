@@ -1814,6 +1814,8 @@ const EXPECTED_CHECK_IDS = [
   'D4-actor-stop',
   'D4-actor-idle',
   'D4-routine-schedule',
+  'D4-routine-event-match',
+  'D4-routine-pure',
   'D4-routine-frequency',
   'D4-routine-sync',
   'D4-routine-light',
