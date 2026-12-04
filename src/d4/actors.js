@@ -41,7 +41,7 @@ function makeTrack(defaults, { id, t, world, definition, t0 }) {
     edge(t0 + n * step - phase, 1);
   }
   for (const { action, start, end } of events) {
-    const priority = isOptional(id, action) ? 2 : 3;
+    const priority = 3;
     edge(start, priority);
     edge(end, priority);
     const { hold } = definition.routines[action];
@@ -49,7 +49,7 @@ function makeTrack(defaults, { id, t, world, definition, t0 }) {
       const time = start + i * hold;
       if (action === 'type' && events.some((event) =>
         !isOptional(id, event.action) && event.end <= time && time - event.end < 0.5)) continue;
-      edge(time, priority);
+      edge(time, 2);
     }
   }
   let previous;
@@ -80,7 +80,8 @@ function makeTrack(defaults, { id, t, world, definition, t0 }) {
   for (let i = 4; i < spaced.length; i++) {
     if (spaced[i].time - spaced[i - 4].time < 1 - 1e-8) {
       const window = spaced.slice(i - 4, i + 1);
-      remove.add(window.reduce((a, b) => better(a, b) ? b : a));
+      const removable = window.filter((change) => change.priority < 3);
+      if (removable.length) remove.add(removable.reduce((a, b) => better(a, b) ? b : a));
     }
   }
   return spaced.filter((change) => !remove.has(change));

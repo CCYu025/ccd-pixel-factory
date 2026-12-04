@@ -431,10 +431,11 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
 
 
   await guard('D4-routine-schedule', () => {
-    const { peak, ranges, coldMs } = checkRoutineSchedule(doc);
+    const { peak, ranges, coldMs, visiblePeak, typing } = checkRoutineSchedule(doc);
     const summary = Object.entries(ranges).map(([action, [min, max]]) =>
       action + ' ' + min.toFixed(3) + '–' + max.toFixed(3) + ' 秒').join('、');
-    add('D4-routine-schedule', true, '同時最多 ' + peak + ' 人；冷啟動 ' + coldMs.toFixed(2) + ' 毫秒；' + summary);
+    add('D4-routine-schedule', true, '排程最多 ' + peak + ' 人；畫面最多 ' + visiblePeak + ' 人；完整打字畫面 ' +
+      typing.map((seconds) => seconds.toFixed(3)).join('–') + ' 秒；冷啟動 ' + coldMs.toFixed(2) + ' 毫秒；' + summary);
   });
   await guard('D4-routine-event-match', () => {
     crossCheckRoutineEvents(doc);

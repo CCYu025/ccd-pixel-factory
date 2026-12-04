@@ -120,6 +120,33 @@ function eventsInRound(doc, round) {
     const offset = room * routineSample('insp/turn/' + span.from, round);
     for (let i = 0; i < count; i++) add('insp', 'turn', from + span.from + offset + i * step);
   }
+  // 打字與覆蓋的可見邊界太接近時，讓排程共用該邊界，避免短暫閃入打字或待機格。
+  const overrides = items.filter(({ id, action }) => id === "insp" && action !== "type");
+  const minimumGap = 8 / 60;
+  for (const event of items.filter(({ action }) => action === "type")) {
+    const [min, max] = defs.insp.routines.type.duration;
+    const edges = overrides.flatMap(({ start, end }) => [start, end])
+      .filter((time) => time >= event.start - max && time <= event.end + max);
+    const safe = (time) => edges.every((edge) =>
+      Math.abs(edge - time) < 1e-8 || Math.abs(edge - time) >= minimumGap - 1e-8);
+    if (safe(event.start) && safe(event.end)) continue;
+    const candidates = edges.flatMap((edge) => [edge, edge - minimumGap, edge + minimumGap]);
+    const starts = [event.start, ...candidates, ...[event.end, ...candidates]
+      .flatMap((end) => [end - min, end - max])];
+    let best = Infinity;
+    let selected;
+    for (const start of starts.filter(safe)) {
+      for (const end of [event.end, ...candidates, start + min, start + max].filter(safe)) {
+        if (end - start < min - 1e-8 || end - start > max + 1e-8) continue;
+        const shift = Math.abs(start - event.start) + Math.abs(end - event.end);
+        if (shift < best) {
+          best = shift;
+          selected = { start, end };
+        }
+      }
+    }
+    Object.assign(event, selected);
+  }
   items.sort((a, b) => a.start - b.start);
   if (rounds.size === 5) rounds.delete(rounds.keys().next().value);
   rounds.set(round, items);

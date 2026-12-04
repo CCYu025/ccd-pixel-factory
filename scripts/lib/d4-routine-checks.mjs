@@ -21,6 +21,7 @@ const specs = {
 };
 const rate = 60;
 const sampledCycles = [0, 1, 2, 49, 2142, 111110];
+const optionalActions = ["tablet", "pick", "type", "lean", "scan"];
 const scheduleCycles = [...new Set([
   ...Array.from({ length: 50 }, (_, round) => round),
   ...[1000, 2141, 2142, 11111, 100000, 111110].flatMap((round) => [round - 1, round]),
@@ -188,6 +189,8 @@ export function checkRoutineSchedule(doc) {
   const { arrivals, T_ANNOTATE_DATA } = createDeliveryTiming(doc, timeline);
   const epsilon = 1e-8;
   const ranges = {};
+  const typing = [Infinity, 0];
+  let visiblePeak = 0;
   let peak = 0;
   for (const round of scheduleCycles) {
     const from = round * doc.cycle;
@@ -253,6 +256,44 @@ export function checkRoutineSchedule(doc) {
       assert.ok(times.every((t, i) => Math.abs(t - expected[i]) <= (action === 'antenna' ? 0.1 : epsilon)),
         action + ' 未對準同步事件 ' + round);
     }
+    const displayed = new Map();
+    for (let i = 0; i < doc.cycle * rate; i++) {
+      const t = from + i / rate;
+      let count = 0;
+      for (const actor of actorsAt(t, doc)) {
+        const action = classify(actor);
+        const visible = optionalActions.includes(action);
+        if (visible) count++;
+        const scheduled = grouped[action]?.find(({ start, end }) => start <= t && t < end);
+        if (visible) assert.ok(scheduled, action + " 顯示在排程時段外 " + round + "/" + i);
+        if (visible) displayed.set(scheduled, (displayed.get(scheduled) ?? 0) + 1);
+      }
+      assert.ok(count <= 2, "畫面同時超過兩人做可選動作 " + round + "/" + i);
+      visiblePeak = Math.max(visiblePeak, count);
+    }
+    for (const action of optionalActions) {
+      for (const event of grouped[action].filter(({ start }) => start >= from)) {
+        const overrides = events.filter(({ id, action: other, start, end }) =>
+          id === event.id && !optionalActions.includes(other) && start < event.end && end > event.start);
+        const first = Math.max(0, Math.floor((event.start - from) * rate));
+        const last = Math.ceil((event.end - from) * rate) + 1;
+        let expected = 0;
+        for (let i = first; i < Math.min(last, doc.cycle * rate); i++) {
+          const t = from + i / rate;
+          if (t >= event.start && t < event.end && !overrides.some(({ start, end }) => start <= t && t < end)) {
+            expected++;
+          }
+        }
+        const frames = displayed.get(event) ?? 0;
+        assert.equal(frames, expected, action + " 畫面持續格數不符 " + round);
+        if (overrides.length) continue;
+        assert.ok(inRange(frames / rate, specs[action].duration), action + " 畫面持續時間不符 " + round);
+        if (action === "type") {
+          typing[0] = Math.min(typing[0], frames / rate);
+          typing[1] = Math.max(typing[1], frames / rate);
+        }
+      }
+    }
     let active = 0;
     for (const [time, delta] of edges.sort(([a, da], [b, db]) => a - b || da - db)) {
       active += delta;
@@ -260,7 +301,7 @@ export function checkRoutineSchedule(doc) {
       assert.ok(active <= 2, '同時超過兩人做可選動作 ' + time);
     }
   }
-  return { peak, ranges, coldMs };
+  return { peak, ranges, coldMs, visiblePeak, typing };
 }
 
 export function crossCheckRoutineEvents(doc) {
