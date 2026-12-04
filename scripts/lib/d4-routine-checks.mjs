@@ -208,6 +208,10 @@ export function checkRoutineSchedule(doc, events = routineEvents(doc, 50 * doc.c
   const ranges = {};
   for (const [action, visits] of Object.entries(grouped)) {
     assert.ok(visits.length, action + ' 沒有出現');
+    if (action === 'tablet' || action === 'type') {
+      const durations = new Set(visits.map(({ start, end }) => Math.round((end - start) * 300)));
+      assert.ok(durations.size > 1, action + ' 在 50 輪內的持續時間沒有變化');
+    }
     visits.sort((a, b) => a.start - b.start);
     const gaps = [];
     for (let i = 1; i < visits.length; i++) {

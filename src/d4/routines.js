@@ -149,6 +149,22 @@ function scheduleBlock(doc, schedule, block, from, to, stop, firstAttempt, attem
       if (missed) break;
     }
     if (!missed) {
+      for (const [sequence, item] of items.entries()) {
+        const { id, action, start, end } = item;
+        const spec = actors[id].routines[action];
+        if (start < from || !Array.isArray(spec.duration)) continue;
+        const hold = tick(spec.hold);
+        const first = Math.ceil(tick(spec.duration[0]) / hold);
+        const last = Math.floor(tick(spec.duration[1]) / hold);
+        const sample = routineSample(id + '/' + action + '/duration', block * 100 + sequence);
+        const extended = start + (first + Math.floor(sample * (last - first + 1))) * hold;
+        if (sample < 0.5 || extended <= end || extended > to) continue;
+        const extension = { start: end, end: extended };
+        const nearby = items.filter((other) => other !== item && overlap(extension, other));
+        if (nearby.some((other, j) => other.id === id ||
+          nearby.slice(j + 1).some((third) => overlap(other, third)))) continue;
+        item.end = extended;
+      }
       const result = items.filter(({ start }) => start >= from && start < to).sort((a, b) => a.start - b.start);
       return { items: result, attempt, cooldownEnd };
     }
