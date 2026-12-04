@@ -315,6 +315,12 @@ export function crossCheckRoutineEvents(doc) {
       for (const actor of actorsAt(t, doc)) {
         const active = events.filter(({ id, start, end }) => id === actor.id && start <= t && t < end);
         const override = active.find(({ id, action }) => !isOptional(id, action));
+        const optional = active.find(({ id, action }) => isOptional(id, action));
+        if (!override && optional && events.some(({ id, action, start, end }) =>
+          id === actor.id && !isOptional(id, action) && start < optional.end &&
+          end > optional.start && end <= t)) {
+          assert.equal(classify(actor), optional.action, '覆蓋結束後未恢復可選動作 ' + actor.id + ' ' + t);
+        }
         if (override) {
           assert.equal(classify(actor), override.action, '短暫動作未覆蓋畫面 ' + actor.id + ' ' + t);
           if (override.action === 'lookUp' && active.some(({ action }) => action === 'type')) interruptedTyping++;

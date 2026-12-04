@@ -439,7 +439,7 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
   });
   await guard('D4-routine-event-match', () => {
     crossCheckRoutineEvents(doc);
-    add('D4-routine-event-match', true, '短暫動作逐格核對人物格（60 fps），含兩個長時間輪次');
+    add('D4-routine-event-match', true, '短暫動作逐格核對人物格（60 fps），含覆蓋後回復與長時間抽樣');
   });
   await guard('D4-routine-pure', () => {
     checkRoutinePurity(doc);
