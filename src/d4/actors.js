@@ -1,4 +1,5 @@
 import { activeRoutine, isOptional, routineEvents } from './routines.js';
+import { patrolAt, patrolPlan } from './patrol.js';
 import { actorFrames } from './actor-sprites.js';
 
 function idle({ pose, frames, phase, period }, elapsed) {
@@ -35,10 +36,23 @@ function makeTrack(defaults, { id, t, world, definition, t0 }) {
   const edge = (time, priority) => {
     if (time >= lo && time <= hi) boundaries.set(time, Math.max(boundaries.get(time) ?? 0, priority));
   };
+  const patrol = id === 'eng' && world.actors.patrol;
+  const walkEdges = patrol ? patrolPlan(world).flatMap(({ walkStart, arrive, leave, back }) =>
+    [[walkStart, -1], [arrive, 1], [leave, -1], [back, 1]]) : [];
+  const idleSamples = new Map();
   const step = defaults.period / 2;
   const phase = defaults.phase * defaults.period;
   for (let n = Math.ceil((lo - t0 + phase) / step); t0 + n * step - phase <= hi; n++) {
-    edge(t0 + n * step - phase, 1);
+    const time = t0 + n * step - phase;
+    let adjusted = time;
+    // 待機換格在步行首尾的靜止側保留四分之一秒間隔。
+    for (const [boundary, side] of walkEdges) {
+      const nearest = boundary + Math.round((time - boundary) / patrol.period) * patrol.period;
+      const distance = (time - nearest) * side;
+      if (distance >= 0 && distance < 0.25) adjusted = nearest + side * 0.25;
+    }
+    idleSamples.set(adjusted, time);
+    edge(adjusted, 1);
   }
   for (const { action, start, end } of events) {
     const priority = 3;
@@ -59,7 +73,7 @@ function makeTrack(defaults, { id, t, world, definition, t0 }) {
     if (priority === 1 && active) continue;
     const frame = active
       ? routines.get(active.action)(definition.routines[active.action], time - active.start + 1e-8)
-      : idle(defaults, time - t0 + 1e-8).frame;
+      : idle(defaults, (idleSamples.get(time) ?? time) - t0 + 1e-8).frame;
     if (frame !== previous) changes.push({ time, priority, frame });
     previous = frame;
   }
@@ -178,6 +192,17 @@ export function actorsAt(t, world) {
   return Object.entries(definitions).map(([id, definition]) => {
     const { floor, x, y, facing, idle: defaults } = definition;
     const entry = active.get(id) ?? { action: 'idle', t0: 0, params: {} };
+    if (id === 'eng' && entry.action === 'routine' && world.actors.patrol) {
+      const patrol = patrolAt(t, world);
+      const { mode, riding, floor, facing } = patrol;
+      const position = Math.round(patrol.x);
+      const frame = mode === 'walk' ? patrol.walkFrame
+        : actions.get('routine')({ ...defaults, ...entry.params, phase: phaseOf(id) },
+          Math.max(0, t - entry.t0), { id, t, t0: entry.t0, world, definition, entry }).frame;
+      const width = actorFrames[definition.atlas][floor][frame].w;
+      return { id, floor, facing, frame, mode, riding, position: patrol.x, pose: defaults.pose,
+        x: position - Math.floor(width / 2), y: Math.round(patrol.y) };
+    }
     return { id, floor, x, y, facing, ...actions.get(entry.action)(
       { ...defaults, ...entry.params, phase: phaseOf(id) }, Math.max(0, t - entry.t0),
       { id, t, t0: entry.t0, world, definition, entry }) };

@@ -6,6 +6,17 @@ export async function installD4(SEGI) {
   const pal = await import('/src/palette-d4.js');
   const cp = await import('/src/d4/compose.js');
   const ly = await import('/src/d4/layout.js');
+  const { actorsAt } = await import('/src/d4/actors.js');
+  const { actorFrames, opaqueActorPixels } = await import('/src/d4/actor-sprites.js');
+  const engineerMask = (t) => {
+    const actor = actorsAt(t, __pf.doc).find(({ id }) => id === 'eng');
+    return opaqueActorPixels(actor, actorFrames.eng[actor.floor][actor.frame]);
+  };
+  const compareMask = (hidden, expected, t) => {
+    if (hidden.size !== expected.length || expected.some((p) => !hidden.has(p))) {
+      throw new Error('工程師排除像素與 Node 不符，t=' + t);
+    }
+  };
   const W = 960; const H = 540;
   const PAL = pal.PALETTE.map((h) => parseInt(h.slice(1), 16));
   const base = bg.getIndices();
@@ -47,6 +58,6 @@ export async function installD4(SEGI) {
     for (let y = r.y0; y < r.y1; y += 1) for (let x = r.x0; x < r.x1; x += 1) if (col(d, (y * W + x) * 4) !== PAL[lit[y * W + x]]) n += 1;
     return n;
   };
-  window.__dv = { W, H, PAL, base, mask, zid, lt, pal, cp, ly, grab, col, litOf, fnv, decode, panelIndices, inRect, diffCount };
+  window.__dv = { W, H, PAL, base, mask, zid, lt, pal, cp, ly, grab, col, litOf, fnv, decode, panelIndices, inRect, diffCount, engineerMask, compareMask };
   return true;
 }

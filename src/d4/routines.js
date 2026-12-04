@@ -1,3 +1,4 @@
+import { patrolPlan } from './patrol.js';
 import { createTimeline } from './state.js';
 import { createDeliveryTiming } from './delivery.js';
 
@@ -24,6 +25,7 @@ export function validateRoutineSchedule(doc, timeline = createTimeline(doc)) {
   if (!doc.actors.script.some(({ action }) => action === 'routine')) return;
   const edges = [];
   for (const [id, [action, starts]] of Object.entries(slots)) {
+    if (id === 'eng' && doc.actors.patrol) continue;
     const spec = doc.actors.definitions[id]?.routines?.[action];
     const [lo, hi] = spec?.interval ?? [];
     const duration = Array.isArray(spec?.duration) ? spec.duration[1] : spec?.duration;
@@ -41,10 +43,33 @@ export function validateRoutineSchedule(doc, timeline = createTimeline(doc)) {
     }
   }
   let active = 0;
-  for (const [, delta] of edges.sort(([a, da], [b, db]) => a - b || da - db)) {
+  const full = [];
+  let fullStart;
+  for (const [time, delta] of edges.sort(([a, da], [b, db]) => a - b || da - db)) {
+    if (active === 2 && delta === -1) full.push([fullStart, time]);
     active += delta;
+    if (active === 2 && delta === 1) fullStart = time;
     if (active > 2) throw new Error('同時超過兩人做可選動作');
   }
+  if (doc.actors.patrol) tabletWindows(doc, full);
+}
+
+const tablets = new WeakMap();
+function tabletWindows(doc, full) {
+  const { period } = doc.actors.patrol;
+  const [min, max] = doc.actors.definitions.eng.routines.tablet.duration;
+  const blocked = Array.from({ length: Math.ceil(period / doc.cycle) }, (_, round) =>
+    full.map(([start, end]) => [start + round * doc.cycle, end + round * doc.cycle])).flat();
+  const windows = patrolPlan(doc).map(({ floor, arrive, leave }) => {
+    const duration = min + (max - min) * routineSample('tablet/' + floor, 0);
+    let start = arrive + 0.75;
+    for (const [lo, hi] of blocked) {
+      if (start < hi && start + duration > lo) start = hi + 1 / 60;
+    }
+    if (start + duration > leave - 0.5) throw new Error('巡視停留無可用的平板時段');
+    return { start, duration };
+  });
+  tablets.set(doc, windows);
 }
 
 function scheduleFor(doc) {
@@ -69,6 +94,7 @@ function eventsInRound(doc, round) {
     if (start >= from && start < to) items.push({ id, action, start, end: start + duration });
   };
   for (const [id, [action, starts]] of Object.entries(slots)) {
+    if (id === 'eng' && doc.actors.patrol) continue;
     const { duration } = defs[id].routines[action];
     const offset = variation * routineSample(id, round);
     for (const [index, start] of starts.entries()) {
@@ -76,6 +102,12 @@ function eventsInRound(doc, round) {
         ? duration[0] + (duration[1] - duration[0]) * routineSample(id + '/duration/' + index, round)
         : duration;
       add(id, action, from + start + offset, length);
+    }
+  }
+  if (doc.actors.patrol) {
+    const { period } = doc.actors.patrol;
+    for (let first = Math.floor(from / period) * period; first < to; first += period) {
+      for (const { start, duration } of tablets.get(doc)) add('eng', 'tablet', first + start, duration);
     }
   }
   const { period, boxAt, dotEvery, dotOffset } = doc.annotate;
