@@ -299,11 +299,13 @@ export async function runD4(ctx) {
           const t = offset + i / 60;
           if (__pf.world.timeline.isStop(t)) samples.push(t);
         }
+        // 速度表在人物之後不透明描繪，遠端時間樣本可省略被覆蓋的人物層。
+        const layers = { omitActors: offset !== 0 };
         let stoppedPanel;
         for (const t of samples) {
           const F = __pf.world.at(t);
           if (F.state === 'stop') {
-            const panel = __dv.panelIndices(__pf.comp.render(t).indices);
+            const panel = __dv.panelIndices(__pf.comp.render(t, layers).indices);
             stoppedPanel ??= panel;
             if (panel.some((color, i) => color !== stoppedPanel[i])) o.stop.changedAt ??= t;
             const r = __dv.decode(panel, true);
@@ -312,7 +314,7 @@ export async function runD4(ctx) {
             if (r.on === 0 && r.off === 21) o.stop.off++;
             continue;
           }
-          __pf.renderAt(t);
+          __pf.renderAt(t, layers);
           const r = __dv.decode();
           if (r.bad) o.bad.push('t=' + t + ' 有 ' + r.bad + ' 個線段探測點既不是亮也不是暗');
           const v = Number(r.s); const k = F.state; o[k].n++; o[k].min = Math.min(o[k].min, v); o[k].max = Math.max(o[k].max, v);
