@@ -304,7 +304,8 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
   const stopHz = 12;
   const stopTimes = Array.from({ length: (stopEnd - stopStart) * stopHz + 1 },
     (_, i) => stopStart + i / stopHz);
-  const compose = render();
+  let compositor;
+  const compose = (...args) => (compositor ??= render())(...args);
   const sample = (t) => {
     const { indices: actual } = compose(t);
     const expected = compose(t, { omitActors: true }).indices;
