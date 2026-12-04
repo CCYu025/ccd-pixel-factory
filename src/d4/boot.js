@@ -5,7 +5,6 @@ import { createEngine, parseMode } from '../engine.js';
 import { RGB } from '../palette-d4.js';
 import { W, H } from '../art/bg-plate.js';
 import { createD4World } from './state.js';
-import { routineAt } from './routines.js';
 import { createCompositor } from './compose.js';
 
 async function loadJson(url) {
@@ -30,7 +29,6 @@ export async function bootD4() {
   const mode = parseMode(location.search, reduced);
   const [numbers, doc] = await Promise.all([loadJson('data/numbers.json'), loadJson('data/d4-world.json')]);
   const world = createD4World({ doc, numbers });
-  if (doc.actors.script.some(({ action }) => action === 'routine')) routineAt('eng', 0, doc);
   const comp = createCompositor({ doc, world });
 
   document.body.classList.add('d4');

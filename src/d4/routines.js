@@ -2,9 +2,16 @@ import { createTimeline } from './state.js';
 import { createDeliveryTiming } from './delivery.js';
 
 const schedules = new WeakMap();
-const tickRate = 300;
-const tick = (seconds) => Math.round(seconds * tickRate);
-const overlap = (a, b) => a.start < b.end && b.start < a.end;
+const variation = 0.12;
+const slots = {
+  op: ['pick', [8.6, 18.8, 30.8, 42.2, 56.4, 72.2, 83.6]],
+  eng: ['tablet', [7.8, 20.4, 31.8, 45.4, 55.4, 68.2, 76.6, 84.8]],
+  insp: ['type', [3.2, 12.6, 22.4, 28.6, 36.2, 43.2, 50.8, 59.6, 67.6, 74.4, 80.6, 86.8]],
+  robot: ['scan', [2.6, 14.4, 24.6, 36.8, 49.4, 63.2, 77.8]],
+  lab: ['lean', [0, 17.2, 34, 46.4, 60.2, 72.4]],
+};
+
+export const isOptional = (id, action) => slots[id]?.[0] === action;
 
 export function routineSample(id, sequence) {
   let hash = 2166136261;
@@ -13,219 +20,122 @@ export function routineSample(id, sequence) {
   return ((hash ^ (hash >>> 13)) >>> 0) / 4294967296;
 }
 
-const recurring = [
-  ['eng', 'tablet'], ['op', 'pick'], ['insp', 'type'],
-  ['lab', 'lean'], ['robot', 'scan'], ['robot', 'blink'],
-];
-
-function createSchedule(doc) {
-  const timeline = createTimeline(doc);
-  return {
-    timeline,
-    timing: createDeliveryTiming(doc, timeline),
-    stops: timeline.segs.filter(({ state }) => state === 'stop'),
-    blocks: [],
-    previous: {},
-  };
+export function validateRoutineSchedule(doc, timeline = createTimeline(doc)) {
+  if (!doc.actors.script.some(({ action }) => action === 'routine')) return;
+  const edges = [];
+  for (const [id, [action, starts]] of Object.entries(slots)) {
+    const spec = doc.actors.definitions[id]?.routines?.[action];
+    const [lo, hi] = spec?.interval ?? [];
+    const duration = Array.isArray(spec?.duration) ? spec.duration[1] : spec?.duration;
+    // 以整個可能佔用區間計算人數。跨輪相鄰起點各自偏移 0–0.12 秒，
+    // 所以最短與最長間隔是基準間隔分別減去與加上 0.12 秒。
+    for (const [i, start] of starts.entries()) {
+      const next = starts[i + 1] ?? doc.cycle + starts[0];
+      const end = start + variation + duration;
+      if (!(end <= Math.min(doc.cycle, next) && next - start - variation >= lo &&
+          next - start + variation <= hi) ||
+          (action === 'pick' && timeline.segs.some((s) => s.state === 'stop' && start < s.to && end > s.from))) {
+        throw new Error('日常動作時間槽不符：' + action + ' ' + start);
+      }
+      edges.push([start, 1], [end, -1]);
+    }
+  }
+  let active = 0;
+  for (const [, delta] of edges.sort(([a, da], [b, db]) => a - b || da - db)) {
+    active += delta;
+    if (active > 2) throw new Error('同時超過兩人做可選動作');
+  }
 }
 
-function scheduleBlock(doc, schedule, block, from, to, stop, firstAttempt, attempts) {
-  const { timeline, timing, previous } = schedule;
-  const actors = doc.actors.definitions;
-  const oldItems = schedule.blocks.at(-1)?.items.filter(({ end }) => end + tick(0.45) > from) ?? [];
-  const make = (id, action, start, duration) => ({ id, action, start, end: start + duration });
-  const A = doc.annotate;
-  const reserved = [...oldItems];
-  const { drag, click } = actors.lab.routines;
-  for (let n = Math.floor((from / tickRate - A.boxAt) / A.period); ; n++) {
-    const at = tick(n * A.period + A.boxAt);
-    if (at - tick(drag.duration) >= to + tick(4)) break;
-    if (at - tick(drag.duration) >= from) reserved.push(make('lab', 'drag', at - tick(drag.duration), tick(drag.duration)));
-    if (at >= from) reserved.push(make('lab', 'click', at, tick(click.duration)));
-  }
-  for (let n = Math.floor((from / tickRate - A.dotOffset) / A.dotEvery); ; n++) {
-    const at = Math.ceil((A.dotOffset + n * A.dotEvery + timing.T_ANNOTATE_DATA) * tickRate);
-    if (at >= to + tick(4)) break;
-    if (at >= from) reserved.push(make('robot', 'antenna', at, tick(actors.robot.routines.antenna.duration)));
-  }
-
-  const photos = timing.arrivals(timeline.motion(from / tickRate), timeline.motion(to / tickRate))
-    .map(({ tA }) => tA).filter((t) => t >= from / tickRate && t < stop / tickRate);
-  const { lookUp, turn } = actors.insp.routines;
-  const step = tickRate / 10;
-  for (let attempt = firstAttempt; attempt < firstAttempt + attempts; attempt++) {
-    const items = [...reserved];
-    const fits = (item) => {
-      if (item.id === 'robot' && items.some((other) => other.id === item.id &&
-        item.start < other.end + tick(0.45) && other.start < item.end + tick(0.45))) return false;
-      const nearby = items.filter((other) => overlap(item, other));
-      return nearby.every((other, i) => other.id !== item.id &&
-        nearby.slice(i + 1).every((third) => !overlap(other, third)));
-    };
-
-    // 停機會結束抬頭冷卻。沒有停機的世界則跨區間保留冷卻。
-    let cooldownEnd = schedule.stops.length ? -Infinity : schedule.cooldownEnd ?? -Infinity;
-    let lookCount = 0;
-    let missed = false;
-    for (const time of photos) {
-      if (time < cooldownEnd) continue;
-      const item = make('insp', 'lookUp', time * tickRate, tick(lookUp.duration));
-      if ((stop < to && item.end > stop) || !fits(item)) {
-        missed = true;
-        break;
-      }
-      items.push(item);
-      const [lo, hi] = lookUp.interval;
-      cooldownEnd = time + lo + (hi - lo) * routineSample('insp/lookUp', block * 100 + attempt * 10093 + lookCount++);
-    }
-    if (missed) continue;
-
-    if (stop < to) {
-      const range = Math.floor((to - stop - tick(turn.duration)) / step);
-      const at = stop + Math.floor((range + 1) * routineSample('insp/turn', block * 100 + attempt * 10093)) * step;
-      const item = make('insp', 'turn', at, tick(turn.duration));
-      if (!fits(item)) continue;
-      items.push(item);
-    }
-
-    const jobs = [...recurring].sort(([, a], [, b]) => routineSample(a, attempt) - routineSample(b, attempt));
-    for (const [id, action] of jobs) {
-      const spec = actors[id].routines[action];
-      const [lo, hi] = spec.interval.map((seconds) => tick(seconds) / step);
-      const duration = tick(Array.isArray(spec.duration) ? spec.duration[0] : spec.duration);
-      // 末三次打字換格落在一秒內，留下空間給待機格切換與下一個姿勢。
-      const hold = tick(spec.hold ?? 0);
-      const typingRest = action === 'type'
-        ? Math.max(0, tick(1) + (Math.ceil(duration / hold) - 2) * hold - duration)
-        : 0;
-      const last = previous[action];
-      const limit = action === 'pick' ? stop : to;
-      const lastSlot = Math.floor((limit - duration - from) / step);
-      const continuation = (to - from) / step + (action === 'pick' ? 0 : tick(3) / step);
-      // 將與同一角色或已同時動作的兩人重疊的開始格列為不可用。
-      const blocked = new Int16Array(lastSlot + 2);
-      const exclude = (start, end) => {
-        const low = Math.max(0, Math.floor((start - duration - from) / step) + 1);
-        const high = Math.min(lastSlot + 1, Math.ceil((end - from) / step));
-        if (low < high) {
-          blocked[low]++;
-          blocked[high]--;
-        }
-      };
-      for (const [i, item] of items.entries()) {
-        const { start, end } = item;
-        if (item.id === id) {
-          const spacing = id === 'robot' ? tick(0.45) : 0;
-          exclude(start - Math.max(spacing, typingRest), end + spacing);
-        }
-        for (let j = i + 1; j < items.length; j++) {
-          const other = items[j];
-          if (overlap(item, other)) exclude(Math.max(start, other.start), Math.min(end, other.end));
-        }
-      }
-      for (let slot = 1; slot <= lastSlot; slot++) blocked[slot] += blocked[slot - 1];
-      // 從區間末端往回推，只採用能依間隔限制接到下一個可用格的開始格。
-      const viable = [];
-      let first = Infinity;
-      for (let slot = lastSlot; slot >= 0; slot--) {
-        const terminal = slot + hi >= continuation;
-        const reachable = viable[Math.ceil(slot + lo)] <= slot + hi;
-        if ((terminal || reachable) && !blocked[slot]) first = slot;
-        viable[slot] = first;
-      }
-      let loSlot = last === undefined ? 0 : Math.max(0, Math.ceil((last - from) / step + lo));
-      let hiSlot = last === undefined ? Math.floor(hi) : Math.floor((last - from) / step + hi);
-      let sequence = 0;
-      while (hiSlot < continuation) {
-        const choices = [];
-        for (let slot = viable[loSlot]; slot <= hiSlot; slot = viable[slot + 1]) choices.push(slot);
-        if (!choices.length) { missed = true; break; }
-        const seed = block * 100 + attempt * 10093 + sequence++;
-        const at = choices[Math.floor(choices.length * routineSample(id + '/' + action, seed))];
-        items.push(make(id, action, from + at * step, duration));
-        loSlot = Math.ceil(at + lo);
-        hiSlot = Math.floor(at + hi);
-      }
-      if (missed) break;
-    }
-    if (!missed) {
-      for (const [sequence, item] of items.entries()) {
-        const { id, action, start, end } = item;
-        const spec = actors[id].routines[action];
-        if (start < from || !Array.isArray(spec.duration)) continue;
-        const hold = tick(spec.hold ?? 0.5);
-        const first = Math.ceil(tick(spec.duration[0]) / hold);
-        const last = Math.floor(tick(spec.duration[1]) / hold);
-        const sample = routineSample(id + '/' + action + '/duration', block * 100 + sequence);
-        const extended = start + (first + Math.floor(sample * (last - first + 1))) * hold;
-        if (sample < 0.5 || extended <= end || extended > to) continue;
-        const extension = { start: end, end: extended };
-        const nearby = items.filter((other) => other !== item && overlap(extension, other));
-        if (nearby.some((other, j) => other.id === id ||
-          nearby.slice(j + 1).some((third) => overlap(other, third)))) continue;
-        item.end = extended;
-      }
-      const result = items.filter(({ start }) => start >= from && start < to).sort((a, b) => a.start - b.start);
-      return { items: result, attempt, cooldownEnd };
-    }
-  }
-  return undefined;
-}
-
-function blocksThrough(doc, t) {
+function scheduleFor(doc) {
   let schedule = schedules.get(doc);
   if (!schedule) {
-    schedule = createSchedule(doc);
+    const timeline = createTimeline(doc);
+    validateRoutineSchedule(doc, timeline);
+    schedule = { timeline, timing: createDeliveryTiming(doc, timeline), rounds: new Map() };
     schedules.set(doc, schedule);
   }
-  while (!schedule.blocks.length || schedule.blocks.at(-1).to <= t * tickRate) {
-    const block = schedule.blocks.length;
-    const from = schedule.blocks.at(-1)?.to ?? 0;
-    const { stops } = schedule;
-    const cycle = stops.length ? Math.floor(block / stops.length) : block;
-    const span = stops[block % stops.length];
-    const to = tick(cycle * doc.cycle + (span?.to ?? doc.cycle));
-    const stop = tick(cycle * doc.cycle + (span?.from ?? doc.cycle));
-    const nextSpan = stops[(block + 1) % stops.length];
-    const nextCycle = stops.length ? Math.floor((block + 1) / stops.length) : block + 1;
-    const nextTo = tick(nextCycle * doc.cycle + (nextSpan?.to ?? doc.cycle));
-    const nextStop = tick(nextCycle * doc.cycle + (nextSpan?.from ?? doc.cycle));
-    const previous = schedule.previous;
-    const cooldownEnd = schedule.cooldownEnd;
-    // 先確認下一段可承接本段的最後一次動作，再固定本段結果。
-    for (let first = schedule.nextAttempt ?? 0; ; ) {
-      const result = scheduleBlock(doc, schedule, block, from, to, stop, first, 12000);
-      if (!result || first > 30000) throw new Error('無法完成日常動作排程，區間 ' + from / tickRate + '–' + to / tickRate);
-      schedule.blocks.push({ from, to, ...result });
-      schedule.previous = { ...previous };
-      schedule.cooldownEnd = result.cooldownEnd;
-      for (const { action, start } of result.items) schedule.previous[action] = start;
-      const next = scheduleBlock(doc, schedule, block + 1, to, nextTo, nextStop, 0, 700);
-      if (next) {
-        schedule.nextAttempt = next.attempt;
-        break;
-      }
-      schedule.blocks.pop();
-      schedule.previous = previous;
-      schedule.cooldownEnd = cooldownEnd;
-      first = result.attempt + 1;
+  return schedule;
+}
+
+function eventsInRound(doc, round) {
+  const { timeline, timing, rounds } = scheduleFor(doc);
+  if (rounds.has(round)) return rounds.get(round);
+  const defs = doc.actors.definitions;
+  const from = round * doc.cycle;
+  const to = from + doc.cycle;
+  const items = [];
+  const add = (id, action, start, duration = defs[id].routines[action].duration) => {
+    if (start >= from && start < to) items.push({ id, action, start, end: start + duration });
+  };
+  for (const [id, [action, starts]] of Object.entries(slots)) {
+    const { duration } = defs[id].routines[action];
+    const offset = variation * routineSample(id, round);
+    for (const [index, start] of starts.entries()) {
+      const length = Array.isArray(duration)
+        ? duration[0] + (duration[1] - duration[0]) * routineSample(id + '/duration/' + index, round)
+        : duration;
+      add(id, action, from + start + offset, length);
     }
   }
-  return schedule.blocks;
+  const { period, boxAt, dotEvery, dotOffset } = doc.annotate;
+  const box = (n) => n * period + boxAt;
+  for (let n = Math.max(0, Math.floor((from - boxAt) / period)); box(n) < to + period; n++) {
+    add('lab', 'drag', box(n) - defs.lab.routines.drag.duration);
+    add('lab', 'click', box(n));
+  }
+  const antennaFirst = dotOffset + timing.T_ANNOTATE_DATA;
+  for (let n = Math.max(0, Math.floor((from - antennaFirst) / dotEvery)); antennaFirst + n * dotEvery < to; n++) {
+    add('robot', 'antenna', Math.ceil((antennaFirst + n * dotEvery) * 300) / 300);
+  }
+  const blinkStep = dotEvery / 2;
+  const blinkFirst = (antennaFirst + blinkStep / 2) % blinkStep;
+  for (let n = Math.ceil((from - blinkFirst) / blinkStep); blinkFirst + n * blinkStep < to; n++) {
+    add('robot', 'blink', blinkFirst + n * blinkStep);
+  }
+  // 冷卻從復機開始重算，回看範圍由停機時序限定。
+  const restart = Math.max(0, timeline.lastStopEnd(from));
+  let cooldown = restart;
+  let seen = restart;
+  const { duration, interval: [lo, hi] } = defs.insp.routines.lookUp;
+  for (const { j, tA } of timing.arrivals(timeline.motion(restart), timeline.motion(to))) {
+    if (tA < restart || tA >= to || timeline.isStop(tA)) continue;
+    const resumed = Math.max(0, timeline.lastStopEnd(tA));
+    if (resumed > seen) {
+      seen = resumed;
+      cooldown = resumed;
+    }
+    if (tA < cooldown) continue;
+    const { tl, k } = timeline.segAt(tA);
+    const nextStop = timeline.segs.find((s) => s.state === 'stop' && s.from > tl);
+    if (nextStop && tA + duration > k * doc.cycle + nextStop.from) continue;
+    add('insp', 'lookUp', tA);
+    cooldown = tA + lo + (hi - lo) * routineSample('insp/lookUp', j);
+  }
+  for (const span of timeline.segs.filter(({ state }) => state === 'stop')) {
+    const step = 7.5;
+    const length = defs.insp.routines.turn.duration;
+    const count = Math.max(1, Math.ceil((span.to - span.from - length) / step));
+    const room = Math.min(2, span.to - span.from - length - (count - 1) * step);
+    const offset = room * routineSample('insp/turn/' + span.from, round);
+    for (let i = 0; i < count; i++) add('insp', 'turn', from + span.from + offset + i * step);
+  }
+  items.sort((a, b) => a.start - b.start);
+  if (rounds.size === 5) rounds.delete(rounds.keys().next().value);
+  rounds.set(round, items);
+  return items;
 }
 
-export function routineEvents(doc, end) {
-  return blocksThrough(doc, end).flatMap(({ items }) => items)
-    .filter(({ start }) => start < end * tickRate)
-    .map((item) => ({ ...item, start: item.start / tickRate, end: item.end / tickRate }));
+export function routineEvents(doc, end, from = 0) {
+  const items = [];
+  for (let round = Math.max(0, Math.floor(from / doc.cycle) - 1); round * doc.cycle < end; round++) {
+    items.push(...eventsInRound(doc, round).filter((item) => item.start < end && item.end > from)
+      .map((item) => ({ ...item })));
+  }
+  return items;
 }
 
-export function routineAt(id, t, doc) {
-  if (t < 0) return undefined;
-  const now = t * tickRate;
-  const blocks = blocksThrough(doc, t);
-  const index = blocks.findIndex(({ to }) => now < to);
-  const covers = (entry) => entry.id === id && t >= entry.start / tickRate && t < entry.end / tickRate;
-  const item = blocks[index].items.find(covers) ?? blocks[index - 1]?.items.find(covers);
-  return item && { action: item.action, elapsed: Math.max(0, now - item.start + 1e-9) / tickRate };
+export function activeRoutine(events, id, t) {
+  const covers = (event) => event.id === id && event.start <= t && t < event.end;
+  return events.find((event) => covers(event) && !isOptional(id, event.action)) ?? events.find(covers);
 }

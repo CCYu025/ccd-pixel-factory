@@ -1,4 +1,4 @@
-import { routineAt } from './routines.js';
+import { activeRoutine, isOptional, routineEvents } from './routines.js';
 import { actorFrames } from './actor-sprites.js';
 
 function idle({ pose, frames, phase, period }, elapsed) {
@@ -24,11 +24,85 @@ const expectedRoutines = {
   lab: ['drag', 'click', 'lean'], robot: ['blink', 'scan', 'antenna'],
 };
 
-function routine(defaults, elapsed, { id, t, world, definition }) {
-  const active = routineAt(id, t, world);
-  if (!active) return idle(defaults, elapsed);
-  const frame = routines.get(active.action)(definition.routines[active.action], active.elapsed);
-  return { pose: defaults.pose, frame };
+const frameTracks = new WeakMap();
+
+function makeTrack(defaults, { id, t, world, definition, t0 }) {
+  const from = Math.floor(t / world.cycle) * world.cycle;
+  const lo = Math.max(t0, from - 3);
+  const hi = from + world.cycle + 3;
+  const events = routineEvents(world, hi, lo).filter((event) => event.id === id);
+  const boundaries = new Map([[lo, 0]]);
+  const edge = (time, priority) => {
+    if (time >= lo && time <= hi) boundaries.set(time, Math.max(boundaries.get(time) ?? 0, priority));
+  };
+  const step = defaults.period / 2;
+  const phase = defaults.phase * defaults.period;
+  for (let n = Math.ceil((lo - t0 + phase) / step); t0 + n * step - phase <= hi; n++) {
+    edge(t0 + n * step - phase, 1);
+  }
+  for (const { action, start, end } of events) {
+    const priority = isOptional(id, action) ? 2 : 3;
+    edge(start, priority);
+    edge(end, priority);
+    const { hold } = definition.routines[action];
+    for (let i = 1; hold && start + i * hold < end - 1e-8; i++) {
+      const time = start + i * hold;
+      if (action === 'type' && events.some((event) =>
+        !isOptional(id, event.action) && event.end <= time && time - event.end < 0.5)) continue;
+      edge(time, priority);
+    }
+  }
+  let previous;
+  const changes = [];
+  for (const [time, priority] of [...boundaries].sort(([a], [b]) => a - b)) {
+    const active = activeRoutine(events, id, time);
+    if (priority === 1 && active) continue;
+    const frame = active
+      ? routines.get(active.action)(definition.routines[active.action], time - active.start + 1e-8)
+      : idle(defaults, time - t0 + 1e-8).frame;
+    if (frame !== previous) changes.push({ time, priority, frame });
+    previous = frame;
+  }
+  // 由短暫動作、可選動作到待機依序保留換格。短暫動作的首尾照原時刻顯示。
+  const better = (a, b) => a.priority > b.priority || (a.priority === b.priority && a.time < b.time);
+  const minimumGap = Math.ceil(0.125 * 60) / 60;
+  const spaced = changes.filter((change, i) => {
+    if (change.priority === 3) return true;
+    for (let j = i - 1; j >= 0 && change.time - changes[j].time < minimumGap - 1e-8; j--) {
+      if (better(changes[j], change)) return false;
+    }
+    for (let j = i + 1; j < changes.length && changes[j].time - change.time < minimumGap - 1e-8; j++) {
+      if (better(changes[j], change)) return false;
+    }
+    return true;
+  });
+  const remove = new Set();
+  for (let i = 4; i < spaced.length; i++) {
+    if (spaced[i].time - spaced[i - 4].time < 1 - 1e-8) {
+      const window = spaced.slice(i - 4, i + 1);
+      remove.add(window.reduce((a, b) => better(a, b) ? b : a));
+    }
+  }
+  return spaced.filter((change) => !remove.has(change));
+}
+
+function routine(defaults, elapsed, context) {
+  const { t, world, entry } = context;
+  let tracks = frameTracks.get(world);
+  if (!tracks) {
+    tracks = new Map();
+    frameTracks.set(world, tracks);
+  }
+  const round = Math.floor(t / world.cycle);
+  let cast = tracks.get(round);
+  if (!cast) {
+    if (tracks.size === 4) tracks.delete(tracks.keys().next().value);
+    cast = new Map();
+    tracks.set(round, cast);
+  }
+  if (!cast.has(entry)) cast.set(entry, makeTrack(defaults, context));
+  const current = cast.get(entry).findLast(({ time }) => time <= t);
+  return { pose: defaults.pose, frame: current?.frame ?? idle(defaults, elapsed).frame };
 }
 
 const actions = new Map([['idle', idle], ['routine', routine]]);
@@ -104,6 +178,7 @@ export function actorsAt(t, world) {
     const { floor, x, y, facing, idle: defaults } = definition;
     const entry = active.get(id) ?? { action: 'idle', t0: 0, params: {} };
     return { id, floor, x, y, facing, ...actions.get(entry.action)(
-      { ...defaults, ...entry.params, phase: phaseOf(id) }, Math.max(0, t - entry.t0), { id, t, world, definition }) };
+      { ...defaults, ...entry.params, phase: phaseOf(id) }, Math.max(0, t - entry.t0),
+      { id, t, t0: entry.t0, world, definition, entry }) };
   });
 }
