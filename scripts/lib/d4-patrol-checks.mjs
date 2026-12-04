@@ -20,6 +20,17 @@ const walking = (actor) => actor.mode === 'walk';
 export function checkPatrolRoute(doc) {
   let previous;
   let entered;
+  let breaths = [];
+  const breathPeriods = [];
+  const changes = [];
+  let breathStart;
+  const finishBreaths = (i) => {
+    if (breathStart !== undefined && i - breathStart >= 4.8 * hz) {
+      assert.ok(breaths.length >= 3, '巡視停留缺少完整呼吸週期 ' + previous.floor);
+    }
+    breathStart = undefined;
+    breaths = [];
+  };
   let walkingSamples = 0;
   const sequence = [];
   const durations = [];
@@ -44,6 +55,20 @@ export function checkPatrolRoute(doc) {
       assert.ok(Math.abs(actor.position - points[index]) <= 20, '巡視點超出範圍 ' + actor.floor);
       assert.equal(actor.y, stops[index], '巡視腳底未貼齊地面');
     }
+    if (previous && actor.frame !== previous.frame) changes.push(i);
+    if (!dwell(actor) || actor.frame === 6) finishBreaths(i);
+    if (dwell(actor)) {
+      assert.ok([4, 5, 6].includes(actor.frame), '巡視停留姿勢不符');
+      if (actor.frame !== 6) breathStart ??= i;
+      if (dwell(previous ?? {}) && [4, 5].includes(previous.frame) && actor.frame !== previous.frame) {
+        breaths.push(i);
+        if (breaths.length >= 3) {
+          const seconds = (i - breaths.at(-3)) / hz;
+          assert.ok(seconds >= 1.6 && seconds <= 2.4, '巡視呼吸週期 ' + seconds);
+          breathPeriods.push(seconds);
+        }
+      }
+    }
     if (dwell(previous ?? {})) {
       if (dwell(actor)) assert.equal(actor.position, previous.position, '停留時移動');
       else {
@@ -65,6 +90,7 @@ export function checkPatrolRoute(doc) {
   }
   assert.deepEqual(sequence, [...floors, '1F']);
   assert.equal(durations.length, 4);
+  assert.ok(breathPeriods.length >= durations.length);
   assert.equal(waits.length, 4);
   assert.ok(walkingSamples > 1000);
   for (const center of [1e5, 1e6, 9.99e6, 1e7]) {
@@ -77,8 +103,16 @@ export function checkPatrolRoute(doc) {
     }
   }
   assert.doesNotThrow(() => engineer(doc, 1e7));
-  return '步行 ' + speed.map((n) => n.toFixed(2)).join('–') + ' px/s；停留 ' +
-    durations.slice(0, 4).map((n) => n.toFixed(2)).join('、') + ' 秒，廂內等候 ' + waits.map((n) => n.toFixed(2)).join('、') + ' 秒';
+  let peak = 0;
+  let minGap = Infinity;
+  for (let i = 0, start = 0; i < changes.length; i++) {
+    while (changes[i] - changes[start] >= hz) start++;
+    peak = Math.max(peak, i - start + 1);
+    if (i) minGap = Math.min(minGap, changes[i] - changes[i - 1]);
+  }
+  assert.ok(minGap >= 8 && peak <= 4, '工程師換格間隔或一秒內換格次數超限');
+  return '最短換格間隔 ' + (minGap / hz).toFixed(3) + ' 秒，任一秒最多 ' + peak + ' 次；步行 ' + speed.map((n) => n.toFixed(2)).join('–') + ' px/s；停留 ' +
+    durations.slice(0, 4).map((n) => n.toFixed(2)).join('、') + ' 秒，呼吸週期 ' + Math.min(...breathPeriods) + '–' + Math.max(...breathPeriods) + ' 秒，廂內等候 ' + waits.map((n) => n.toFixed(2)).join('、') + ' 秒';
 }
 
 export function engineerExclusion(t, doc) {

@@ -391,7 +391,16 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
     }
     const normalizedPhases = [...transitions.values()].map(([a, b, c]) => a / (c - a));
     assert.ok(Math.max(...normalizedPhases) - Math.min(...normalizedPhases) > 0.05, '五個人物呼吸同相位');
-    add('D4-actor-idle', true, '正常與停機各取樣 10 秒，格號、週期、頻率與相位均符合');
+    const patrolPeaks = [0, 1].map((cycle) => actorLight(doc, compose, {
+      cast: doc,
+      cycle,
+      include: (before, after) => after.id === 'eng' && !after.riding && !before.riding &&
+        before.mode === after.mode && before.x === after.x && before.y === after.y &&
+        [4, 5].includes(before.frame) && [4, 5].includes(after.frame),
+    }).eng);
+    assert.ok(patrolPeaks.every((peak) => peak > 0 && peak < 0.06), '工程師巡視待機亮度差不符');
+    add('D4-actor-idle', true, '正常與停機各取樣 10 秒，格號、週期、頻率與相位均符合；工程師巡視待機亮度差最大 ' +
+      Math.max(...patrolPeaks).toFixed(4));
   });
 
   await guard('D4-actor-interface', () => {
