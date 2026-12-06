@@ -31,7 +31,7 @@ export async function bootD4() {
   const demo = new URLSearchParams(location.search).get('fx') === 'demo';
   if (demo) doc.effects = await loadJson('data/d4-fx-demo.json');
   const world = createD4World({ doc, numbers });
-  const comp = createCompositor({ doc, world, demo });
+  const comp = createCompositor({ doc, world });
 
   document.body.classList.add('d4');
   document.body.classList.toggle('kiosk', mode.kiosk);

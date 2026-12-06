@@ -196,9 +196,9 @@ export async function runFxChecks({ ROOT, add, guard, json }) {
       assert.equal(effectsAt(i / 60, walkWorld).bubble?.placement, expected, '泡泡擺法遲滯，第 ' + i + ' 格');
     }
     const w = setup();
-    const comp = createCompositor({ doc: demo, world: w, demo: true });
+    const comp = createCompositor({ doc: demo, world: w });
     const without = { ...demo, effects: { ...demo.effects, script: script.filter((e) => e.kind !== 'bubble') } };
-    const control = createCompositor({ doc: without, world: worldFor(without), demo: true });
+    const control = createCompositor({ doc: without, world: worldFor(without) });
     assert.deepEqual(bubbles.slice(0, 11).map((e) => e.symbols), names.map((name) => [name]));
     assert.deepEqual(bubbles.slice(11).map((e) => e.symbols), [['look', 'gear'], ['q', 'ai'], ['fix', 'ok'], ['q']]);
     assert.equal(bubbles.at(-1).basis, 'bystander');
@@ -251,6 +251,8 @@ export async function runFxChecks({ ROOT, add, guard, json }) {
       const above = placement === 'above';
       assert.ok(above || placement === 'left' || placement === 'right', '泡泡擺法 ' + t);
       if (eng.riding) assert.ok(shaft && above, '搭電梯時泡泡必須在頭頂 ' + t);
+      const eligibleForHigher = !previous || i - lastChange >= 30;
+      const switched = placement !== previous?.placement;
       if (previous) {
         if (eng.riding && previous.eng.riding && eng.floor !== previous.eng.floor) crossedFloor = true;
         if (shaft !== previous.shaft) {
@@ -304,6 +306,12 @@ export async function runFxChecks({ ROOT, add, guard, json }) {
         }
       } else {
         assert.ok(!shaft, '側邊泡泡超出室內 ' + t);
+        if (eligibleForHigher || switched) {
+          for (let l = 0; l <= 8; l++) {
+            assert.ok(!aboveCandidate(preferred, l) && !aboveCandidate(-preferred, l),
+              '泡泡逾半秒仍未回到合法的上方位置 ' + t);
+          }
+        }
         const side = placement === 'left' ? -1 : 1;
         const headXs = head.map(([x]) => x);
         const edge = side < 0 ? Math.min(...headXs) : Math.max(...headXs);
@@ -356,7 +364,7 @@ export async function runFxChecks({ ROOT, add, guard, json }) {
 
   await guard('D4-fx-beacon', () => {
     const w = setup();
-    const comp = createCompositor({ doc: demo, world: w, demo: true });
+    const comp = createCompositor({ doc: demo, world: w });
     const phaseSamples = [-1 / 60, 0, 1 / 60, 3, 46.5, 95.125, 105, 125.875, 140, 172.5, 179 + 59 / 60];
     const sampleTimes = [180, 360, 9_999_900].flatMap((start) => phaseSamples.map((phase) => start + phase));
     for (const t of sampleTimes) {
@@ -466,7 +474,7 @@ export async function runFxChecks({ ROOT, add, guard, json }) {
     const w = setup();
     const result = measureFxFlicker({
       timeAt: (t) => effectsAt(t, w),
-      render: createCompositor({ doc: demo, world: w, demo: true }).render,
+      render: createCompositor({ doc: demo, world: w }).render,
       floorNeon: L.neon,
       locations: { ...lamps, roof: L.roofLamp },
     });
