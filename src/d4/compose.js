@@ -131,10 +131,10 @@ export function createCompositor({ doc, world, demo = false }) {
   })();
 
   // ---------- 一幀 ----------
-  function render(t, { omitParts = false, omitActors = false, omitEffects = false } = {}) {
+  function render(t, { omitParts = false, omitActors = false, omitEffects = false, effectTime = t } = {}) {
     const S = world.at(t);
     const st = S.state; const m = S.m;
-    const effects = omitEffects ? null : effectsAt(t, world);
+    const effects = omitEffects ? null : effectsAt(effectTime, world);
     const buf = lit(st).slice();
     const set = (x, y, c) => { if (x >= 0 && x < W && y >= 0 && y < H) buf[y * W + x] = c; };
     const fill = (x, y, w, h, c) => { for (let j = y; j < y + h; j += 1) for (let i = x; i < x + w; i += 1) set(i, j, c); };

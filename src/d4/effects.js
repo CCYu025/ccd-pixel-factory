@@ -37,7 +37,17 @@ const frameFor = (doc, actor) => actorFrames[doc.actors.definitions[actor.id].at
 const inShaft = (eng) => Math.round(eng.position) < LAYOUT.shaft.x1 &&
   (eng.mode === 'elevator' || eng.mode === 'walk');
 
-function bubbleAt(doc, entry, cast) {
+const placementPlans = new WeakMap();
+const cooldown = 0.5;
+const phaseAt = (t, period) => {
+  const phase = t % period;
+  // 大時間值的加減可能使 60fps 格線落到前一格。
+  const grid = Math.round(phase * 60) / 60;
+  return Math.abs(phase - grid) < 2e-9 ? grid % period : phase;
+};
+const placementCycle = (doc, period) => Math.max(period, doc.actors.patrol?.period ?? period);
+
+function bubbleCandidates(doc, entry, cast) {
   const eng = cast.find(({ id }) => id === 'eng');
   const actorPixels = [];
   drawActor((x, y) => actorPixels.push([x, y]), eng, frameFor(doc, eng));
@@ -64,31 +74,40 @@ function bubbleAt(doc, entry, cast) {
     return fits ? bubble : null;
   };
   const preferred = eng.mode === 'walk' && eng.facing === 'left' ? 1 : -1;
-  for (let lift = 0; lift <= (shaft ? 2 : 8); lift++) for (const side of [preferred, -preferred]) {
-    const y = top - (shaft ? 25 : 24) - lift;
-    const center = Math.round(middle);
-    const x = Math.max(bounds.x0, Math.min(bounds.x1 - w, center + (side < 0 ? 4 - w : -4)));
-    const tip = Math.max(x, Math.min(x + w - 1, center));
-    if (Math.abs(tip - middle) > 3) continue;
-    const bubble = candidate(x, y, { x: tip, y: top - 1 - lift }, 'above');
-    if (bubble) return bubble;
+  const choices = [];
+  for (const side of [preferred, -preferred]) {
+    let above;
+    for (let lift = 0; lift <= (shaft ? 2 : 8); lift++) {
+      const y = top - (shaft ? 25 : 24) - lift;
+      const center = Math.round(middle);
+      const x = Math.max(bounds.x0, Math.min(bounds.x1 - w, center + (side < 0 ? 4 - w : -4)));
+      const tip = Math.max(x, Math.min(x + w - 1, center));
+      if (Math.abs(tip - middle) > 3 || (x + (w - 1) / 2 - middle) * side <= 0) continue;
+      const bubble = candidate(x, y, { x: tip, y: top - 1 - lift }, 'above');
+      if (bubble) { above = bubble; break; }
+    }
+    if (above) { choices.push(above); break; }
   }
-  if (shaft) return null;
+  if (shaft) return choices;
 
   const left = Math.min(...head.map(([x]) => x));
   const right = Math.max(...head.map(([x]) => x));
   const headY = (top + Math.max(...head.map(([, y]) => y))) / 2;
-  for (const side of [-1, 1]) for (const offset of [0, 1, -1, 2, -2, 3, -3]) {
-    const y = Math.round(headY - 10.5 + offset);
-    if (Math.abs(y + 10.5 - headY) > 3) continue;
-    const edge = side < 0 ? left : right;
-    for (const gap of [5, 6]) {
-      const x = side < 0 ? edge - gap - w + 1 : edge + gap;
-      const bubble = candidate(x, y, { x: edge + side * (gap - 4), y: y + 11 }, side < 0 ? 'left' : 'right');
-      if (bubble) return bubble;
+  for (const side of [preferred, -preferred]) {
+    const placement = side < 0 ? 'left' : 'right';
+    for (const offset of [0, 1, -1, 2, -2, 3, -3]) {
+      const y = Math.round(headY - 10.5 + offset);
+      if (Math.abs(y + 10.5 - headY) > 3) continue;
+      const edge = side < 0 ? left : right;
+      for (const gap of [5, 6]) {
+        const x = side < 0 ? edge - gap - w + 1 : edge + gap;
+        const bubble = candidate(x, y, { x: edge + side * (gap - 4), y: y + 11 }, placement);
+        if (bubble) { choices.push(bubble); break; }
+      }
+      if (choices.at(-1)?.placement === placement) break;
     }
   }
-  return null;
+  return choices;
 }
 
 export function validateEffects(doc) {
@@ -146,7 +165,8 @@ export function validateEffects(doc) {
   if (!bubbles.length) return;
   const patrolPeriod = doc.actors.patrol?.period ?? period;
   if (patrolPeriod % period && period % patrolPeriod) throw new Error('效果與巡視週期未對齊');
-  const cycle = Math.max(period, patrolPeriod);
+  const cycle = placementCycle(doc, period);
+  const transitions = [];
   let previous, lastChange = -Infinity;
   for (let offset = 0; offset < cycle * 2; offset += period) for (const entry of bubbles) {
     const a = offset + entry.t0, b = offset + entry.t1;
@@ -155,30 +175,38 @@ export function validateEffects(doc) {
     times.push(b - Math.min(1e-7, (b - a) / 2));
     if (previous?.end !== a) { previous = undefined; lastChange = -Infinity; }
     for (const t of times) {
-      const cast = actorsAt(t, doc);
-      const eng = cast.find(({ id }) => id === 'eng');
-      const bubble = bubbleAt(doc, entry, cast);
-      if (!bubble) fail(entry.i, t.toFixed(3) + ' 秒無泡泡位置');
-      const above = bubble.placement === 'above';
-      if (previous && previous.above !== above) {
-        if ((previous.eng.x === eng.x && previous.eng.y === eng.y) || t - lastChange < 0.5 - 1e-8) {
-          fail(entry.i, t.toFixed(3) + ' 秒泡泡擺法切換無效');
-        }
-        lastChange = t;
+      const choices = bubbleCandidates(doc, entry, actorsAt(phaseAt(t, cycle), doc));
+      if (!choices.length) fail(entry.i, t.toFixed(3) + ' 秒無泡泡位置');
+      const current = choices.find((choice) => choice.placement === previous?.placement);
+      const elapsed = t - lastChange;
+      if (previous && !current && elapsed < cooldown - 1e-8) {
+        fail(entry.i, t.toFixed(3) + ' 秒泡泡擺法被迫在半秒內切換');
       }
-      previous = { above, eng, end: b };
+      const { placement } = current && elapsed < cooldown - 1e-8 ? current : choices[0];
+      if (placement !== previous?.placement) {
+        if (previous) lastChange = t;
+        if (t >= cycle) transitions.push({ time: t - cycle, placement });
+      }
+      previous = { placement, end: b };
     }
   }
+  placementPlans.set(doc, transitions);
 }
 
 export function effectsAt(t, world) {
   const doc = world.doc ?? world;
   const { period, script } = doc.effects ?? { period: 90, script: [] };
-  const phase = t % period;
+  const phase = phaseAt(t, period);
   const state = { bubble: null, beacon: null, roof: false, dimFloors: [] };
   for (const e of script) {
     if (phase < e.t0 || phase >= e.t1) continue;
-    if (e.kind === 'bubble') state.bubble = bubbleAt(doc, e, actorsAt(t, doc));
+    if (e.kind === 'bubble') {
+      const cycleTime = phaseAt(t, placementCycle(doc, period));
+      const plan = placementPlans.get(doc);
+      const placement = plan?.findLast(({ time }) => time <= cycleTime + 2e-9)?.placement;
+      const choices = bubbleCandidates(doc, e, actorsAt(cycleTime, doc));
+      state.bubble = choices.find((choice) => choice.placement === placement) ?? choices[0] ?? null;
+    }
     if (e.kind === 'beacon') {
       state.beacon = { floor: e.floor, frame: Math.floor((phase - e.t0) * 8) % 8 };
       state.dimFloors.push(e.floor);

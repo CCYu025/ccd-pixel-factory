@@ -248,7 +248,6 @@ export async function runFxChecks({ ROOT, add, guard, json, withPage }) {
           assert.ok((footX < L.shaft.x1) !== (previous.footX < L.shaft.x1), '泡泡井道切換與腳底跨界不同格 ' + t);
         }
         if (above !== previous.above) {
-          assert.ok(eng.x !== previous.eng.x || eng.y !== previous.eng.y, '泡泡切換時工程師沒有移動 ' + t);
           assert.ok(i - lastChange >= 30, '泡泡擺法切換間隔小於半秒 ' + t);
           lastChange = i;
         }
@@ -260,10 +259,40 @@ export async function runFxChecks({ ROOT, add, guard, json, withPage }) {
       const width = 18 * e.symbols.length + 4;
       const { x: bx, y: by } = bubble;
       assert.ok([bx, by, tail.x, tail.y].every(Number.isInteger), '泡泡座標必須為整數 ' + t);
+      const other = new Set(cast.filter((a) => a.id !== 'eng').flatMap((a) => actorPixels(a, demo)).map(([x, y]) => pos(x, y)));
+      const bounds = shaft ? L.shaft : { ...L.interior, ...L.floors[eng.floor] };
+      const forbidden = [...fixed, L.neon[eng.floor]];
+      const safe = (x, y) => {
+        const p = pos(x, y);
+        return has(x, y, bounds) && !face.has(p) && (shaft ||
+          (!other.has(p) && !rackPixels.has(p) && !forbidden.some((box) => has(x, y, box))));
+      };
+      const fits = (candidate) => {
+        let legal = true;
+        drawBubble((x, y) => { legal &&= safe(x, y); }, candidate);
+        return legal;
+      };
+      const preferred = eng.mode === 'walk' && eng.facing === 'left' ? 1 : -1;
+      const sideOf = (x) => Math.sign(x + (width - 1) / 2 - middle);
+      const aboveCandidate = (side, lift) => {
+        const center = Math.round(middle);
+        const x = Math.max(bounds.x0, Math.min(bounds.x1 - width, center + (side < 0 ? 4 - width : -4)));
+        const tip = Math.max(x, Math.min(x + width - 1, center));
+        if (sideOf(x) !== side || Math.abs(tip - middle) > 3) return false;
+        return fits({ ...bubble, x, y: top - (shaft ? 25 : 24) - lift,
+          placement: 'above', tail: { x: tip, y: top - 1 - lift } });
+      };
       if (above) {
-        assert.ok(Math.abs(tail.x - middle) <= 3 && tail.y < top && tail.y >= by + 23, '泡泡尾巴 ' + t);
+        const lift = top - 1 - tail.y;
         const gap = top - (by + 21);
-        assert.ok(gap >= 2 && gap <= (shaft ? 6 : 14), '泡泡高度 ' + t);
+        assert.ok(lift >= 0 && lift <= (shaft ? 2 : 8) && gap >= 2 + lift && gap <= 6 + lift, '泡泡間距與抬高量不符 ' + t);
+        assert.ok(lift === 0 || !aboveCandidate(sideOf(bx), lift - 1), '泡泡抬高超過需要 ' + t);
+        assert.ok(Math.abs(tail.x - middle) <= 3 && tail.y < top && tail.y >= by + 23, '泡泡尾巴 ' + t);
+        if (sideOf(bx) !== preferred) {
+          for (let l = 0; l <= (shaft ? 2 : 8); l++) {
+            assert.ok(!aboveCandidate(preferred, l), '泡泡偏離可用的預設側 ' + t);
+          }
+        }
       } else {
         assert.ok(!shaft, '側邊泡泡超出室內 ' + t);
         const side = placement === 'left' ? -1 : 1;
@@ -284,7 +313,6 @@ export async function runFxChecks({ ROOT, add, guard, json, withPage }) {
         }
         if (eng.mode === 'dwell') sideStops.add(eng.floor);
       }
-      const other = new Set(cast.filter((a) => a.id !== 'eng').flatMap((a) => actorPixels(a, demo)).map(([x, y]) => pos(x, y)));
       const canvas = comp.render(t).indices;
       for (const [p, color] of pixels) {
         assert.equal(canvas[p], color, '泡泡合成少畫或顏色錯誤 ' + t);
@@ -309,6 +337,20 @@ export async function runFxChecks({ ROOT, add, guard, json, withPage }) {
   await guard('D4-fx-beacon', () => {
     const w = setup();
     const comp = createCompositor({ doc: demo, world: w, demo: true });
+    const phaseSamples = [-1 / 60, 0, 1 / 60, 3, 46.5, 95.125, 105, 125.875, 140, 172.5, 179 + 59 / 60];
+    const sampleTimes = [180, 360, 9_999_900].flatMap((start) => phaseSamples.map((phase) => start + phase));
+    for (const t of sampleTimes) {
+      for (const k of [0, 1, 7, 55555]) {
+        assert.deepEqual(effectsAt(t + 180 * k, w), effectsAt(t % 180, w), '效果相位不一致 ' + t + ' / ' + k);
+      }
+    }
+    // 場景時鐘固定，效果時鐘跨週期，讓雜湊只比較效果合成。
+    for (const t of [46.5, 105.125, 141]) {
+      const expected = sha256(comp.render(t).indices);
+      for (const k of [1, 7, 55555]) {
+        assert.equal(sha256(comp.render(t, { effectTime: t + 180 * k }).indices), expected, '效果合成雜湊不一致 ' + t);
+      }
+    }
     assert.deepEqual(beacons.map(({ floor }) => floor), floors);
     for (const e of beacons) assert.equal(e.t1 - e.t0, 6);
     assert.equal(roof.t1 - roof.t0, 4);
