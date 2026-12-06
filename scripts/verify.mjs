@@ -3,7 +3,7 @@ import { runFxChecks } from './lib/d4-fx-checks.mjs';
 // 輸出 JSON（{pass, checks:[{id, pass, detail, ms}]}）到 stdout，並寫入 verify-result.json；結束碼反映結果。
 import { createServer } from 'node:http';
 import { Worker } from 'node:worker_threads';
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Browser, Page } from './lib/cdp.mjs';
@@ -20,7 +20,9 @@ const json = (rel) => readJson(read, rel);
 const started = performance.now();
 // VERIFY_ONLY=正規表示式：只跑符合的檢查（突變測試時加速用；CI 與一般使用不設定）
 const ONLY = process.env.VERIFY_ONLY ? new RegExp(process.env.VERIFY_ONLY) : null;
-const selected = (id) => !ONLY || ONLY.test(id);
+const ambientIds = ['D4-motion-light', 'D4-patrol-flicker', 'D4-rain', 'D4-window-step'];
+const selected = (id) => !ONLY || ONLY.test(id) ||
+  (id === 'D4-ambient' && ambientIds.some((child) => ONLY.test(child)));
 const runner = createCheckRunner(selected, started);
 const { checks, add, guard } = runner;
 // 總 watchdog：300 秒仍未結束就印出失敗結果並結束（只關自己啟動的瀏覽器），不讓 verify 無限等待
@@ -664,7 +666,23 @@ await guard('L1-4 deidentify', () => {
 });
 // 名稱掃描與其他檢查共用同一份檔案規則，並行執行以減少等待。
 const localNamesId = 'L1-4b local-names';
-const localNames = selected(localNamesId) ? new Promise((done) => {
+let scanSelfTestError;
+if (selected(localNamesId)) {
+  const fixture = mkdtempSync(join(ROOT, '.scan-fixture-'));
+  const file = join(fixture, 'fixture.txt');
+  try {
+    const term = 'syntheticquartzneedle';
+    writeFileSync(file, term, 'utf8');
+    const { hits } = scanRepo(fixture, '', entriesFromTerms([term]));
+    if (!hits.some(({ file, kind }) => file === 'fixture.txt' && kind === 'hash:local')) {
+      scanSelfTestError = '合成詞未經同一條 repo 掃描路徑命中';
+    }
+  } finally {
+    if (existsSync(file)) unlinkSync(file);
+    rmdirSync(fixture);
+  }
+}
+const localNames = selected(localNamesId) && !scanSelfTestError ? new Promise((done) => {
   const worker = new Worker(`
     const { parentPort, workerData } = require('node:worker_threads');
     const { readFileSync } = require('node:fs');
@@ -1811,6 +1829,7 @@ try {
 }
 
 await guard(localNamesId, async () => {
+  if (scanSelfTestError) { add(localNamesId, false, scanSelfTestError); return; }
   const parts = ['虛構', '詞彙', '樣本'];
   const entries = entriesFromTerms([parts.join('')]);
   const separators = ['-', '.', '　', '·', '・', '/', '\\'];
