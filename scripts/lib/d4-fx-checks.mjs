@@ -9,6 +9,7 @@ import { createCompositor } from '../../src/d4/compose.js';
 import { createD4World } from '../../src/d4/state.js';
 import { drawBubble, drawLamp, effectsAt, lamps, sweepPixels } from '../../src/d4/effects.js';
 import { LAYOUT as L } from '../../src/art/bg-layout.js';
+import { racks } from '../../src/art/sprites.js';
 import { DIM, getMask, ZONES } from '../../src/art/bg-light.js';
 import { SYMBOLS } from '../../src/art/symbols.js';
 import { unpackBytes } from '../../src/art/codec.js';
@@ -48,7 +49,7 @@ function actorPixels(actor, doc) {
   return out;
 }
 
-export async function runFxChecks({ ROOT, add, guard, json }) {
+export async function runFxChecks({ ROOT, add, guard, json, withPage }) {
   const base = json('data/d4-world.json');
   const demo = { ...base, effects: json('data/d4-fx-demo.json') };
   const numbers = json('data/numbers.json');
@@ -120,6 +121,13 @@ export async function runFxChecks({ ROOT, add, guard, json }) {
     const cold = performance.now();
     assert.equal(effectsAt(1e7, w).bubble, null);
     assert.ok(performance.now() - cold < 50);
+    if (withPage) {
+      await withPage('?d4&fx=demo&static&t=4', { width: 960, height: 600 }, async (pg) => {
+        const loaded = await pg.eval('({ effects: __pf.doc.effects, time: __pf.frame().info.t })');
+        assert.deepEqual(loaded.effects, demo.effects);
+        assert.equal(loaded.time, 4);
+      });
+    }
     add('D4-fx-default', true, '七個取樣時間的合成雜湊一致');
   });
 
@@ -128,6 +136,17 @@ export async function runFxChecks({ ROOT, add, guard, json }) {
     assert.deepEqual(bubbles.slice(0, 11).map((e) => e.symbols), names.map((name) => [name]));
     assert.deepEqual(bubbles.slice(11).map((e) => e.symbols), [['look', 'gear'], ['q', 'ai'], ['fix', 'ok'], ['q']]);
     assert.equal(bubbles.at(-1).basis, 'bystander');
+    const rackPixels = new Set();
+    for (const [i, rect] of L.racks.entries()) {
+      const atlas = racks[i % 3];
+      const width = rect.x1 - rect.x0;
+      const ledIndices = new Set(atlas.leds);
+      for (let y = 0; y < atlas.h; y++) for (let x = 0; x < width; x++) {
+        const col = Math.floor(x * atlas.w / width);
+        const reflected = i >= 3 ? atlas.w - 1 - col : col;
+        if (ledIndices.has(y * atlas.w + reflected)) rackPixels.add(pos(rect.x0 + x, rect.y0 + y));
+      }
+    }
     const fixed = [{ x0: 246, y0: 118, x1: 272, y1: 135 },
       ...floors.map((_, i) => ({ x0: 886, x1: 895, y0: tops[i], y1: tops[i] + 7 })),
       { x0: 822, y0: 9, x1: 831, y1: 16 }, ...L.screens.map(({ frame }) => frame), L.b2Screen.glass];
@@ -158,7 +177,7 @@ export async function runFxChecks({ ROOT, add, guard, json }) {
       for (const p of pixels.keys()) {
         const x = p % 960, y = Math.floor(p / 960);
         assert.ok(has(x, y, { ...L.interior, ...L.floors[eng.floor] }), '泡泡超出室內 ' + t);
-        assert.ok(!other.has(p) && ![...fixed, L.neon[eng.floor]].some((box) => has(x, y, box)), '泡泡遮住禁區 ' + t);
+        assert.ok(!other.has(p) && !rackPixels.has(p) && ![...fixed, L.neon[eng.floor]].some((box) => has(x, y, box)), '泡泡遮住禁區 ' + t);
         assert.ok(x >= bubble.x && x < bubble.x + width && y >= bubble.y && y < bubble.y + 26);
       }
       assert.equal(pixels.get(pos(bubble.x + 1, bubble.y + 3)), 63);
@@ -176,6 +195,9 @@ export async function runFxChecks({ ROOT, add, guard, json }) {
     assert.deepEqual(beacons.map(({ floor }) => floor), floors);
     for (const e of beacons) assert.equal(e.t1 - e.t0, 6);
     assert.equal(roof.t1 - roof.t0, 4);
+    const lampFrames = Array.from({ length: 8 }, (_, i) =>
+      [...raster((set) => drawLamp(set, { x: 0, y: 0 }, true, i)).values()].join(','));
+    assert.equal(new Set(lampFrames).size, 8);
     const mask = getMask();
     const checked = new Set();
     const sweeps = new Map();
@@ -221,7 +243,7 @@ export async function runFxChecks({ ROOT, add, guard, json }) {
         const zone = ZONES.find((z) => z.key === floor + '-neon').id;
         for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
           const p = pos(x, y);
-          if (mask[p] === zone) assert.equal(frame[p], floor === e?.floor ? DIM[normal[p]] : normal[p], '霓虹燈條 ' + floor);
+          if (mask[p] === zone) assert.equal(frame[p], floor === e?.floor ? DIM[normal[p]] ?? normal[p] : normal[p], '霓虹燈條 ' + floor);
         }
       }
     }

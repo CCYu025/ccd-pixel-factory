@@ -1788,7 +1788,7 @@ try {
     checks.splice(actorIndex, 0, ...actors.checks);
   }
 
-  await runFxChecks({ ROOT, add, guard, json });
+  await runFxChecks({ ROOT, add, guard, json, withPage });
   await runD4({ ROOT, add, guard, selected, withPage, withIsolatedPage, json, numbers, SEG_INV, flash: { mkDet, analyzeAll, WCAG_CASES, DET_SRC, COMPACT_SRC, COMPACT_LIMIT, GW, GH, BW, AREA_PX, FPS_W, scanWithDeadline }, allRequests, allFailed, origin, ambient, doc: d4Doc });
 
   // ---------- 引擎行為：delta 夾住、reduced-motion、?static ----------

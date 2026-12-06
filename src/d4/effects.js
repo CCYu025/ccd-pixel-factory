@@ -84,20 +84,35 @@ export function validateEffects(doc) {
   }
   for (const [kind, entries] of Object.entries(tracks)) {
     entries.sort((a, b) => a.t0 - b.t0);
-    let start = entries[0]?.t0;
-    let lastChange = start;
-    for (const [n, entry] of entries.entries()) {
+    const gaps = entries.map((entry, n) => {
       const next = entries[(n + 1) % entries.length];
       const gap = next.t0 + (n === entries.length - 1 ? period : 0) - entry.t1;
       if (gap < -1e-8) fail(next.i, '時段重疊');
-      if (kind !== 'bubble') continue;
-      if (n && entries[n - 1].t1 === entry.t0 && entries[n - 1].symbols.join() !== entry.symbols.join()) {
-        if (entry.basis !== entries[n - 1].basis || entry.t0 - lastChange < 0.5) fail(entry.i, '泡泡更換過快或變更描邊');
-        lastChange = entry.t0;
+      return gap;
+    });
+    if (kind !== 'bubble' || !entries.length) continue;
+    const breakAfter = gaps.findIndex((gap) => gap > 1e-8);
+    const begin = (breakAfter + 1) % entries.length;
+    let visible = 0;
+    let sinceSwap = Infinity;
+    for (let n = 0; n < entries.length; n++) {
+      const i = (begin + n) % entries.length;
+      const current = entries[i], next = entries[(i + 1) % entries.length];
+      visible += current.t1 - current.t0;
+      sinceSwap += current.t1 - current.t0;
+      if (gaps[i] > 1e-8) {
+        if (gaps[i] < 0.5 || visible < 1) fail(current.i, '泡泡顯示過短或間隔不足');
+        visible = 0;
+        sinceSwap = Infinity;
+      } else {
+        if (current.basis !== next.basis) fail(next.i, '同一次泡泡的描邊必須一致');
+        if (current.symbols.join() !== next.symbols.join()) {
+          if (sinceSwap < 0.5) fail(next.i, '泡泡更換過快');
+          sinceSwap = 0;
+        }
       }
-      if (gap > 0 && (gap < 0.5 || entry.t1 - start < 1)) fail(entry.i, '泡泡顯示過短或間隔不足');
-      if (gap > 0) { start = next.t0; lastChange = start; }
     }
+    if (breakAfter < 0 && period < 1) fail(entries[0].i, '泡泡顯示過短');
   }
   const bubbles = tracks.bubble;
   if (!bubbles.length) return;
@@ -150,12 +165,12 @@ export function drawBubble(set, { symbols, x, y, tail, basis }) {
 }
 
 export function drawLamp(set, rect, on, frame = 0) {
-  const reflector = [2, 3, 4, 5, 6, 5, 4, 3][frame];
+  const [glintX, glintY] = [[4, 1], [6, 1], [7, 2], [6, 3], [4, 4], [2, 3], [1, 2], [2, 1]][frame];
   for (let y = 0; y < 7; y++) for (let x = 0; x < 9; x++) {
     if ((y === 0 && (x < 2 || x > 6)) || (y === 1 && (x === 0 || x === 8))) continue;
     const color = y >= 5 ? 64 : !on ? 65 :
       (y === 2 || y === 3) && x === 4 ? ROLE.bubble :
-      x === reflector && y > 0 ? ROLE.ngDark : ROLE.alarmRed;
+      x === glintX && y === glintY ? ROLE.ngDark : ROLE.alarmRed;
     set(rect.x + x, rect.y + y, color);
   }
 }
