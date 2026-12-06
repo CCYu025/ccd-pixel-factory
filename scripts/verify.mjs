@@ -851,9 +851,50 @@ const FRAME_HASH = `(async () => {
 
 try {
   browser = await Browser.launch(); watchdogBrowser = browser;
+// L1-8b kiosk 長跑：加速時鐘 1 小時，每 15 分鐘量一次記憶體；總成長 ≤1MB，且最後 15 分鐘的成長（斜率）≤0.1MB，抓得到緩慢洩漏
+async function measureKioskSoak(pg) {
+  await pg.send('HeapProfiler.collectGarbage');
+  const before = (await pg.send('Runtime.getHeapUsage')).usedSize;
+  const t0 = await pg.eval('__pf.ticks()');
+  const chunks = [];
+  let prev = before;
+  for (let i = 0; i < 4; i += 1) {
+    await pg.eval(`__pf.advance(${15 * 60})`);
+    await pg.send('HeapProfiler.collectGarbage');
+    const now = (await pg.send('Runtime.getHeapUsage')).usedSize;
+    chunks.push((now - prev) / 1048576);
+    prev = now;
+  }
+  const t1 = await pg.eval('__pf.ticks()');
+  const growthMB = (prev - before) / 1048576;
+  const stepsExpected = Math.floor((3600) / (1 / 12));
+  const probs = [];
+  if (pg.errors.length) probs.push(`主控台錯誤 ${pg.errors.length}：${pg.errors[0]}`);
+  if (growthMB > 1) probs.push(`記憶體成長 ${growthMB.toFixed(2)}MB 超過 1MB`);
+  if (chunks[3] > 0.1) probs.push(`最後 15 分鐘仍成長 ${chunks[3].toFixed(2)}MB（斜率超過 0.1MB，疑似洩漏）`);
+  if (t1 - t0 < stepsExpected) probs.push(`時鐘只走了 ${t1 - t0} 步（應 ${stepsExpected}）`);
+  return { pass: probs.length === 0, detail: probs.length ? probs.join('；') : `加速時鐘 1 小時（${t1 - t0} 步），主控台錯誤 0，記憶體總成長 ${growthMB.toFixed(2)}MB（門檻 1MB），每 15 分鐘 ${chunks.map((c) => c.toFixed(2)).join('／')}MB（最後一段門檻 0.1MB）` };
+}
+
 
 
   // ============================================================
+  // ?????????????????????????????
+  const kioskSoak = selected('L1-8b kiosk-soak') ? (async () => {
+    const began = performance.now();
+    const { browserContextId } = await browser.send('Target.createBrowserContext', { disposeOnDetach: true });
+    let page;
+    try {
+      page = await Page.open(browser, `${origin}/index.html?kiosk`, { width: 1280, height: 720, browserContextId });
+      const result = await measureKioskSoak(page);
+      return { result, page, ms: Math.round(performance.now() - began) };
+    } finally {
+      if (page) await page.close();
+      await browser.send('Target.disposeBrowserContext', { browserContextId });
+    }
+  })().catch((error) => ({ error })) : null;
+
+
   // 瀏覽器端的共用工具：在頁面內逐格渲染並量測「畫出來的像素」（獨立於資料模型）
   // ============================================================
   const PALINT = PALETTE_HEX.map((h) => parseInt(h.slice(1), 16));
@@ -1038,30 +1079,12 @@ try {
     }
     add('L1-8a static-deterministic', hashes[0] === hashes[1], `兩次 ?static 畫面雜湊${hashes[0] === hashes[1] ? '相同' : '不同'}：${hashes[0].slice(0, 12)} / ${hashes[1].slice(0, 12)}`);
   });
-  // L1-8b kiosk 長跑：加速時鐘 1 小時，每 15 分鐘量一次記憶體；總成長 ≤1MB，且最後 15 分鐘的成長（斜率）≤0.1MB，抓得到緩慢洩漏
-  await guard('L1-8b kiosk-soak', () => withPage('?kiosk', { width: 1280, height: 720 }, async (pg) => {
-    await pg.send('HeapProfiler.collectGarbage');
-    const before = (await pg.send('Runtime.getHeapUsage')).usedSize;
-    const t0 = await pg.eval('__pf.ticks()');
-    const chunks = [];
-    let prev = before;
-    for (let i = 0; i < 4; i += 1) {
-      await pg.eval(`__pf.advance(${15 * 60})`);
-      await pg.send('HeapProfiler.collectGarbage');
-      const now = (await pg.send('Runtime.getHeapUsage')).usedSize;
-      chunks.push((now - prev) / 1048576);
-      prev = now;
-    }
-    const t1 = await pg.eval('__pf.ticks()');
-    const growthMB = (prev - before) / 1048576;
-    const stepsExpected = Math.floor((3600) / (1 / 12));
-    const probs = [];
-    if (pg.errors.length) probs.push(`主控台錯誤 ${pg.errors.length}：${pg.errors[0]}`);
-    if (growthMB > 1) probs.push(`記憶體成長 ${growthMB.toFixed(2)}MB 超過 1MB`);
-    if (chunks[3] > 0.1) probs.push(`最後 15 分鐘仍成長 ${chunks[3].toFixed(2)}MB（斜率超過 0.1MB，疑似洩漏）`);
-    if (t1 - t0 < stepsExpected) probs.push(`時鐘只走了 ${t1 - t0} 步（應 ${stepsExpected}）`);
-    add('L1-8b kiosk-soak', probs.length === 0, probs.length ? probs.join('；') : `加速時鐘 1 小時（${t1 - t0} 步），主控台錯誤 0，記憶體總成長 ${growthMB.toFixed(2)}MB（門檻 1MB），每 15 分鐘 ${chunks.map((c) => c.toFixed(2)).join('／')}MB（最後一段門檻 0.1MB）`);
-  }));
+  await guard('L1-8b kiosk-soak', async () => {
+    const { result, error, ms, page } = await kioskSoak;
+    if (page) collect(page);
+    if (error) throw error;
+    add('L1-8b kiosk-soak', result.pass, result.detail, ms);
+  });
 
 
 
