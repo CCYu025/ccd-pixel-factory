@@ -140,15 +140,6 @@ export function createCompositor({ doc, world, demo = false }) {
     const fill = (x, y, w, h, c) => { for (let j = y; j < y + h; j += 1) for (let i = x; i < x + w; i += 1) set(i, j, c); };
     const info = { t, state: st, segId: S.segId, speedText: S.speedText, cells: new Array(B1_CELLS.length).fill(null), dots: 0, tableParts: 0 };
 
-    for (const floor of effects?.dimFloors ?? []) {
-      const neon = L.neon[floor];
-      const id = zoneId[floor + '-neon'];
-      for (let y = neon.y0; y < neon.y1; y++) for (let x = neon.x0; x < neon.x1; x++) {
-        const p = y * W + x;
-        if (mask[p] === id) buf[p] = DIM[buf[p]];
-      }
-    }
-
     // 3a 窗燈：一次一格，分兩階慢慢亮或滅
     {
       const A = doc.ambient; const n = windows.length; const K = Math.floor(t / A.windowEvery); const r = Math.floor(K / n); const q = K - r * n;
@@ -372,6 +363,15 @@ export function createCompositor({ doc, world, demo = false }) {
         }
       }
     }
+    for (const floor of effects?.dimFloors ?? []) {
+      const neon = L.neon[floor];
+      const id = zoneId[floor + '-neon'];
+      for (let y = neon.y0; y < neon.y1; y++) for (let x = neon.x0; x < neon.x1; x++) {
+        const p = y * W + x;
+        if (mask[p] === id) buf[p] = DIM[buf[p]] ?? buf[p];
+      }
+    }
+
     if (effects && (demo || effects.beacon)) {
       for (const [floor, rect] of Object.entries(lamps)) {
         drawLamp(set, rect, effects.beacon?.floor === floor, effects.beacon?.frame);

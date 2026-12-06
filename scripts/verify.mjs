@@ -1,3 +1,4 @@
+import { runFxChecks } from './lib/d4-fx-checks.mjs';
 // 一鍵驗證：npm run verify
 // 輸出 JSON（{pass, checks:[{id, pass, detail, ms}]}）到 stdout，並寫入 verify-result.json；結束碼反映結果。
 import { createServer } from 'node:http';
@@ -1787,6 +1788,7 @@ try {
     checks.splice(actorIndex, 0, ...actors.checks);
   }
 
+  await runFxChecks({ ROOT, add, guard, json });
   await runD4({ ROOT, add, guard, selected, withPage, withIsolatedPage, json, numbers, SEG_INV, flash: { mkDet, analyzeAll, WCAG_CASES, DET_SRC, COMPACT_SRC, COMPACT_LIMIT, GW, GH, BW, AREA_PX, FPS_W, scanWithDeadline }, allRequests, allFailed, origin, ambient, doc: d4Doc });
 
   // ---------- 引擎行為：delta 夾住、reduced-motion、?static ----------
@@ -1888,6 +1890,12 @@ const EXPECTED_CHECK_IDS = [
   'D4-actor-interface',
   'D4-actor-brightest',
   'D4-motion-light',
+  'D4-fx-symbols',
+  'D4-fx-bubble',
+  'D4-fx-beacon',
+  'D4-fx-flicker',
+  'D4-fx-default',
+  'D4-fx-script',
   'D4-patrol-flicker',
   'D4-palette',
   'D4-paths data-lines',
