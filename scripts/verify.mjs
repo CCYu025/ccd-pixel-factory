@@ -6,36 +6,22 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Browser, Page } from './lib/cdp.mjs';
-import { validate } from './lib/validate.mjs';
+import { createCheckRunner, readJson, validate } from './lib/validate.mjs';
 import { entriesFromTerms, parseHashFile, scanRepo, scanText } from './lib/scan.mjs';
 import { previewCheck, runStatic } from './lib/a3-art.mjs';
 import { checkSprites } from './lib/d4-sprite-checks.mjs';
-import { runActorChecks } from './lib/d4-actor-checks.mjs';
 import { runD4, startD4Ambient } from './lib/d4-checks.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
-function json(rel) {
-  let data;
-  try {
-    data = read(rel);
-  } catch (err) {
-    throw new Error(rel + ' 讀取失敗（' + (err.code ?? '無錯誤代碼') + '）');
-  }
-  try {
-    return JSON.parse(data);
-  } catch (err) {
-    const position = err.message.match(/position (\d+)/)?.[1];
-    throw new Error(rel + ' 的 JSON 格式錯誤' + (position ? '，位置 ' + position : ''));
-  }
-}
+const json = (rel) => readJson(read, rel);
 
-const checks = [];
 const started = performance.now();
-let active = null;
-const add = (id, pass, detail, ms) => checks.push({
-  id, pass: !!pass, detail, ms: ms ?? (active ? undefined : Math.round(performance.now() - started)),
-});
+// VERIFY_ONLY=正規表示式：只跑符合的檢查（突變測試時加速用；CI 與一般使用不設定）
+const ONLY = process.env.VERIFY_ONLY ? new RegExp(process.env.VERIFY_ONLY) : null;
+const selected = (id) => !ONLY || ONLY.test(id);
+const runner = createCheckRunner(selected, started);
+const { checks, add, guard } = runner;
 // 總 watchdog：300 秒仍未結束就印出失敗結果並結束（只關自己啟動的瀏覽器），不讓 verify 無限等待
 const WATCHDOG_MS = 300000;
 let watchdogBrowser = null;
@@ -73,7 +59,7 @@ pauseMonitor.unref();
 setTimeout(() => {
   detectPause();
   const lastId = checks.at(-1)?.id ?? '無';
-  add('watchdog', false, '驗證逾時。進行中的檢查：' + (active?.id ?? '無') + '，上一條輸出：' + lastId);
+  add('watchdog', false, '驗證逾時。進行中的檢查：' + (runner.active?.id ?? '無') + '，上一條輸出：' + lastId);
   watchdogBrowser?.kill();
   finish();
   process.exit(1);
@@ -100,29 +86,6 @@ async function scanWithDeadline(pg, step, limit, expression) {
     unsubscribe();
   }
 }
-// VERIFY_ONLY=正規表示式：只跑符合的檢查（突變測試時加速用；CI 與一般使用不設定）
-const ONLY = process.env.VERIFY_ONLY ? new RegExp(process.env.VERIFY_ONLY) : null;
-const selected = (id) => !ONLY || ONLY.test(id);
-async function guard(id, fn) {
-  if (!selected(id)) return;
-  const first = checks.length;
-  const parent = active;
-  active = { id, start: performance.now() };
-  try {
-    await fn();
-  } catch (err) {
-    add(id, false, `例外：${err.message}`);
-  } finally {
-    const ms = Math.round(performance.now() - active.start);
-    for (const check of checks.slice(first)) {
-      if (check.group) continue;
-      check.ms ??= ms;
-      if (check.id !== id) check.group = id;
-    }
-    active = parent;
-  }
-}
-
 // ---------- 靜態伺服器 ----------
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8' };
 function serve() {
@@ -813,13 +776,15 @@ await guard('L1-4d workflow-guard', () => {
 // ============================================================
 const skip = (id, detail) => { if (!ONLY || ONLY.test(id)) checks.push({ id, pass: true, skipped: true, detail }); };
 await runStatic({ ROOT, add, guard, skip });
-try {
-  await runActorChecks({ ROOT, add, guard, json });
-} catch (err) {
-  add('verify-load', false, '載入人物資料失敗：' + err.message);
-  finish();
-  process.exit(1);
-}
+const actorIndex = checks.length;
+const actorChecks = new Promise((resolve) => {
+  const worker = new Worker(new URL('./lib/d4-actor-checks.mjs', import.meta.url), {
+    workerData: { verifyActors: { ROOT, only: ONLY?.source } },
+  });
+  worker.once('message', resolve);
+  worker.once('error', (error) => resolve({ error: error.message }));
+  worker.once('exit', (code) => resolve({ error: '人物驗證執行緒未回傳結果，結束碼 ' + code }));
+}).catch((error) => ({ error: error.message }));
 
 // ============================================================
 // 瀏覽器相關
@@ -1815,6 +1780,13 @@ try {
 
 
   // ---------- D4-*：?d4 模式（第 2a 期）。預設網頁的檢查不變；這裡只針對 ?d4 ----------
+  const actors = await actorChecks;
+  if (actors.error) {
+    add('verify-load', false, '載入人物資料失敗：' + actors.error);
+  } else {
+    checks.splice(actorIndex, 0, ...actors.checks);
+  }
+
   await runD4({ ROOT, add, guard, selected, withPage, withIsolatedPage, json, numbers, SEG_INV, flash: { mkDet, analyzeAll, WCAG_CASES, DET_SRC, COMPACT_SRC, COMPACT_LIMIT, GW, GH, BW, AREA_PX, FPS_W, scanWithDeadline }, allRequests, allFailed, origin, ambient, doc: d4Doc });
 
   // ---------- 引擎行為：delta 夾住、reduced-motion、?static ----------

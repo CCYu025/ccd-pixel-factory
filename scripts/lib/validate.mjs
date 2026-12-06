@@ -29,3 +29,46 @@ export function validate(schema, value, path = '$') {
   }
   return errs;
 }
+
+export function readJson(read, rel) {
+  let data;
+  try {
+    data = read(rel);
+  } catch (err) {
+    throw new Error(rel + ' 讀取失敗（' + (err.code ?? '無錯誤代碼') + '）');
+  }
+  try {
+    return JSON.parse(data);
+  } catch (err) {
+    const position = err.message.match(/position (\d+)/)?.[1];
+    throw new Error(rel + ' 的 JSON 格式錯誤' + (position ? '，位置 ' + position : ''));
+  }
+}
+
+export function createCheckRunner(selected, started = performance.now()) {
+  const checks = [];
+  let active = null;
+  const add = (id, pass, detail, ms) => checks.push({
+    id, pass: !!pass, detail, ms: ms ?? (active ? undefined : Math.round(performance.now() - started)),
+  });
+  async function guard(id, fn) {
+    if (!selected(id)) return;
+    const first = checks.length;
+    const parent = active;
+    active = { id, start: performance.now() };
+    try {
+      await fn();
+    } catch (err) {
+      add(id, false, `例外：${err.message}`);
+    } finally {
+      const ms = Math.round(performance.now() - active.start);
+      for (const check of checks.slice(first)) {
+        if (check.group) continue;
+        check.ms ??= ms;
+        if (check.id !== id) check.group = id;
+      }
+      active = parent;
+    }
+  }
+  return { checks, add, guard, get active() { return active; } };
+}
