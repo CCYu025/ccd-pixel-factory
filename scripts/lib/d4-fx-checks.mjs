@@ -22,6 +22,26 @@ const names = ['q', 'ex', 'warn', 'look', 'fix', 'ok', 'no', 'gear', 'cam', 'tag
 const floors = ['1F', 'B1', 'B2', 'B3'];
 const tops = [106, 252, 357, 438];
 const frames = 180 * 60;
+const housingX = 886;
+const housingWidth = 9;
+const housingHeight = 7;
+const offHousing = [
+  '..ddddd..',
+  '.ddddddd.',
+  'ddddddddd',
+  'ddddddddd',
+  'ddddddddd',
+  'bbbbbbbbb',
+  'bbbbbbbbb',
+];
+const housingColors = { d: 65, b: 64, r: 56, w: 63, g: 58 };
+function assertHousing(frame, background, top, pattern, t) {
+  for (let y = 0; y < housingHeight; y++) for (let x = 0; x < housingWidth; x++) {
+    const p = pos(housingX + x, top + y);
+    const mark = pattern[y][x];
+    assert.equal(frame[p], mark === '.' ? background[p] : housingColors[mark], '燈罩圖樣 ' + t);
+  }
+}
 const pos = (x, y) => y * 960 + x;
 const raster = (draw) => {
   const pixels = new Map();
@@ -116,7 +136,15 @@ export async function runFxChecks({ ROOT, add, guard, json, withPage }) {
     const w = worldFor(base);
     const comp = createCompositor({ doc: base, world: w });
     for (const t of [0, 45, 90, 133.5, 179.9, 1e5, 9.99e6]) {
-      assert.equal(sha256(comp.render(t).indices), sha256(comp.render(t, { omitEffects: true }).indices), t + ' 秒');
+      const frame = comp.render(t).indices;
+      const background = comp.render(t, { omitEffects: true }).indices;
+      for (const top of tops) assertHousing(frame, background, top, offHousing, t);
+      for (let p = 0; p < frame.length; p++) {
+        if (frame[p] === background[p]) continue;
+        const x = p % 960, y = Math.floor(p / 960);
+        assert.ok(x >= housingX && x < housingX + housingWidth &&
+          tops.some((top) => y >= top && y < top + housingHeight), '燈罩矩形外像素不同 ' + t);
+      }
     }
     const cold = performance.now();
     assert.equal(effectsAt(1e7, w).bubble, null);
@@ -128,7 +156,7 @@ export async function runFxChecks({ ROOT, add, guard, json, withPage }) {
         assert.equal(loaded.time, 4);
       });
     }
-    add('D4-fx-default', true, '七個取樣時間的合成雜湊一致');
+    add('D4-fx-default', true, '七個取樣時間的四盞熄滅燈罩逐像素符合圖樣，矩形外無差異');
   });
 
   await guard('D4-fx-bubble', () => {

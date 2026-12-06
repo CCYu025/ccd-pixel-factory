@@ -372,7 +372,7 @@ export function createCompositor({ doc, world, demo = false }) {
       }
     }
 
-    if (effects && (demo || effects.beacon)) {
+    if (effects) {
       for (const [floor, rect] of Object.entries(lamps)) {
         drawLamp(set, rect, effects.beacon?.floor === floor, effects.beacon?.frame);
       }
