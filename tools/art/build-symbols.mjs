@@ -27,18 +27,19 @@ export function sampleSymbols(source) {
   const at = (x, y) => data.subarray((y * width + x) * stride, (y * width + x) * stride + 3);
   return symbolNames.map((name, i) => {
     const col = i % 4, row = Math.floor(i / 4);
+    const background = name === 'ok' ? ([r, g, b]) => g > 150 && r < 35 && b < 45 : green;
     const x0 = Math.floor(width * col / 4), x1 = Math.floor(width * (col + 1) / 4);
     const y0 = Math.floor(height * row / 3), y1 = Math.floor(height * (row + 1) / 3);
     let left = x1, right = x0, top = y1, bottom = y0;
     const horizontal = [], vertical = [];
     for (let y = y0 + 1; y < y1; y++) for (let x = x0 + 1; x < x1; x++) {
-      const opaque = !green(at(x, y));
+      const opaque = !background(at(x, y));
       if (opaque) {
         left = Math.min(left, x); right = Math.max(right, x);
         top = Math.min(top, y); bottom = Math.max(bottom, y);
       }
-      if (opaque === green(at(x - 1, y))) horizontal.push(x);
-      if (opaque === green(at(x, y - 1))) vertical.push(y);
+      if (opaque === background(at(x - 1, y))) horizontal.push(x);
+      if (opaque === background(at(x, y - 1))) vertical.push(y);
     }
     if (left > right || top > bottom) throw new Error('符號原圖缺少 ' + name);
     // 以輪廓的水平／垂直轉折估計格距，再用前景外框限制取樣範圍。
@@ -59,7 +60,7 @@ export function sampleSymbols(source) {
         const x = Math.floor(ox + (p % 16 + dx) * pitch);
         const y = Math.floor(oy + (Math.floor(p / 16) + dy) * pitch);
         const q = x < x0 || x >= x1 || y < y0 || y >= y1 ? null : at(x, y);
-        const hex = q && !green(q) ? rgbToHex(Array.from(q)) : null;
+        const hex = q && !background(q) ? rgbToHex(Array.from(q)) : null;
         samples.set(hex, (samples.get(hex) ?? 0) + 1);
       }
       return [...samples].reduce((a, b) => b[1] > a[1] ? b : a)[0];
@@ -72,10 +73,10 @@ function quantize(name, hex) {
   if (hex === null) return 255;
   const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
   const [r, g, b] = rgb;
-  if (r > 100 && r > 1.4 * g && r > 1.4 * b) return ROLE.alarmRed;
   const chroma = Math.max(...rgb) - Math.min(...rgb);
   if (name === 'ok' && chroma > 40 && g > b * 1.3 && g >= r) return ROLE.okGreen;
   if (name === 'gear' && chroma > 40 && r > b * 1.4 && g > b) return ROLE.amber;
+  if (r > 100 && r > 1.4 * g && r > 1.4 * b) return ROLE.alarmRed;
   const lab = hexToLab(hex);
   return colors.reduce((a, b) => dist(a.lab, lab) <= dist(b.lab, lab) ? a : b).index;
 }
