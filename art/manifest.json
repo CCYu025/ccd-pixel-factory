@@ -90,5 +90,17 @@
       "file": "src/art/sprites.js",
       "sha256": "547bdf396e433148ac2d6bcdd395ff73f74aaaf680cf538de1b657ee1f7e3313"
     }
+  },
+  "symbols": {
+    "source": {
+      "file": "art/raw/symbols/symbols.png",
+      "sha256": "4aec29167c373eaca4c87cc8ee47162da5704c8e18115e706c521670f54c1a0e",
+      "promptFile": "art/prompts/p-symbols.txt",
+      "promptSha256": "e47952df963079d0fb680e4e7c5f1f2a18d562e2d3a1e7e1b7a6a37faf790c56"
+    },
+    "output": {
+      "file": "src/art/symbols.js",
+      "sha256": "90d96d7dda64cd920bbf02d9ff04b2902faa55caed0f6ca94e29babf860fdf2b"
+    }
   }
 }
