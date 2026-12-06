@@ -81,7 +81,10 @@ const key = ({ x, y, width, height, color, shape }) => [x, y, width, height, col
 function checkText(name, indices, approvals) {
   const candidates = textCandidates({ w: 16, h: 16, indices });
   assert.deepEqual(candidates.map(key).sort(), Object.keys(approvals).sort(), name + ' 含未核可筆畫或過期核可');
-  for (const { category, reason } of Object.values(approvals)) assert.ok(category === 'pictogram' && reason);
+  for (const { category, reason } of Object.values(approvals)) {
+    assert.ok(category === 'pictogram' && typeof reason === 'string' &&
+      Array.from(reason.trim()).length >= 4 && /[^?？\uFFFD\s]/u.test(reason), name + ' 的符號核可理由無效');
+  }
 }
 
 function actorPixels(actor, doc) {
