@@ -1784,7 +1784,7 @@ try {
 await guard(localNamesId, async () => {
   const parts = ['虛構', '詞彙', '樣本'];
   const entries = entriesFromTerms([parts.join('')]);
-  const separators = ['-', '.', '　', '·', '・', '/'];
+  const separators = ['-', '.', '　', '·', '・', '/', '\\'];
   const missed = separators.filter((separator) =>
     !scanText('selftest', parts.join(separator), entries).some(({ kind }) => kind.endsWith('hash:local')));
   if (missed.length) throw new Error('合成名稱漏報，分隔符：' + missed.join('、'));
@@ -1848,6 +1848,10 @@ const EXPECTED_CHECK_IDS = [
   'D4-actor-equipment',
   'D4-actor-stop',
   'D4-actor-idle',
+  'D4-patrol-route',
+  'D4-patrol-elevator',
+  'D4-patrol-occlusion',
+  'D4-patrol-tint',
   'D4-routine-schedule',
   'D4-routine-event-match',
   'D4-routine-pure',
@@ -1857,6 +1861,7 @@ const EXPECTED_CHECK_IDS = [
   'D4-actor-interface',
   'D4-actor-brightest',
   'D4-motion-light',
+  'D4-patrol-flicker',
   'D4-palette',
   'D4-paths data-lines',
   'D4-perf render-time',
@@ -1864,6 +1869,7 @@ const EXPECTED_CHECK_IDS = [
   'D4-ring-coverage',
   'D4-cone-continuity',
   'D4-rain',
+  'D4-seg placement',
   'D4-seg speed-decode',
   'D4-sprite-colors',
   'D4-sprite-manifest',

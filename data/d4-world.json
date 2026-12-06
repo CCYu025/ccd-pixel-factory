@@ -2,6 +2,22 @@
   "$comment": "D4 動態背景（第 2a 期）的示範時間軸與動態參數。時間單位為秒；所有時間、範圍、速度、數量都在這裡，程式不寫死（D 序號與座標除外）。每一段都是示範用的狀態，不是真實事件：標 demo=true、出處 demo，不得出現警示燈、泡泡或事件演出。速度表的數值範圍引用 numbers.json（附 tier 與 source）。",
   "meta": { "tier": "mock", "source": "demo", "demo": true },
   "actors": {
+    "patrol": {
+      "period": 180,
+      "shaftX": 68,
+      "speed": 32.3,
+      "fps": 4,
+      "frames": [0, 1, 2, 3],
+      "travel": 2.5,
+      "dwell": [15, 25],
+      "dwellSeed": 5,
+      "stops": [
+        { "floor": "1F", "x": 295, "y": 229, "bandEnd": 242 },
+        { "floor": "B1", "x": 330, "y": 336, "bandEnd": 345 },
+        { "floor": "B2", "x": 360, "y": 418, "bandEnd": 426 },
+        { "floor": "B3", "x": 415, "y": 500, "bandEnd": 505 }
+      ]
+    },
     "definitions": {
       "eng": { "atlas": "eng", "floor": "1F", "x": 258, "y": 229, "facing": "right", "idle": { "pose": "stand", "frames": [4, 5], "period": 2.1 }, "routines": {"tablet":{"frames":[6],"interval":[8,14],"duration":[3,4]}} },
       "op": { "atlas": "op", "floor": "1F", "x": 712, "y": 229, "facing": "left", "idle": { "pose": "stand", "frames": [4, 5], "period": 2.2 }, "routines": {"pick":{"frames":[6,7],"interval":[10,16],"duration":2.8,"hold":0.8}} },

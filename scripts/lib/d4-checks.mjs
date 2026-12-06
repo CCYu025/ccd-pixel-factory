@@ -6,6 +6,9 @@ import { Worker } from 'node:worker_threads';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { engineerExclusion } from './d4-patrol-checks.mjs';
+import { actorsAt } from '../../src/d4/actors.js';
+import { actorFrames, opaqueActorPixels } from '../../src/d4/actor-sprites.js';
 import { installD4 } from './d4-page.mjs';
 import { checkAnnotation, checkConeContinuity, checkRingCoverage, checkTurnRate, motionRenderer } from './d4-motion-checks.mjs';
 
@@ -48,6 +51,8 @@ export async function runD4(ctx) {
   });
 
   const render = motionRenderer(doc, numbers);
+  const maskTimes = [2, 25, 135, 136, 137];
+  const maskSamples = () => maskTimes.map((t) => [t, [...engineerExclusion(t, doc)]]);
   for (const [id, check] of [
     ['D4-turn-rate', () => checkTurnRate(doc, render)],
     ['D4-cone-continuity', () => checkConeContinuity(render)],
@@ -241,10 +246,10 @@ export async function runD4(ctx) {
     if (!(lay.BIN.ok.x0 >= L.binOk.x0 && lay.BIN.ok.x1 <= L.binOk.x1 && lay.BIN.ng.x0 >= L.binNg.x0 && lay.BIN.ng.x1 <= L.binNg.x1)) probs.push('料箱堆高範圍超出箱體');
     if (!inR(lay.ARM.ok, L.binOk) && !(lay.ARM.ok[0] >= L.binOk.x0 && lay.ARM.ok[0] <= L.binOk.x1)) probs.push('分揀臂良品落點不在良品箱上方');
     if (!(lay.ARM.ng[0] >= L.binNg.x0 && lay.ARM.ng[0] <= L.binNg.x1)) probs.push('分揀臂不良品落點不在不良品箱上方');
-    // 七段速度表：在 1F 內、在管線左側、每位至少 5×9
+    // 七段速度表：在 1F 內、在左側牆面、每位至少 5×9
     const S = lay.SPEED_PANEL; const w = S.digits * S.dw + (S.digits - 1) * S.gap + 2 * S.pad;
     if (S.dw < 5 || S.dh < 9) probs.push(`七段字每位 ${S.dw}×${S.dh}，至少 5×9`);
-    if (!(S.x > L.binNg.x1 && S.x + w < 909 && S.y >= f1.y0 && S.y + S.dh + 2 * S.pad < L.binNg.y0)) probs.push('速度表位置不在 1F 右側牆面空地（箱體右邊、管線左邊）');
+    if (!(S.x >= L.interior.x0 && S.x + w <= 276 && S.y >= L.neon['1F'].y1 && S.y + S.dh + 2 * S.pad <= L.feeder.y0)) probs.push('速度表位置不在 1F 左側牆面空地（送料盤上方、相機支架左側）');
     // 電梯廂在井道玻璃內，位於 1F
     const gl = L.shaft.glass; const c = lay.CAR;
     if (!(c.x0 >= gl.x0 && c.x1 <= gl.x1 && c.y0 >= f1.y0 && c.y1 <= L.floorLine['1F'] + 1)) probs.push('電梯廂不在井道玻璃內的 1F 位置');
@@ -253,7 +258,7 @@ export async function runD4(ctx) {
     if (doc.racks.ledsPerRack > 6) probs.push('每櫃 LED 超過版面容量');
     // 雨與水窪範圍
     if (lay.RAIN.y1 > L.floors.roof.y1 || lay.PUDDLE.y0 < L.floors.ground.y0) probs.push('雨必須在天空帶、水窪在地面帶');
-    add('D4-geometry sprite-layout', probs.length === 0, probs.length ? probs.slice(0, 5).join('；') : `1F 精靈（送料盤出口、斜槽、轉盤零件環 a=${lay.TURN.a} b=${lay.TURN.b} 在橢圓 ${T.rx}×${T.ry} 內、履帶、分揀臂、料箱）都在 1F 範圍與對應機台內；速度表每位 ${S.dw}×${S.dh}（≥5×9）在箱體與管線之間；電梯廂在井道玻璃內；機櫃 LED 在 7 台機櫃內；雨在天空帶、水窪在地面帶`);
+    add('D4-geometry sprite-layout', probs.length === 0, probs.length ? probs.slice(0, 5).join('；') : `1F 精靈（送料盤出口、斜槽、轉盤零件環 a=${lay.TURN.a} b=${lay.TURN.b} 在橢圓 ${T.rx}×${T.ry} 內、履帶、分揀臂、料箱）都在 1F 範圍與對應機台內；速度表每位 ${S.dw}×${S.dh}（≥5×9）在送料盤上方、相機支架左側；電梯廂在井道玻璃內；機櫃 LED 在 7 台機櫃內；雨在天空帶、水窪在地面帶`);
   });
 
   // ---------- D4-deterministic：同一個 t 載入兩次、不同視窗大小，主畫布雜湊相同；與存取順序無關 ----------
@@ -280,6 +285,50 @@ export async function runD4(ctx) {
   });
 
   // ---------- D4-seg 七段字解碼（逐格）與狀態對應的速度範圍 ----------
+  await guard('D4-seg placement', () => {
+    const { L, SPEED_PANEL: S } = lay;
+    const panel = { x0: S.x, y0: S.y, x1: S.x + 26, y1: S.y + 17 };
+    const overlaps = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+    const ellipse = ({ cx, cy, rx, ry }) => ({ x0: cx - rx, y0: cy - ry, x1: cx + rx + 1, y1: cy + ry + 1 });
+    const cone = (points) => {
+      const xs = points.map(([x]) => x);
+      const ys = points.map(([, y]) => y);
+      return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs) + 1, y1: Math.max(...ys) + 1 };
+    };
+    const obstacles = [
+      ['相機支架', { x0: 276, y0: 104, x1: 589, y1: 178 }],
+      ['燈具', L.neon['1F']],
+      ['送料盤', L.feeder],
+      ['轉盤', ellipse(L.turntable)],
+      ...L.cameras.flatMap(({ id, ring, cone: points }) => [[`相機燈具 ${id}`, ellipse(ring)], [`光錐 ${id}`, cone(points)]]),
+    ];
+    const problems = [];
+    if (panel.x0 < L.interior.x0 || panel.x1 > L.interior.x1 ||
+        panel.y0 < L.floors['1F'].y0 || panel.y1 > L.floorLine['1F']) problems.push('外框超出 1F 室內');
+    for (const [name, box] of obstacles) if (overlaps(panel, box)) problems.push('外框重疊 ' + name);
+    let top = Infinity;
+    let contact;
+    for (let i = 0; i < 180 * 60; i++) {
+      for (const actor of actorsAt(i / 60, doc)) {
+        const atlas = doc.actors.definitions[actor.id].atlas;
+        for (const p of opaqueActorPixels(actor, actorFrames[atlas][actor.floor][actor.frame])) {
+          const y = Math.floor(p / L.w);
+          const x = p % L.w;
+          if (actor.floor === '1F' || (y >= L.floors['1F'].y0 && y < L.floorLine['1F'])) top = Math.min(top, y);
+          if (x >= panel.x0 && x < panel.x1 && y >= panel.y0 && y < panel.y1) contact ??= actor.id + '，格 ' + i;
+        }
+      }
+    }
+    if (contact) problems.push('外框重疊人物 ' + contact);
+    if (!(panel.y1 < top)) problems.push('面板底緣未高於 1F 人物頭頂（最上方像素 y=' + top + '）');
+    if (panel.x0 !== 246 || panel.y0 !== 118 ||
+        S.digits * S.dw + (S.digits - 1) * S.gap + 2 * S.pad !== 26 || S.dh + 2 * S.pad !== 17) {
+      problems.push('面板座標或尺寸不符');
+    }
+    add('D4-seg placement', problems.length === 0, problems.join('；') ||
+      '面板外框在 1F 室內，避開設備與光錐，60 fps 取樣 180 秒均高於人物頭頂且未重疊不透明像素');
+  });
+
   await guard('D4-seg speed-decode', () => open(Q, OPT, async (pg) => {
     const movingRate = 4;
     const stoppedRate = 60;
@@ -364,8 +413,12 @@ export async function runD4(ctx) {
           if (__dv.inRect(x, y, turn) || __dv.inRect(x, y, belt) || __dv.inRect(x, y, feeder)) { coneSkip++; continue; }
           cone++; if (__dv.col(d, p * 4) === __dv.PAL[__dv.lt.OFF[__dv.base[p]]]) coneOk++; } }
       // 燈條 dim：1F 燈條區域的像素與 DIM 對應色相同（排除精靈）
+      const panel = __dv.SP;
+      const panelWidth = panel.digits * panel.dw + (panel.digits - 1) * panel.gap + 2 * panel.pad;
+      const panelHeight = panel.dh + 2 * panel.pad;
+      const panelRect = { x0: panel.x, y0: panel.y, x1: panel.x + panelWidth, y1: panel.y + panelHeight };
       const nid = __dv.zid['1F-neon']; let nn = 0; let nok = 0;
-      for (let p = 0; p < 960 * 540; p++) { if (__dv.mask[p] !== nid) continue; const x = p % 960; const y = (p / 960) | 0; if (__dv.inRect(x, y, turn) || __dv.inRect(x, y, belt) || __dv.inRect(x, y, feeder) || __dv.inRect(x, y, bins) || __dv.inRect(x, y, arm) || x > 878 || y < 118) continue; nn++; if (__dv.col(d, p * 4) === __dv.PAL[__dv.lt.DIM[__dv.base[p]]]) nok++; }
+      for (let p = 0; p < 960 * 540; p++) { if (__dv.mask[p] !== nid) continue; const x = p % 960; const y = (p / 960) | 0; if (__dv.inRect(x, y, turn) || __dv.inRect(x, y, belt) || __dv.inRect(x, y, feeder) || __dv.inRect(x, y, bins) || __dv.inRect(x, y, arm) || __dv.inRect(x, y, panelRect) || y < 118) continue; nn++; if (__dv.col(d, p * 4) === __dv.PAL[__dv.lt.DIM[__dv.base[p]]]) nok++; }
       const stop = __pf.doc.segments.find((s) => s.state === 'stop');
       const screen = [];
       const pixels = new Set();
@@ -393,9 +446,6 @@ export async function runD4(ctx) {
       const travelSpeed = __pf.doc.data.travelSpeed;
       const lengthB = lengths.reduce((sum, length) => sum + length, 0);
       const regions = Object.entries({ turn, belt, feeder, bins, arm });
-      const panel = __dv.ly.SPEED_PANEL;
-      const panelWidth = panel.digits * panel.dw + (panel.digits - 1) * panel.gap + 2 * panel.pad;
-      const panelHeight = panel.dh + 2 * panel.pad;
       const panelPixels = [];
       for (let y = panel.y; y < panel.y + panelHeight; y++) {
         for (let x = panel.x; x < panel.x + panelWidth; x++) panelPixels.push(y * 960 + x);
@@ -420,14 +470,6 @@ export async function runD4(ctx) {
         const frame = __dv.grab();
         o.scan.frames++;
         o.reservedRack ??= reservedInRack(frame, ${JSON.stringify(RACK_RECTS)});
-        L.racks.forEach((rack, ri) => {
-          if (rackChanges[ri]) return;
-          for (let y = rack.y0; y < rack.y1; y++) for (let x = rack.x0; x < rack.x1; x++) {
-            const p = (y * 960 + x) * 4;
-            const a = __dv.col(d, p); const b = __dv.col(frame, p);
-            if (a !== b && (a === __dv.PAL[8] || b === __dv.PAL[8]) && (ledColors.includes(a) || ledColors.includes(b))) rackChanges[ri] = true;
-          }
-        });
         if (Math.abs(world.at(t).m - before - 1 / 12) > 1e-9) o.scan.motion ??= t;
         for (const [name, region] of regions) {
           const hash = __dv.fnv(frame, region.x0, region.y0, region.x1, region.y1);
@@ -460,6 +502,41 @@ export async function runD4(ctx) {
       for (const i of [0, 1]) {
         const t = stop.to + i / 12;
         if (Math.abs(world.at(t).m - before - (i + 1) / 12) > 1e-9) o.scan.motion ??= t;
+      }
+      const hiddenAt = (t) => __dv.engineerMask(t);
+      for (const [t, expected] of ${JSON.stringify(maskSamples())}) {
+        __dv.compareMask(__dv.engineerMask(t), expected, t);
+        __dv.compareMask(hiddenAt(t), expected, t);
+      }
+      for (const shift of [0, __pf.doc.cycle]) {
+        const previous = new Map();
+        for (let t = stop.from + shift; t < stop.to + shift; t += 1 / 12) {
+          __pf.renderAt(t);
+          const frame = __dv.grab();
+          const hidden = hiddenAt(t);
+          if (t === stop.from + shift) {
+            const expected = ${JSON.stringify([0, doc.cycle].map((shift) =>
+              [...engineerExclusion(stopSeg.from + shift, doc)]))};
+            __dv.compareMask(hidden, expected[shift ? 1 : 0], t);
+          }
+          L.racks.forEach((rack, ri) => {
+            if (rackChanges[ri] && shift === 0) return;
+            for (let y = rack.y0; y < rack.y1; y++) for (let x = rack.x0; x < rack.x1; x++) {
+              const p = y * 960 + x;
+              if (hidden.has(p)) {
+                previous.delete(p);
+                continue;
+              }
+              const a = previous.get(p);
+              const b = __dv.col(frame, p * 4);
+              if (a !== b && (a === __dv.PAL[8] || b === __dv.PAL[8]) &&
+                  (ledColors.includes(a) || ledColors.includes(b))) rackChanges[ri] = true;
+              previous.set(p, b);
+            }
+          });
+        }
+        if (rackChanges.some((changed) => !changed)) break;
+        if (!shift) rackChanges.fill(false);
       }
       o.rackChanges = rackChanges;
       o.cone = { n: cone, ok: coneOk, skip: coneSkip };
@@ -581,19 +658,56 @@ export async function runD4(ctx) {
       if (/Math\.(?:sin|cos)\(\s*t\s*\*/.test(code)) probs.push(`src/d4/${f} 以時間直接取 sin／cos`);
       for (const m of code.matchAll(/\bhalf\(\s*[^,()]+,\s*([^)]*)\)/g)) if (!/^(FLK\.\w+|P)$/.test(m[1].trim())) probs.push(`src/d4/${f} 的 half(…, ${m[1].trim()}) 週期不是來自 d4-world.json`);
     }
-    // 量測：每顆機櫃 LED 逐格取樣 12 秒，任意 1 秒內變化次數 ≤ 4（＝2Hz 閃爍）
+    // 量測：每顆機櫃 LED 逐格取樣三段各 12 秒，任意 1 秒內變化次數 ≤ 4（＝2Hz 閃爍）
+    const samples = maskSamples().map(([t, mask]) => {
+      const reference = render(t, { omitActors: true }).indices;
+      const actual = render(t).indices;
+      const lit = mask.filter((p) => [37, 42].includes(reference[p]) && actual[p] !== reference[p] &&
+        lay.L.racks.some((r) => p % 960 >= r.x0 && p % 960 < r.x1 &&
+          Math.floor(p / 960) >= r.y0 && Math.floor(p / 960) < r.y1));
+      return [t, mask, lit.map((p) => [p, PALI[reference[p]]])];
+    });
     const led = await pg.eval(`(() => {
       const L = __dv.ly.L; const pos = [];
       for (const rk of L.racks) for (let y = rk.y0; y < rk.y1; y++) for (let x = rk.x0; x < rk.x1; x++) pos.push([x, y]);
       const series = pos.map(() => []);
-      for (let i = 0; i < 12 * 60; i++) { __pf.renderAt(2 + i / 60); const d = __dv.grab(); pos.forEach(([x, y], n) => series[n].push(__dv.col(d, (y * 960 + x) * 4))); }
+      const index = new Map(pos.map(([x, y], n) => [y * 960 + x, n]));
+      const hiddenAt = (t) => __dv.engineerMask(t);
+      const read = (frame, p, hidden) => hidden.has(p) ? null : __dv.col(frame, p * 4);
+      const unmasked = new Set();
+      const samples = new Map(${JSON.stringify(samples)}.map(([t, mask, lit]) => [t, { mask, lit }]));
+      for (const [t, { mask }] of samples) {
+        __dv.compareMask(__dv.engineerMask(t), mask, t);
+        __dv.compareMask(hiddenAt(t), mask, t);
+      }
+      let witnesses = 0;
+      for (const start of [2, 128, 145]) {
+        for (const values of series) values.push(null);
+        for (let i = 0; i < 12 * 60; i++) {
+          const t = start + i / 60;
+          __pf.renderAt(t);
+          const d = __dv.grab();
+          const hidden = hiddenAt(t);
+          if (samples.has(t)) __dv.compareMask(hidden, samples.get(t).mask, t);
+          pos.forEach(([x, y], n) => {
+            const p = y * 960 + x;
+            series[n].push(read(d, p, hidden));
+          });
+          for (const [p, expected] of samples.get(t)?.lit ?? []) {
+            if (read(d, p, unmasked) === expected || series[index.get(p)].at(-1) !== null) {
+              throw new Error('B3 亮 LED 遮擋對照失敗，t=' + t);
+            }
+            witnesses++;
+          }
+        }
+      }
       let worst = 0; const active = new Set();
       const off = __dv.PAL[8]; const on = new Set([__dv.PAL[37], __dv.PAL[42]]);
       series.forEach((s, n) => {
         const ch = [];
         const [x, y] = pos[n];
         for (let i = 1; i < s.length; i++) {
-          if (s[i] === s[i - 1]) continue;
+          if (s[i] === null || s[i - 1] === null || s[i] === s[i - 1]) continue;
           ch.push(i);
           if ((s[i] === off && on.has(s[i - 1])) || (s[i - 1] === off && on.has(s[i]))) active.add(y * 960 + x);
         }
@@ -608,11 +722,12 @@ export async function runD4(ctx) {
           if (active.delete(next)) lamp.push(next);
         }
       }
-      return { n: pos.length, worst, changing };
+      return { n: pos.length, worst, changing, witnesses };
     })()`);
+    if (!led.witnesses) probs.push('B3 步行樣本缺少被遮住的亮 LED');
     if (led.worst > 4) probs.push(`機櫃 LED 在任意 1 秒內變化 ${led.worst} 次（>4 次，即超過 2 次閃爍）`);
     if (led.changing < 107) probs.push(`只有 ${led.changing} 顆 LED 有明滅（檢查失效）`);
-    add('D4-flicker registry', probs.length === 0, probs.length ? probs.slice(0, 5).join('；') : `d4-world.json 登記的 ${KEYS.length} 個週期性明滅，頻率皆 ≤2Hz（${rows.join('、')}），實際使用的週期都不比登記的快；src/d4 靜態掃描沒有寫死頻率的明暗切換；機櫃 ${led.n} 個像素逐格量測 12 秒，任意 1 秒內最多變化 ${led.worst} 次（≤4，即 ≤2Hz），${led.changing} 顆 LED 有明滅`);
+    add('D4-flicker registry', probs.length === 0, probs.length ? probs.slice(0, 5).join('；') : `d4-world.json 登記的 ${KEYS.length} 個週期性明滅，頻率皆 ≤2Hz（${rows.join('、')}），實際使用的週期都不比登記的快；src/d4 靜態掃描沒有寫死頻率的明暗切換；機櫃 ${led.n} 個像素逐格量測三段各 12 秒，任意 1 秒內最多變化 ${led.worst} 次（≤4，即 ≤2Hz），${led.changing} 顆 LED 有明滅，${led.witnesses} 個亮 LED 像素通過遮擋對照`);
   }));
 
   // ---------- D4-flash 光敏：沿用 V-D wcag-flash 的演算法與門檻，分析一個完整示範循環（60fps） ----------
@@ -705,6 +820,7 @@ export async function runD4(ctx) {
     if (error) { add('D4-ambient', false, error.message, ms); return; }
     for (const [id, check] of [
       ['D4-motion-light', result.flash],
+      ['D4-patrol-flicker', result.patrolFlicker],
       ['D4-rain', result.rain],
       ['D4-window-step', result.windows],
     ]) add(id, check.pass, check.detail, ms);

@@ -1,3 +1,4 @@
+import { validatePatrolDwell } from './patrol.js';
 // D4 狀態系統：示範時間軸（run／slow／stop）→ 各層狀態。純函式，沒有 DOM，沒有執行期亂數（亂數一律種子化）。
 // 「動作時鐘」m：停機時凍結，其餘時間以 1 秒 1 秒前進。轉盤角度、輸送帶、零件位置都由 m 決定，所以停機時全部靜止、恢復後原地繼續。
 import { validateActors } from './actors.js';
@@ -60,6 +61,7 @@ export function createTimeline(doc) {
 
 export function createD4World({ doc, numbers }) {
   validateActors(doc.actors);
+  if (doc.actors.patrol) validatePatrolDwell(doc.actors.patrol.dwell);
   const tl = createTimeline(doc);
   validateRoutineSchedule(doc, tl);
   const N = (key) => numbers[key].value;
