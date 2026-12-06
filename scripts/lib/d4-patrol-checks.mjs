@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { actorsAt } from '../../src/d4/actors.js';
 import { actorFrames, drawActor, opaqueActorPixels } from '../../src/d4/actor-sprites.js';
 import { patrolDwell } from '../../src/d4/patrol.js';
+import { CAR, L } from '../../src/d4/layout.js';
 import { RGB } from '../../src/palette-d4.js';
 
 const width = 960;
@@ -12,7 +13,8 @@ const walkFrames = new Set([0, 1, 2, 3]);
 const dwellRange = [15, 25];
 const maxCarWait = 3;
 const points = [295, 330, 360, 415];
-const stops = [224, 336, 418, 497];
+const stops = [229, 336, 418, 500];
+const groundActors = { '1F': 'op', B1: 'insp', B2: 'lab', B3: 'robot' };
 const bands = [242, 345, 426, 505];
 const engineer = (doc, t) => actorsAt(t, doc).find(({ id }) => id === 'eng');
 const sprite = (actor) => actorFrames.eng[actor.floor][actor.frame];
@@ -53,7 +55,13 @@ export function checkPatrolRoute(doc) {
   const speed = [Infinity, 0];
   for (let i = 0; i <= period * hz + 16 * hz; i++) {
     const t = i / hz;
-    const actor = engineer(doc, t);
+    const cast = actorsAt(t, doc);
+    const actor = cast.find(({ id }) => id === 'eng');
+    if (!actor.riding) {
+      const groundActor = cast.find(({ id, floor }) => id === groundActors[actor.floor] && floor === actor.floor);
+      assert.ok(groundActor, actor.floor + ' ????????');
+      assert.equal(actor.y, groundActor.y, actor.floor + ' ??????????????');
+    }
     if (actor.mode === 'elevator') {
       assert.ok([4, 5].includes(actor.frame), '廂內及等候時須使用呼吸格');
       (actor.riding ? ridingFrames : waitingFrames).add(actor.frame);
@@ -304,6 +312,8 @@ export function checkPatrolElevator(doc, render) {
   let lastStation;
   let lastStationBefore;
   let previousBottom;
+  const glass = L.shaft.glass;
+  const carHeight = CAR.y1 - CAR.y0;
   let still = 0;
   let maxStep = 0;
   const durations = [];
@@ -313,6 +323,8 @@ export function checkPatrolElevator(doc, render) {
     if (i === 0 || !actor.riding && last?.riding) lastStation = actor.y;
     const frame = render(t);
     const bottom = frame.info.carBottom;
+    assert.ok(CAR.x0 >= glass.x0 && CAR.x1 <= glass.x1 &&
+      bottom - carHeight >= glass.y0 && bottom <= glass.y1, '?????????');
     if (!actor.riding) {
       assert.equal(bottom, lastStation, '離廂後未停在原樓層');
     } else {
