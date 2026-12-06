@@ -47,19 +47,44 @@ const phaseAt = (t, period) => {
 };
 const placementCycle = (doc, period) => Math.max(period, doc.actors.patrol?.period ?? period);
 
+// ?????????????????????????????
+const actorPixels = [];
+const face = new Set();
+const other = new Set();
+const choices = [];
+const sideOffsets = [0, 1, -1, 2, -2, 3, -3];
+const sideGaps = [5, 6];
+
 function bubbleCandidates(doc, entry, cast) {
   const eng = cast.find(({ id }) => id === 'eng');
-  const actorPixels = [];
-  drawActor((x, y) => actorPixels.push([x, y]), eng, frameFor(doc, eng));
-  const top = Math.min(...actorPixels.map(([, y]) => y));
-  const crown = actorPixels.filter(([, y]) => y === top).map(([x]) => x);
-  const middle = (Math.min(...crown) + Math.max(...crown)) / 2;
-  // 頭盔與護目面罩落在圖集頭頂以下的前 15 列。
-  const head = actorPixels.filter(([, y]) => y < top + 15);
-  const face = new Set(head.map(([x, y]) => y * L.w + x));
+  actorPixels.length = 0;
+  choices.length = 0;
+  face.clear();
+  other.clear();
+  let top = Infinity, crownLeft = Infinity, crownRight = -Infinity;
+  drawActor((x, y) => {
+    actorPixels.push(x, y);
+    if (y < top) {
+      top = y;
+      crownLeft = crownRight = x;
+    } else if (y === top) {
+      crownLeft = Math.min(crownLeft, x);
+      crownRight = Math.max(crownRight, x);
+    }
+  }, eng, frameFor(doc, eng));
+  const middle = (crownLeft + crownRight) / 2;
+  // ????????????????? 15 ??
+  let left = Infinity, right = -Infinity, headBottom = -Infinity;
+  for (let i = 0; i < actorPixels.length; i += 2) {
+    const x = actorPixels[i], y = actorPixels[i + 1];
+    if (y >= top + 15) continue;
+    face.add(y * L.w + x);
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    headBottom = Math.max(headBottom, y);
+  }
   const w = widthOf(entry.symbols);
   const shaft = inShaft(eng);
-  const other = new Set();
   for (const actor of cast) if (!shaft && actor.id !== 'eng') {
     drawActor((x, y) => other.add(y * L.w + x), actor, frameFor(doc, actor));
   }
@@ -74,8 +99,8 @@ function bubbleCandidates(doc, entry, cast) {
     return fits ? bubble : null;
   };
   const preferred = eng.mode === 'walk' && eng.facing === 'left' ? 1 : -1;
-  const choices = [];
-  for (const side of [preferred, -preferred]) {
+  for (let i = 0; i < 2; i++) {
+    const side = i === 0 ? preferred : -preferred;
     let above;
     for (let lift = 0; lift <= (shaft ? 2 : 8); lift++) {
       const y = top - (shaft ? 25 : 24) - lift;
@@ -90,16 +115,15 @@ function bubbleCandidates(doc, entry, cast) {
   }
   if (shaft) return choices;
 
-  const left = Math.min(...head.map(([x]) => x));
-  const right = Math.max(...head.map(([x]) => x));
-  const headY = (top + Math.max(...head.map(([, y]) => y))) / 2;
-  for (const side of [preferred, -preferred]) {
+  const headY = (top + headBottom) / 2;
+  for (let i = 0; i < 2; i++) {
+    const side = i === 0 ? preferred : -preferred;
     const placement = side < 0 ? 'left' : 'right';
-    for (const offset of [0, 1, -1, 2, -2, 3, -3]) {
+    for (const offset of sideOffsets) {
       const y = Math.round(headY - 10.5 + offset);
       if (Math.abs(y + 10.5 - headY) > 3) continue;
       const edge = side < 0 ? left : right;
-      for (const gap of [5, 6]) {
+      for (const gap of sideGaps) {
         const x = side < 0 ? edge - gap - w + 1 : edge + gap;
         const bubble = candidate(x, y, { x: edge + side * (gap - 4), y: y + 11 }, placement);
         if (bubble) { choices.push(bubble); break; }
