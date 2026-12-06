@@ -11,7 +11,7 @@ import { entriesFromTerms, parseHashFile, scanRepo, scanText } from './lib/scan.
 import { previewCheck, runStatic } from './lib/a3-art.mjs';
 import { checkSprites } from './lib/d4-sprite-checks.mjs';
 import { runActorChecks } from './lib/d4-actor-checks.mjs';
-import { runD4 } from './lib/d4-checks.mjs';
+import { runD4, startD4Ambient } from './lib/d4-checks.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
@@ -824,6 +824,8 @@ try {
 // ============================================================
 // 瀏覽器相關
 // ============================================================
+const d4Doc = json('data/d4-world.json');
+const ambient = selected('D4-ambient') ? startD4Ambient(d4Doc, numbers) : null;
 const { server, origin } = await serve();
 let browser = null;
 const allRequests = [];
@@ -849,8 +851,6 @@ const FRAME_HASH = `(async () => {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 })()`;
 
-try {
-  browser = await Browser.launch(); watchdogBrowser = browser;
 // L1-8b kiosk 長跑：加速時鐘 1 小時，每 15 分鐘量一次記憶體；總成長 ≤1MB，且最後 15 分鐘的成長（斜率）≤0.1MB，抓得到緩慢洩漏
 async function measureKioskSoak(pg) {
   await pg.send('HeapProfiler.collectGarbage');
@@ -876,9 +876,9 @@ async function measureKioskSoak(pg) {
   return { pass: probs.length === 0, detail: probs.length ? probs.join('；') : `加速時鐘 1 小時（${t1 - t0} 步），主控台錯誤 0，記憶體總成長 ${growthMB.toFixed(2)}MB（門檻 1MB），每 15 分鐘 ${chunks.map((c) => c.toFixed(2)).join('／')}MB（最後一段門檻 0.1MB）` };
 }
 
+try {
+  browser = await Browser.launch(); watchdogBrowser = browser;
 
-
-  // ============================================================
   // ?????????????????????????????
   const kioskSoak = selected('L1-8b kiosk-soak') ? (async () => {
     const began = performance.now();
@@ -895,6 +895,8 @@ async function measureKioskSoak(pg) {
   })().catch((error) => ({ error })) : null;
 
 
+
+  // ============================================================
   // 瀏覽器端的共用工具：在頁面內逐格渲染並量測「畫出來的像素」（獨立於資料模型）
   // ============================================================
   const PALINT = PALETTE_HEX.map((h) => parseInt(h.slice(1), 16));
@@ -1068,6 +1070,188 @@ async function measureKioskSoak(pg) {
     const bad = allRequests.filter((u) => !(u.startsWith(origin) || u.startsWith('data:')));
     add('L1-7b no-external-requests', bad.length === 0 && allFailed.length === 0, bad.length || allFailed.length ? `外部請求 ${bad.length}：${bad.slice(0, 3).join('、')}；失敗載入 ${allFailed.length}：${allFailed.slice(0, 3).join('、')}` : `共 ${allRequests.length} 個請求，外部請求 0，失敗載入 0`);
   });
+
+  // ============================================================
+  // 光敏安全（WCAG 2.3.1）：主要依據是「全週期（序幕＋完整 90 秒重播週期）、全畫面」的輸出量測，60fps 渲染（__pf.renderAt），
+  // 以 5×5 像素區塊為單位（96×54 格）對整張最終輸出畫布分析，不依賴任何元素清單。
+  //  - 一般閃爍：區塊平均相對亮度的一組方向相反的變化，各 ≥0.1，且較暗者 <0.80。
+  //  - 紅色閃爍：區塊平均的線性 RGB，R/(R+G+B)≥0.8 為飽和紅；任一端是飽和紅，且 (R−G−B)×320 的變化 >20。
+  //  - 任一區塊在任意 1 秒內超過 3 次閃爍（＞6 次變化）即「閃爍中」；若同一時刻閃爍中的合併面積不超過任一 160×90 像素矩形的 25%（＝3600 像素，
+  //    相當於 1024×768 下 341×256 的 25%，依 480×270 比例換算）則依標準不算違規。
+  // 限制：區塊平均會稀釋單像素細節；面積門檻照標準計算，所以人物走路、小燈等小面積切換不會被這一層判定；
+  // 另有「元素層（保守）」V-D elements-strict：對已知會閃的元素不含面積豁免，這是本專案的設計規則，不是 WCAG。
+  // ============================================================
+  const DET_SRC = `function (n, YTH, RTH) {
+    const g = { ext: new Float32Array(n), dir: new Int8Array(n), has: new Uint8Array(n), ch: new Array(n) };
+    const r = { ext: new Float32Array(n), dir: new Int8Array(n), has: new Uint8Array(n), sat: new Uint8Array(n), ch: new Array(n) };
+    const add = (o, b, i) => { (o.ch[b] || (o.ch[b] = [])).push(i); };
+    function step(i, b, Y, R, G, B) {
+      if (!g.has[b]) { g.has[b] = 1; g.ext[b] = Y; }
+      else if (g.dir[b] === 0) { if (Math.abs(Y - g.ext[b]) >= YTH && Math.min(Y, g.ext[b]) < 0.8) { g.dir[b] = Y > g.ext[b] ? 1 : -1; g.ext[b] = Y; add(g, b, i); } }
+      else if (g.dir[b] > 0) { if (Y > g.ext[b]) g.ext[b] = Y; else if (g.ext[b] - Y >= YTH) { g.dir[b] = -1; g.ext[b] = Y; add(g, b, i); } }
+      else if (Y < g.ext[b]) g.ext[b] = Y; else if (Y - g.ext[b] >= YTH) { g.dir[b] = 1; g.ext[b] = Y; add(g, b, i); }
+      const s = R + G + B; const sat = s > 0 && R / s >= 0.8 ? 1 : 0; const v = Math.max(0, (R - G - B) * 320);
+      if (!r.has[b]) { r.has[b] = 1; r.ext[b] = v; r.sat[b] = sat; }
+      else if (r.dir[b] === 0) { if (Math.abs(v - r.ext[b]) > RTH) { if (sat || r.sat[b]) add(r, b, i); r.dir[b] = v > r.ext[b] ? 1 : -1; r.ext[b] = v; r.sat[b] = sat; } }
+      else if (r.dir[b] > 0) { if (v > r.ext[b]) { r.ext[b] = v; r.sat[b] = sat; } else if (r.ext[b] - v > RTH) { if (sat || r.sat[b]) add(r, b, i); r.dir[b] = -1; r.ext[b] = v; r.sat[b] = sat; } }
+      else if (v < r.ext[b]) { r.ext[b] = v; r.sat[b] = sat; } else if (v - r.ext[b] > RTH) { if (sat || r.sat[b]) add(r, b, i); r.dir[b] = 1; r.ext[b] = v; r.sat[b] = sat; }
+    }
+    return { g, r, step };
+  }`;
+  const mkDet = new Function(`return (${DET_SRC});`)();
+  const GW = 96; const GH = 54; const BW = 5; const FPS_W = 60;
+  const AREA_PX = 3600; const RECT_W = 32; const RECT_H = 18; // 160×90 像素矩形（以區塊計）
+  // 逐格掃描一張 480×270 RGBA：查調色盤表、累加到區塊。查不到（非調色盤像素）就計數並記錄第一個位置，量測判失敗（不讓它變成 NaN 而靜默通過）。
+  const SCAN_SRC = `function (d, LUT, Rl, Gl, Bl, Yl, sY, sR, sG, sB, np, frame) {
+    sY.fill(0); sR.fill(0); sG.fill(0); sB.fill(0);
+    for (let y = 0; y < 270; y++) { const by = ((y / ${BW}) | 0) * ${GW}; for (let x = 0; x < 480; x++) {
+      const q = (y * 480 + x) * 4; let k = LUT[(d[q] << 16) | (d[q + 1] << 8) | d[q + 2]];
+      if (k < 0) { np.count += 1; if (!np.first) np.first = [frame, x, y]; k = 0; }
+      const b = by + ((x / ${BW}) | 0); sY[b] += Yl[k]; sR[b] += Rl[k]; sG[b] += Gl[k]; sB[b] += Bl[k];
+    } }
+  }`;
+  // 只保留「曾在 1 秒內變化 >6 次」的區塊的變化序列（相同序列合併）；總量超過上限就標記 overflow（極端閃爍，直接判失敗），不把大量資料傳出頁面。
+  const COMPACT_SRC = `function (det, LIMIT) {
+    const out = { overflow: false };
+    for (const key of ['g', 'r']) {
+      const m = new Map(); let total = 0; let over = false;
+      det[key].ch.forEach((a, b) => {
+        if (!a || over) return;
+        let hot = false; for (let i = 0; i + 6 < a.length; i++) if (a[i + 6] - a[i] < 60) { hot = true; break; }
+        if (!hot) return;
+        total += a.length; if (total > LIMIT) { over = true; return; }
+        const k = a.join(','); let o = m.get(k); if (!o) { o = { a, bs: [] }; m.set(k, o); } o.bs.push(b);
+      });
+      out[key] = over ? [] : [...m.values()]; if (over) out.overflow = true;
+    }
+    return out;
+  }`;
+  const COMPACT_LIMIT = 300000;
+  const mkScan = new Function(`return (${SCAN_SRC});`)();
+  const mkCompact = new Function(`return (${COMPACT_SRC});`)();
+  const lin = (c) => { const s = c / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
+  const hexLin = (hex) => { const v = parseInt(hex.slice(1), 16); const R = lin((v >> 16) & 255); const G = lin((v >> 8) & 255); const B = lin(v & 255); return { R, G, B, Y: 0.2126 * R + 0.7152 * G + 0.0722 * B }; };
+  // 分析：events[type] = { 區塊編號: [發生變化的幀編號…] }；回傳最差面積（像素）與是否違規
+  const wcagAnalyze = (map) => {
+    const hot = [];
+    for (const [b, a] of Object.entries(map)) { for (let i = 0; i + 6 < a.length; i += 1) if (a[i + 6] - a[i] < FPS_W) { hot.push([Number(b), a]); break; } }
+    if (!hot.length) return { worst: 0, bad: false, hot: 0, where: null };
+    const starts = new Set();
+    for (const [, a] of hot) for (let i = 0; i + 6 < a.length; i += 1) if (a[i + 6] - a[i] < FPS_W) starts.add(a[i]);
+    let worst = 0; let where = null;
+    const cnt = (a, s) => { let lo = 0; let hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] < s) lo = m + 1; else hi = m; } let n = 0; for (let k = lo; k < a.length && a[k] < s + FPS_W; k += 1) n += 1; return n; };
+    let lastS = -1e9;
+    for (const s of [...starts].sort((p, q) => p - q)) {
+      if (s - lastS < 3) continue; // 相鄰視窗幾乎相同，每 3 幀取一個起點即可
+      lastS = s;
+      const grid = new Uint8Array(GW * GH); let any = false;
+      for (const [b, a] of hot) if (cnt(a, s) > 6) { grid[b] = 1; any = true; }
+      if (!any) continue;
+      const P = new Int32Array((GW + 1) * (GH + 1));
+      for (let y = 0; y < GH; y += 1) for (let x = 0; x < GW; x += 1) P[(y + 1) * (GW + 1) + x + 1] = grid[y * GW + x] + P[y * (GW + 1) + x + 1] + P[(y + 1) * (GW + 1) + x] - P[y * (GW + 1) + x];
+      for (let y = 0; y + RECT_H <= GH; y += 1) for (let x = 0; x + RECT_W <= GW; x += 1) {
+        const sum = P[(y + RECT_H) * (GW + 1) + x + RECT_W] - P[y * (GW + 1) + x + RECT_W] - P[(y + RECT_H) * (GW + 1) + x] + P[y * (GW + 1) + x];
+        if (sum * BW * BW > worst) { worst = sum * BW * BW; where = [x * BW, y * BW, Math.round(s / FPS_W * 100) / 100]; }
+      }
+    }
+    return { worst, bad: worst > AREA_PX, hot: hot.length, where };
+  };
+  const analyzeAll = (ev) => { const g = wcagAnalyze(ev.g); const r = wcagAnalyze(ev.r); return { g, r, bad: g.bad || r.bad }; };
+  // 合成測試：區域 rw×rh 個區塊，以 hz 在兩種顏色間交替（8 秒、60fps），其餘區塊靜止
+  const synthWcag = (rw, rh, hz, A, B, secs = 8) => {
+    const n = GW * GH; const det = mkDet(n, 0.1, 20); const bg = hexLin('#262b44');
+    const blocks = []; for (let y = 0; y < rh; y += 1) for (let x = 0; x < rw; x += 1) blocks.push((y + 2) * GW + x + 2);
+    for (let i = 0; i < secs * FPS_W; i += 1) {
+      const on = Math.floor((i / FPS_W) * hz * 2 + 1e-9) % 2 === 1; const c = on ? A : B;
+      for (const b of blocks) det.step(i, b, c.Y, c.R, c.G, c.B);
+    }
+    void bg;
+    const ev = { g: {}, r: {} };
+    det.g.ch.forEach((a, b) => { if (a) ev.g[b] = a; }); det.r.ch.forEach((a, b) => { if (a) ev.r[b] = a; });
+    return analyzeAll(ev);
+  };
+  const grayLin = (Y) => { const s = Math.max(0, Math.min(1, 1.055 * Y ** (1 / 2.4) - 0.055)); const c = Math.round(s * 255); return hexLin(`#${[c, c, c].map((x) => x.toString(16).padStart(2, '0')).join('')}`); };
+  const RED = hexLin('#e43b44'); const DARK = hexLin('#262b44'); const WHITE = hexLin('#ffffff'); const BLACK = hexLin('#0b0b12');
+  const GRAY_HI = grayLin(0.2);
+  const WCAG_CASES = [
+    ['紅色 2Hz（大面積）', () => synthWcag(30, 20, 2, RED, DARK), false],
+    ['紅色 6Hz（大面積）', () => synthWcag(30, 20, 6, RED, DARK), true],
+    ['紅色 ⚠ 6Hz（小面積，依標準面積豁免）', () => synthWcag(2, 2, 6, RED, DARK), false],
+    ['一般 4Hz 面積 3600 像素（剛好 25%）', () => synthWcag(12, 12, 4, WHITE, BLACK), false],
+    ['一般 4Hz 面積 3900 像素（超過 25%）', () => synthWcag(13, 12, 4, WHITE, BLACK), true],
+    ['一般 6Hz 亮度差 0.09（不足 0.1）', () => synthWcag(30, 20, 6, GRAY_HI, grayLin(0.11)), false],
+    ['一般 6Hz 亮度差 0.11', () => synthWcag(30, 20, 6, GRAY_HI, grayLin(0.09)), true],
+    ['一般 2.9Hz（大面積）', () => synthWcag(30, 20, 2.9, WHITE, BLACK), false],
+    ['一般 3.5Hz（大面積）', () => synthWcag(30, 20, 3.5, WHITE, BLACK), true],
+  ];
+
+  // ---------- 全週期輸出量測（只跑一次，兩條檢查共用） ----------
+  const FLICK_T0 = 0; const FLICK_T1 = worldDoc.schedule.firstAt + worldDoc.schedule.replayEvery;
+  let flickPass = null;
+  const runFlickPass = () => {
+    if (flickPass) return flickPass;
+    flickPass = (async () => {
+      const t0 = Date.now();
+      const res = await withIsolatedPage('?static&t=0', { width: 1280, height: 720 }, async (pg) => {
+        await pg.eval(HELPERS);
+        return scanWithDeadline(pg, 'V-D 全週期光敏量測', 240000, `(() => {
+          const PALc = ${JSON.stringify(PALINT)};
+          const lin = (c) => { const s = c / 255; return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); };
+          const LUT = new Int8Array(1 << 24).fill(-1); PALc.forEach((v, i) => { LUT[v] = i; });
+          const Rl = PALc.map((v) => lin((v >> 16) & 255)); const Gl = PALc.map((v) => lin((v >> 8) & 255)); const Bl = PALc.map((v) => lin(v & 255));
+          const Yl = PALc.map((v, i) => 0.2126 * Rl[i] + 0.7152 * Gl[i] + 0.0722 * Bl[i]);
+          const mk = (${DET_SRC}); const scan = (${SCAN_SRC}); const compact = (${COMPACT_SRC}); const np = { count: 0, first: null };
+          const n = ${GW * GH}; const det = mk(n, 0.1, 20);
+          const sY = new Float64Array(n); const sR = new Float64Array(n); const sG = new Float64Array(n); const sB = new Float64Array(n);
+          const BX = ${geo.BEACON_X}; const BY = ${JSON.stringify(geo.BEACON_Y)}; const FLs = ${JSON.stringify(geo.FL)}; const RB = ${JSON.stringify(geo.ROBOT_POS)};
+          const els = [];
+          [0, 1, 2, 3].forEach((f) => els.push({ n: '燈罩' + f, r: [BX, BY[f], 7, 5], m: 'lum' }));
+          els.push({ n: '機房燈', r: [${geo.ROOF_BEACON.x}, ${geo.ROOF_BEACON.y}, 7, 5], m: 'lum' });
+          [0, 1, 2, 3].forEach((f) => els.push({ n: '掃光' + f, r: [BX - 45, BY[f] + 5, 98, FLs[f].f - BY[f] - 5], m: 15 }));
+          els.push({ n: '警示符號', r: [187, 33, 10, 10], m: 'lum' });
+          els.push({ n: '七段字', r: [140, 22, 44, 21], m: 'lum' });
+          els.push({ n: '標注框', r: [199, 155, 10, 8], m: 'lum' });
+          els.push({ n: '黃框頻率', r: [195, 54, 18, 16], m: 14 });
+          els.push({ n: '黃框治具', r: [146, 43, 30, 6], m: 14 });
+          els.push({ n: '黃框氣閥', r: [111, 55, 12, 10], m: 14 });
+          els.push({ n: '黃框接口', r: [101, 43, 11, 8], m: 14 });
+          els.push({ n: '機器人眼燈', r: [RB.x + 2, RB.y + 5, 10, 4], m: 'lum' });
+          const series = Object.fromEntries(els.map((e) => [e.n, []]));
+          const cg = document.getElementById('c').getContext('2d');
+          const N = Math.round((${FLICK_T1} - ${FLICK_T0}) * 60);
+          for (let i = 0; i < N; i++) {
+            const F = __v.atT(${FLICK_T0} + i / 60); const rc = F.camRect; const s = rc.s;
+            const d = cg.getImageData(0, 0, 480, 270).data;
+            scan(d, LUT, Rl, Gl, Bl, Yl, sY, sR, sG, sB, np, i);
+            for (let b = 0; b < n; b++) det.step(i, b, sY[b] / ${BW * BW}, sR[b] / ${BW * BW}, sG[b] / ${BW * BW}, sB[b] / ${BW * BW});
+            const parts = rc.parts || [{ x: rc.x, y: rc.y, w: rc.w, h: rc.h, dy: 0 }];
+            for (const e of els) {
+              const [x, y, w, h] = e.r; let o = null;
+              for (const p of parts) if (x >= p.x && y >= p.y && x + w <= p.x + p.w && y + h <= p.y + p.h) o = [(x - p.x) * s, p.dy + (y - p.y) * s, w * s, h * s];
+              if (!o) { series[e.n].push(null); continue; }
+              let v = 0;
+              for (let j = o[1]; j < o[1] + o[3]; j++) for (let k = o[0]; k < o[0] + o[2]; k++) { const q = (j * 480 + k) * 4; const cc = (d[q] << 16) | (d[q + 1] << 8) | d[q + 2]; if (e.m === 'lum') v += Yl[LUT[cc]]; else if (cc === PALc[e.m]) v += Yl[LUT[cc]]; }
+              series[e.n].push(v / (o[2] * o[3]));
+            }
+            if ((i + 1) % 600 === 0) console.info('verify-frame-progress', i + 1);
+          }
+          // 頁內只回傳彙總：曾閃爍的區塊（相同序列合併）；極端閃爍超過上限就只回 overflow 旗標
+          const cp = compact(det, ${COMPACT_LIMIT});
+          return { ev: { g: cp.g, r: cp.r }, overflow: cp.overflow, nonPal: np, series, frames: N };
+        })()`);
+      });
+      const dec = (list) => { const o = {}; for (const { a, bs } of list) for (const b of bs) o[b] = a; return o; };
+      res.ev = { g: dec(res.ev.g), r: dec(res.ev.r) };
+      res.sec = Math.round((Date.now() - t0) / 1000);
+      return res;
+    })();
+    return flickPass;
+  };
+
+  if (selected('V-D wcag-flash') || selected('V-D elements-strict')) {
+    // The original check awaits this same promise and reports any failure.
+    runFlickPass().catch(() => {});
+  }
 
   // ---------- L1-8 決定性渲染與 kiosk 長跑 ----------
   await guard('L1-8a static-deterministic', async () => {
@@ -1378,8 +1562,12 @@ async function measureKioskSoak(pg) {
       }
       return hs;
     };
-    const a = await run({ width: 1280, height: 720 });
-    const b = await run({ width: 1366, height: 768 });
+    const batches = await Promise.allSettled([
+      run({ width: 1280, height: 720 }),
+      run({ width: 1366, height: 768 }),
+    ]);
+    for (const batch of batches) if (batch.status === 'rejected') throw batch.reason;
+    const [a, b] = batches.map(({ value }) => value);
     ts.forEach((t, i) => { if (a[i] !== b[i]) probs.push(`t=${t} 兩次載入的畫面雜湊不同`); });
     if (new Set(a).size < ts.length - 1) probs.push(`不同時間點的畫面雜湊幾乎相同（${new Set(a).size}/${ts.length}），檢查失效`);
     add('V-G static-deterministic', probs.length === 0, probs.length ? probs.slice(0, 4).join('；') : `${ts.length} 個時間點各載入兩次（不同視窗大小），雜湊逐一相同；各時間點的畫面互不相同（${new Set(a).size} 種）`);
@@ -1442,183 +1630,6 @@ async function measureKioskSoak(pg) {
   });
 
 
-
-  // ============================================================
-  // 光敏安全（WCAG 2.3.1）：主要依據是「全週期（序幕＋完整 90 秒重播週期）、全畫面」的輸出量測，60fps 渲染（__pf.renderAt），
-  // 以 5×5 像素區塊為單位（96×54 格）對整張最終輸出畫布分析，不依賴任何元素清單。
-  //  - 一般閃爍：區塊平均相對亮度的一組方向相反的變化，各 ≥0.1，且較暗者 <0.80。
-  //  - 紅色閃爍：區塊平均的線性 RGB，R/(R+G+B)≥0.8 為飽和紅；任一端是飽和紅，且 (R−G−B)×320 的變化 >20。
-  //  - 任一區塊在任意 1 秒內超過 3 次閃爍（＞6 次變化）即「閃爍中」；若同一時刻閃爍中的合併面積不超過任一 160×90 像素矩形的 25%（＝3600 像素，
-  //    相當於 1024×768 下 341×256 的 25%，依 480×270 比例換算）則依標準不算違規。
-  // 限制：區塊平均會稀釋單像素細節；面積門檻照標準計算，所以人物走路、小燈等小面積切換不會被這一層判定；
-  // 另有「元素層（保守）」V-D elements-strict：對已知會閃的元素不含面積豁免，這是本專案的設計規則，不是 WCAG。
-  // ============================================================
-  const DET_SRC = `function (n, YTH, RTH) {
-    const g = { ext: new Float32Array(n), dir: new Int8Array(n), has: new Uint8Array(n), ch: new Array(n) };
-    const r = { ext: new Float32Array(n), dir: new Int8Array(n), has: new Uint8Array(n), sat: new Uint8Array(n), ch: new Array(n) };
-    const add = (o, b, i) => { (o.ch[b] || (o.ch[b] = [])).push(i); };
-    function step(i, b, Y, R, G, B) {
-      if (!g.has[b]) { g.has[b] = 1; g.ext[b] = Y; }
-      else if (g.dir[b] === 0) { if (Math.abs(Y - g.ext[b]) >= YTH && Math.min(Y, g.ext[b]) < 0.8) { g.dir[b] = Y > g.ext[b] ? 1 : -1; g.ext[b] = Y; add(g, b, i); } }
-      else if (g.dir[b] > 0) { if (Y > g.ext[b]) g.ext[b] = Y; else if (g.ext[b] - Y >= YTH) { g.dir[b] = -1; g.ext[b] = Y; add(g, b, i); } }
-      else if (Y < g.ext[b]) g.ext[b] = Y; else if (Y - g.ext[b] >= YTH) { g.dir[b] = 1; g.ext[b] = Y; add(g, b, i); }
-      const s = R + G + B; const sat = s > 0 && R / s >= 0.8 ? 1 : 0; const v = Math.max(0, (R - G - B) * 320);
-      if (!r.has[b]) { r.has[b] = 1; r.ext[b] = v; r.sat[b] = sat; }
-      else if (r.dir[b] === 0) { if (Math.abs(v - r.ext[b]) > RTH) { if (sat || r.sat[b]) add(r, b, i); r.dir[b] = v > r.ext[b] ? 1 : -1; r.ext[b] = v; r.sat[b] = sat; } }
-      else if (r.dir[b] > 0) { if (v > r.ext[b]) { r.ext[b] = v; r.sat[b] = sat; } else if (r.ext[b] - v > RTH) { if (sat || r.sat[b]) add(r, b, i); r.dir[b] = -1; r.ext[b] = v; r.sat[b] = sat; } }
-      else if (v < r.ext[b]) { r.ext[b] = v; r.sat[b] = sat; } else if (v - r.ext[b] > RTH) { if (sat || r.sat[b]) add(r, b, i); r.dir[b] = 1; r.ext[b] = v; r.sat[b] = sat; }
-    }
-    return { g, r, step };
-  }`;
-  const mkDet = new Function(`return (${DET_SRC});`)();
-  const GW = 96; const GH = 54; const BW = 5; const FPS_W = 60;
-  const AREA_PX = 3600; const RECT_W = 32; const RECT_H = 18; // 160×90 像素矩形（以區塊計）
-  // 逐格掃描一張 480×270 RGBA：查調色盤表、累加到區塊。查不到（非調色盤像素）就計數並記錄第一個位置，量測判失敗（不讓它變成 NaN 而靜默通過）。
-  const SCAN_SRC = `function (d, LUT, Rl, Gl, Bl, Yl, sY, sR, sG, sB, np, frame) {
-    sY.fill(0); sR.fill(0); sG.fill(0); sB.fill(0);
-    for (let y = 0; y < 270; y++) { const by = ((y / ${BW}) | 0) * ${GW}; for (let x = 0; x < 480; x++) {
-      const q = (y * 480 + x) * 4; let k = LUT[(d[q] << 16) | (d[q + 1] << 8) | d[q + 2]];
-      if (k < 0) { np.count += 1; if (!np.first) np.first = [frame, x, y]; k = 0; }
-      const b = by + ((x / ${BW}) | 0); sY[b] += Yl[k]; sR[b] += Rl[k]; sG[b] += Gl[k]; sB[b] += Bl[k];
-    } }
-  }`;
-  // 只保留「曾在 1 秒內變化 >6 次」的區塊的變化序列（相同序列合併）；總量超過上限就標記 overflow（極端閃爍，直接判失敗），不把大量資料傳出頁面。
-  const COMPACT_SRC = `function (det, LIMIT) {
-    const out = { overflow: false };
-    for (const key of ['g', 'r']) {
-      const m = new Map(); let total = 0; let over = false;
-      det[key].ch.forEach((a, b) => {
-        if (!a || over) return;
-        let hot = false; for (let i = 0; i + 6 < a.length; i++) if (a[i + 6] - a[i] < 60) { hot = true; break; }
-        if (!hot) return;
-        total += a.length; if (total > LIMIT) { over = true; return; }
-        const k = a.join(','); let o = m.get(k); if (!o) { o = { a, bs: [] }; m.set(k, o); } o.bs.push(b);
-      });
-      out[key] = over ? [] : [...m.values()]; if (over) out.overflow = true;
-    }
-    return out;
-  }`;
-  const COMPACT_LIMIT = 300000;
-  const mkScan = new Function(`return (${SCAN_SRC});`)();
-  const mkCompact = new Function(`return (${COMPACT_SRC});`)();
-  const lin = (c) => { const s = c / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; };
-  const hexLin = (hex) => { const v = parseInt(hex.slice(1), 16); const R = lin((v >> 16) & 255); const G = lin((v >> 8) & 255); const B = lin(v & 255); return { R, G, B, Y: 0.2126 * R + 0.7152 * G + 0.0722 * B }; };
-  // 分析：events[type] = { 區塊編號: [發生變化的幀編號…] }；回傳最差面積（像素）與是否違規
-  const wcagAnalyze = (map) => {
-    const hot = [];
-    for (const [b, a] of Object.entries(map)) { for (let i = 0; i + 6 < a.length; i += 1) if (a[i + 6] - a[i] < FPS_W) { hot.push([Number(b), a]); break; } }
-    if (!hot.length) return { worst: 0, bad: false, hot: 0, where: null };
-    const starts = new Set();
-    for (const [, a] of hot) for (let i = 0; i + 6 < a.length; i += 1) if (a[i + 6] - a[i] < FPS_W) starts.add(a[i]);
-    let worst = 0; let where = null;
-    const cnt = (a, s) => { let lo = 0; let hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] < s) lo = m + 1; else hi = m; } let n = 0; for (let k = lo; k < a.length && a[k] < s + FPS_W; k += 1) n += 1; return n; };
-    let lastS = -1e9;
-    for (const s of [...starts].sort((p, q) => p - q)) {
-      if (s - lastS < 3) continue; // 相鄰視窗幾乎相同，每 3 幀取一個起點即可
-      lastS = s;
-      const grid = new Uint8Array(GW * GH); let any = false;
-      for (const [b, a] of hot) if (cnt(a, s) > 6) { grid[b] = 1; any = true; }
-      if (!any) continue;
-      const P = new Int32Array((GW + 1) * (GH + 1));
-      for (let y = 0; y < GH; y += 1) for (let x = 0; x < GW; x += 1) P[(y + 1) * (GW + 1) + x + 1] = grid[y * GW + x] + P[y * (GW + 1) + x + 1] + P[(y + 1) * (GW + 1) + x] - P[y * (GW + 1) + x];
-      for (let y = 0; y + RECT_H <= GH; y += 1) for (let x = 0; x + RECT_W <= GW; x += 1) {
-        const sum = P[(y + RECT_H) * (GW + 1) + x + RECT_W] - P[y * (GW + 1) + x + RECT_W] - P[(y + RECT_H) * (GW + 1) + x] + P[y * (GW + 1) + x];
-        if (sum * BW * BW > worst) { worst = sum * BW * BW; where = [x * BW, y * BW, Math.round(s / FPS_W * 100) / 100]; }
-      }
-    }
-    return { worst, bad: worst > AREA_PX, hot: hot.length, where };
-  };
-  const analyzeAll = (ev) => { const g = wcagAnalyze(ev.g); const r = wcagAnalyze(ev.r); return { g, r, bad: g.bad || r.bad }; };
-  // 合成測試：區域 rw×rh 個區塊，以 hz 在兩種顏色間交替（8 秒、60fps），其餘區塊靜止
-  const synthWcag = (rw, rh, hz, A, B, secs = 8) => {
-    const n = GW * GH; const det = mkDet(n, 0.1, 20); const bg = hexLin('#262b44');
-    const blocks = []; for (let y = 0; y < rh; y += 1) for (let x = 0; x < rw; x += 1) blocks.push((y + 2) * GW + x + 2);
-    for (let i = 0; i < secs * FPS_W; i += 1) {
-      const on = Math.floor((i / FPS_W) * hz * 2 + 1e-9) % 2 === 1; const c = on ? A : B;
-      for (const b of blocks) det.step(i, b, c.Y, c.R, c.G, c.B);
-    }
-    void bg;
-    const ev = { g: {}, r: {} };
-    det.g.ch.forEach((a, b) => { if (a) ev.g[b] = a; }); det.r.ch.forEach((a, b) => { if (a) ev.r[b] = a; });
-    return analyzeAll(ev);
-  };
-  const grayLin = (Y) => { const s = Math.max(0, Math.min(1, 1.055 * Y ** (1 / 2.4) - 0.055)); const c = Math.round(s * 255); return hexLin(`#${[c, c, c].map((x) => x.toString(16).padStart(2, '0')).join('')}`); };
-  const RED = hexLin('#e43b44'); const DARK = hexLin('#262b44'); const WHITE = hexLin('#ffffff'); const BLACK = hexLin('#0b0b12');
-  const GRAY_HI = grayLin(0.2);
-  const WCAG_CASES = [
-    ['紅色 2Hz（大面積）', () => synthWcag(30, 20, 2, RED, DARK), false],
-    ['紅色 6Hz（大面積）', () => synthWcag(30, 20, 6, RED, DARK), true],
-    ['紅色 ⚠ 6Hz（小面積，依標準面積豁免）', () => synthWcag(2, 2, 6, RED, DARK), false],
-    ['一般 4Hz 面積 3600 像素（剛好 25%）', () => synthWcag(12, 12, 4, WHITE, BLACK), false],
-    ['一般 4Hz 面積 3900 像素（超過 25%）', () => synthWcag(13, 12, 4, WHITE, BLACK), true],
-    ['一般 6Hz 亮度差 0.09（不足 0.1）', () => synthWcag(30, 20, 6, GRAY_HI, grayLin(0.11)), false],
-    ['一般 6Hz 亮度差 0.11', () => synthWcag(30, 20, 6, GRAY_HI, grayLin(0.09)), true],
-    ['一般 2.9Hz（大面積）', () => synthWcag(30, 20, 2.9, WHITE, BLACK), false],
-    ['一般 3.5Hz（大面積）', () => synthWcag(30, 20, 3.5, WHITE, BLACK), true],
-  ];
-
-  // ---------- 全週期輸出量測（只跑一次，兩條檢查共用） ----------
-  const FLICK_T0 = 0; const FLICK_T1 = worldDoc.schedule.firstAt + worldDoc.schedule.replayEvery;
-  let flickPass = null;
-  const runFlickPass = () => {
-    if (flickPass) return flickPass;
-    flickPass = (async () => {
-      const t0 = Date.now();
-      const res = await withPage('?static&t=0', { width: 1280, height: 720 }, async (pg) => {
-        await pg.eval(HELPERS);
-        return scanWithDeadline(pg, 'V-D 全週期光敏量測', 240000, `(() => {
-          const PALc = ${JSON.stringify(PALINT)};
-          const lin = (c) => { const s = c / 255; return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); };
-          const LUT = new Int8Array(1 << 24).fill(-1); PALc.forEach((v, i) => { LUT[v] = i; });
-          const Rl = PALc.map((v) => lin((v >> 16) & 255)); const Gl = PALc.map((v) => lin((v >> 8) & 255)); const Bl = PALc.map((v) => lin(v & 255));
-          const Yl = PALc.map((v, i) => 0.2126 * Rl[i] + 0.7152 * Gl[i] + 0.0722 * Bl[i]);
-          const mk = (${DET_SRC}); const scan = (${SCAN_SRC}); const compact = (${COMPACT_SRC}); const np = { count: 0, first: null };
-          const n = ${GW * GH}; const det = mk(n, 0.1, 20);
-          const sY = new Float64Array(n); const sR = new Float64Array(n); const sG = new Float64Array(n); const sB = new Float64Array(n);
-          const BX = ${geo.BEACON_X}; const BY = ${JSON.stringify(geo.BEACON_Y)}; const FLs = ${JSON.stringify(geo.FL)}; const RB = ${JSON.stringify(geo.ROBOT_POS)};
-          const els = [];
-          [0, 1, 2, 3].forEach((f) => els.push({ n: '燈罩' + f, r: [BX, BY[f], 7, 5], m: 'lum' }));
-          els.push({ n: '機房燈', r: [${geo.ROOF_BEACON.x}, ${geo.ROOF_BEACON.y}, 7, 5], m: 'lum' });
-          [0, 1, 2, 3].forEach((f) => els.push({ n: '掃光' + f, r: [BX - 45, BY[f] + 5, 98, FLs[f].f - BY[f] - 5], m: 15 }));
-          els.push({ n: '警示符號', r: [187, 33, 10, 10], m: 'lum' });
-          els.push({ n: '七段字', r: [140, 22, 44, 21], m: 'lum' });
-          els.push({ n: '標注框', r: [199, 155, 10, 8], m: 'lum' });
-          els.push({ n: '黃框頻率', r: [195, 54, 18, 16], m: 14 });
-          els.push({ n: '黃框治具', r: [146, 43, 30, 6], m: 14 });
-          els.push({ n: '黃框氣閥', r: [111, 55, 12, 10], m: 14 });
-          els.push({ n: '黃框接口', r: [101, 43, 11, 8], m: 14 });
-          els.push({ n: '機器人眼燈', r: [RB.x + 2, RB.y + 5, 10, 4], m: 'lum' });
-          const series = Object.fromEntries(els.map((e) => [e.n, []]));
-          const cg = document.getElementById('c').getContext('2d');
-          const N = Math.round((${FLICK_T1} - ${FLICK_T0}) * 60);
-          for (let i = 0; i < N; i++) {
-            const F = __v.atT(${FLICK_T0} + i / 60); const rc = F.camRect; const s = rc.s;
-            const d = cg.getImageData(0, 0, 480, 270).data;
-            scan(d, LUT, Rl, Gl, Bl, Yl, sY, sR, sG, sB, np, i);
-            for (let b = 0; b < n; b++) det.step(i, b, sY[b] / ${BW * BW}, sR[b] / ${BW * BW}, sG[b] / ${BW * BW}, sB[b] / ${BW * BW});
-            const parts = rc.parts || [{ x: rc.x, y: rc.y, w: rc.w, h: rc.h, dy: 0 }];
-            for (const e of els) {
-              const [x, y, w, h] = e.r; let o = null;
-              for (const p of parts) if (x >= p.x && y >= p.y && x + w <= p.x + p.w && y + h <= p.y + p.h) o = [(x - p.x) * s, p.dy + (y - p.y) * s, w * s, h * s];
-              if (!o) { series[e.n].push(null); continue; }
-              let v = 0;
-              for (let j = o[1]; j < o[1] + o[3]; j++) for (let k = o[0]; k < o[0] + o[2]; k++) { const q = (j * 480 + k) * 4; const cc = (d[q] << 16) | (d[q + 1] << 8) | d[q + 2]; if (e.m === 'lum') v += Yl[LUT[cc]]; else if (cc === PALc[e.m]) v += Yl[LUT[cc]]; }
-              series[e.n].push(v / (o[2] * o[3]));
-            }
-            if ((i + 1) % 600 === 0) console.info('verify-frame-progress', i + 1);
-          }
-          // 頁內只回傳彙總：曾閃爍的區塊（相同序列合併）；極端閃爍超過上限就只回 overflow 旗標
-          const cp = compact(det, ${COMPACT_LIMIT});
-          return { ev: { g: cp.g, r: cp.r }, overflow: cp.overflow, nonPal: np, series, frames: N };
-        })()`);
-      });
-      const dec = (list) => { const o = {}; for (const { a, bs } of list) for (const b of bs) o[b] = a; return o; };
-      res.ev = { g: dec(res.ev.g), r: dec(res.ev.r) };
-      res.sec = Math.round((Date.now() - t0) / 1000);
-      return res;
-    })();
-    return flickPass;
-  };
 
   await guard('V-D wcag-flash', async () => {
     const probs = [];
@@ -1804,7 +1815,7 @@ async function measureKioskSoak(pg) {
 
 
   // ---------- D4-*：?d4 模式（第 2a 期）。預設網頁的檢查不變；這裡只針對 ?d4 ----------
-  await runD4({ ROOT, add, guard, selected, withPage, withIsolatedPage, json, numbers, SEG_INV, flash: { mkDet, analyzeAll, WCAG_CASES, DET_SRC, COMPACT_SRC, COMPACT_LIMIT, GW, GH, BW, AREA_PX, FPS_W, scanWithDeadline }, allRequests, allFailed, origin });
+  await runD4({ ROOT, add, guard, selected, withPage, withIsolatedPage, json, numbers, SEG_INV, flash: { mkDet, analyzeAll, WCAG_CASES, DET_SRC, COMPACT_SRC, COMPACT_LIMIT, GW, GH, BW, AREA_PX, FPS_W, scanWithDeadline }, allRequests, allFailed, origin, ambient, doc: d4Doc });
 
   // ---------- 引擎行為：delta 夾住、reduced-motion、?static ----------
   await guard('E-1 delta-clamp', () => withPage('', { width: 1280, height: 720 }, async (pg) => {
