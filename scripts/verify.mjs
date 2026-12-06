@@ -6,6 +6,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, statSync
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Browser, Page } from './lib/cdp.mjs';
+import { kioskTicks, sampleKioskHeap, advanceKiosk } from './lib/kiosk-heap.mjs';
 import { createCheckRunner, readJson, validate } from './lib/validate.mjs';
 import { entriesFromTerms, parseHashFile, scanRepo, scanText } from './lib/scan.mjs';
 import { previewCheck, runStatic } from './lib/a3-art.mjs';
@@ -845,19 +846,18 @@ const FRAME_HASH = `(async () => {
 
 // L1-8b kiosk 長跑：加速時鐘 1 小時，每 15 分鐘量一次記憶體；總成長 ≤1MB，且最後 15 分鐘的成長（斜率）≤0.1MB，抓得到緩慢洩漏
 async function measureKioskSoak(pg) {
-  await pg.send('HeapProfiler.collectGarbage');
-  const before = (await pg.send('Runtime.getHeapUsage')).usedSize;
-  const t0 = await pg.eval('__pf.engine?.ticks ?? __pf.ticks()');
+  await pg.eval('__pf.engine.setPaused(true)');
+  const t0 = await kioskTicks(pg);
+  const before = await sampleKioskHeap(pg);
   const chunks = [];
   let prev = before;
   for (let i = 0; i < 4; i += 1) {
-    await pg.eval(`__pf.engine ? __pf.engine.advance(${15 * 60}) : __pf.advance(${15 * 60})`);
-    await pg.send('HeapProfiler.collectGarbage');
-    const now = (await pg.send('Runtime.getHeapUsage')).usedSize;
+    await advanceKiosk(pg);
+    const now = await sampleKioskHeap(pg);
     chunks.push((now - prev) / 1048576);
     prev = now;
   }
-  const t1 = await pg.eval('__pf.engine?.ticks ?? __pf.ticks()');
+  const t1 = await kioskTicks(pg);
   const growthMB = (prev - before) / 1048576;
   const stepsExpected = Math.floor((3600) / (1 / 12));
   const probs = [];
@@ -871,7 +871,7 @@ async function measureKioskSoak(pg) {
 try {
   browser = await Browser.launch(); watchdogBrowser = browser;
 
-  // ?????????????????????????????
+  // ???????????????????
   const startKioskSoak = (query, width, height) => (async () => {
     const began = performance.now();
     const { browserContextId } = await browser.send('Target.createBrowserContext', { disposeOnDetach: true });
