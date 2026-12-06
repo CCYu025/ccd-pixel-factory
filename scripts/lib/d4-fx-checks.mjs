@@ -7,7 +7,7 @@ import { actorsAt } from '../../src/d4/actors.js';
 import { actorFrames } from '../../src/d4/actor-sprites.js';
 import { createCompositor } from '../../src/d4/compose.js';
 import { createD4World } from '../../src/d4/state.js';
-import { drawBubble, drawLamp, effectsAt, lamps, sweepPixels } from '../../src/d4/effects.js';
+import { drawBubble, effectsAt, lamps } from '../../src/d4/effects.js';
 import { LAYOUT as L } from '../../src/art/bg-layout.js';
 import { racks } from '../../src/art/sprites.js';
 import { DIM, getMask, ZONES } from '../../src/art/bg-light.js';
@@ -34,7 +34,17 @@ const offHousing = [
   'bbbbbbbbb',
   'bbbbbbbbb',
 ];
-const housingColors = { d: 65, b: 64, r: 56, w: 63, g: 58 };
+const litHousings = [
+  '..rrrrr.. .rrrgrrr. rrrrwrrrr rrrrwrrrr rrrrrrrrr bbbbbbbbb bbbbbbbbb',
+  '..rrrrr.. .rrrrrgr. rrrrwrrrr rrrrwrrrr rrrrrrrrr bbbbbbbbb bbbbbbbbb',
+  '..rrrrr.. .rrrrrrr. rrrrwrrgr rrrrwrrrr rrrrrrrrr bbbbbbbbb bbbbbbbbb',
+  '..rrrrr.. .rrrrrrr. rrrrwrrrr rrrrwrgrr rrrrrrrrr bbbbbbbbb bbbbbbbbb',
+  '..rrrrr.. .rrrrrrr. rrrrwrrrr rrrrwrrrr rrrrgrrrr bbbbbbbbb bbbbbbbbb',
+  '..rrrrr.. .rrrrrrr. rrrrwrrrr rrgrwrrrr rrrrrrrrr bbbbbbbbb bbbbbbbbb',
+  '..rrrrr.. .rrrrrrr. rgrrwrrrr rrrrwrrrr rrrrrrrrr bbbbbbbbb bbbbbbbbb',
+  '..rrrrr.. .rgrrrrr. rrrrwrrrr rrrrwrrrr rrrrrrrrr bbbbbbbbb bbbbbbbbb',
+].map((rows) => rows.split(' '));
+const housingColors = { d: 65, b: 64, r: 56, w: 63, g: 59 };
 function assertHousing(frame, background, top, pattern, t) {
   for (let y = 0; y < housingHeight; y++) for (let x = 0; x < housingWidth; x++) {
     const p = pos(housingX + x, top + y);
@@ -50,6 +60,22 @@ const raster = (draw) => {
 };
 const on = (e, t) => e.t0 <= t && t < e.t1;
 const has = (x, y, b) => x >= b.x0 && x < b.x1 && y >= b.y0 && y < b.y1;
+// 判決鏡取 320×154，中心從機器人站位 x 與腳底往上 37 像素推算。
+const verdictCenter = { x: 456 + 20, y: 500 - 37 };
+const verdict = { x0: verdictCenter.x - 160, x1: verdictCenter.x + 160,
+  y0: verdictCenter.y - 77, y1: verdictCenter.y + 77 };
+const expectedSweep = (floor, frame) => {
+  const { y0, y1 } = L.floors[floor];
+  const originY = tops[floors.indexOf(floor)] + 3;
+  const angle = 0.06 + frame * (0.52 / 7);
+  const pixels = new Set();
+  for (let x = 782; x < 886; x++) {
+    const distance = 890 - x;
+    for (let y = Math.max(y0, Math.ceil(originY + distance * (angle - 0.09)));
+      y < y1 && y <= Math.floor(originY + distance * (angle + 0.09)); y++) pixels.add(pos(x, y));
+  }
+  return pixels;
+};
 const key = ({ x, y, width, height, color, shape }) => [x, y, width, height, color, shape].join(':');
 
 function checkText(name, indices, approvals) {
@@ -286,9 +312,12 @@ export async function runFxChecks({ ROOT, add, guard, json, withPage }) {
     assert.deepEqual(beacons.map(({ floor }) => floor), floors);
     for (const e of beacons) assert.equal(e.t1 - e.t0, 6);
     assert.equal(roof.t1 - roof.t0, 4);
-    const lampFrames = Array.from({ length: 8 }, (_, i) =>
-      [...raster((set) => drawLamp(set, { x: 0, y: 0 }, true, i)).values()].join(','));
-    assert.equal(new Set(lampFrames).size, 8);
+    const glints = litHousings.map((pattern) => {
+      const y = pattern.findIndex((row) => row.includes('g'));
+      return [pattern[y].indexOf('g') - 4, y - 2.5];
+    });
+    const sector = ([x, y]) => (Math.round(Math.atan2(y / 1.5, x / 3) / (Math.PI / 4)) + 8) % 8;
+    glints.forEach((glint, i) => assert.equal((sector(glints[(i + 1) % 8]) - sector(glint) + 8) % 8, 1));
     const mask = getMask();
     const checked = new Set();
     const sweeps = new Map();
@@ -300,33 +329,50 @@ export async function runFxChecks({ ROOT, add, guard, json, withPage }) {
       assert.equal(actual.roof, on(roof, t));
       assert.deepEqual(actual.dimFloors, e ? [e.floor] : []);
       assert.equal(actual.beacon?.floor, e?.floor);
+      let frame;
       if (e) {
         const f = Math.floor((t - e.t0) * 8) % 8;
         assert.equal(actual.beacon.frame, f, '警示燈轉速 ' + t);
         const signature = e.floor + f;
         if (!sweeps.has(signature)) {
-          const pixels = sweepPixels(actual.beacon);
+          const pixels = expectedSweep(e.floor, f);
           sweeps.set(signature, pixels);
           const band = L.floors[e.floor];
-          const ratio = new Set(pixels).size / (813 * (band.y1 - band.y0));
+          const ratio = pixels.size / (813 * (band.y1 - band.y0));
           peak = Math.max(peak, ratio);
           assert.ok(ratio <= 0.25);
-          assert.ok(pixels.every((p) => {
+          assert.ok([...pixels].every((p) => {
             const x = p % 960, y = Math.floor(p / 960);
             return x >= 122 && x < 935 && y >= band.y0 && y < band.y1 &&
-              !has(x, y, { x0: 316, x1: 636, y0: 386, y1: 540 });
+              !has(x, y, verdict);
           }));
         }
+        frame = comp.render(t).indices;
+        const sweep = sweeps.get(signature);
+        const foreground = new Set();
+        for (const actor of actorsAt(t, demo)) if (actor.floor === e.floor) {
+          for (const [x, y] of actorPixels(actor, demo)) foreground.add(pos(x, y));
+        }
+        if (actual.bubble) for (const p of raster((set) => drawBubble(set, actual.bubble)).keys()) foreground.add(p);
+        for (const p of sweep) {
+          if (!foreground.has(p) && frame[p] !== 57) assert.fail('掃光合成像素錯誤 ' + t);
+        }
+        for (let p = frame.indexOf(57); p !== -1; p = frame.indexOf(57, p + 1)) {
+          if (!sweep.has(p)) assert.fail('掃光範圍外出現掃光色 ' + t);
+        }
+        // 兩個透明角落沿用底圖，亮燈的可見部分逐像素量測。
+        assertHousing(frame, frame, tops[floors.indexOf(e.floor)], litHousings[f], t);
       }
       const sample = [e?.floor, actual.beacon?.frame, actual.roof, Math.floor(t / 30)].join('/');
       if (checked.has(sample)) continue;
       checked.add(sample);
       const normal = comp.render(t, { omitEffects: true }).indices;
-      const frame = comp.render(t).indices;
+      frame ??= comp.render(t).indices;
+      if (!e) assert.equal(frame.indexOf(57), -1, '熄燈時出現掃光色 ' + t);
       for (const [floor, rect] of Object.entries(lamps)) {
         const x = rect.x + 4, y = rect.y + 2;
         assert.equal(frame[pos(x, y)], floor === e?.floor ? 63 : 65);
-        assert.ok(!has(x, y, { x0: 316, x1: 636, y0: 386, y1: 540 }));
+        assert.ok(!has(x, y, verdict));
       }
       assert.equal(frame[pos(826, 11)], actual.roof ? 63 : normal[pos(826, 11)]);
       for (const floor of floors) {
@@ -338,6 +384,19 @@ export async function runFxChecks({ ROOT, add, guard, json, withPage }) {
         }
       }
     }
+    const overlap = structuredClone(base);
+    overlap.actors.definitions.insp.x = 818;
+    overlap.effects = { period: 180, script: [{ kind: 'beacon', floor: 'B1', t0: 0, t1: 1 }] };
+    const overlapWorld = worldFor(overlap);
+    const overlapComp = createCompositor({ doc: overlap, world: overlapWorld });
+    const t = 0.875;
+    const sweep = expectedSweep('B1', 7);
+    const inspector = actorsAt(t, overlap).find(({ id }) => id === 'insp');
+    const person = actorPixels(inspector, overlap).map(([x, y]) => pos(x, y));
+    assert.ok(person.some((p) => sweep.has(p)), '測試劇本的掃光未覆及檢測員');
+    const lit = overlapComp.render(t).indices;
+    const unlit = overlapComp.render(t, { omitEffects: true }).indices;
+    for (const p of person) assert.equal(lit[p], unlit[p], '掃光覆蓋檢測員');
     add('D4-fx-beacon', true, '180 秒逐格，掃光最大 ' + (100 * peak).toFixed(2) + '%');
   });
   await guard('D4-fx-flicker', () => {
