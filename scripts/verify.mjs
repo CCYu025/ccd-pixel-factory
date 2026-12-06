@@ -1,6 +1,5 @@
 // 一鍵驗證：npm run verify
 // 輸出 JSON（{pass, checks:[{id, pass, detail, ms}]}）到 stdout，並寫入 verify-result.json；結束碼反映結果。
-import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { Worker } from 'node:worker_threads';
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -845,6 +844,10 @@ async function withIsolatedPage(query, opts, fn) {
 }
 
 const GRAB = `(() => { const c = document.getElementById('c'); return c.getContext('2d').getImageData(0, 0, c.width, c.height).data; })()`;
+const FRAME_HASH = `(async () => {
+  const digest = await crypto.subtle.digest('SHA-256', ${GRAB});
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+})()`;
 
 try {
   browser = await Browser.launch(); watchdogBrowser = browser;
@@ -965,12 +968,20 @@ try {
     for (const q of ['?static', '?static&kiosk']) await withPage(q, { width: 1280, height: 720 }, async (pg) => {
       for (const t of times) {
         if (t !== null) await pg.eval(`__pf.seek(${t})`);
-        const arr = await pg.eval(`Array.from(${GRAB})`);
+        const colors = await pg.eval(`(() => {
+          const allowed = new Set(${JSON.stringify([...allowed])});
+          const bad = new Set();
+          const pixels = ${GRAB};
+          for (let i = 0; i < pixels.length; i += 4) {
+            const v = (pixels[i] << 16) | (pixels[i + 1] << 8) | pixels[i + 2];
+            if (pixels[i + 3] !== 255 || !allowed.has(v)) {
+              bad.add('#' + v.toString(16).padStart(6, '0') + '/a' + pixels[i + 3]);
+            }
+          }
+          return [...bad];
+        })()`);
         frames += 1;
-        for (let i = 0; i < arr.length; i += 4) {
-          const v = (arr[i] << 16) | (arr[i + 1] << 8) | arr[i + 2];
-          if (arr[i + 3] !== 255 || !allowed.has(v)) bad.add(`#${v.toString(16).padStart(6, '0')}/a${arr[i + 3]}`);
-        }
+        for (const color of colors) bad.add(color);
       }
     });
     add('L1-6 palette', bad.size === 0, bad.size ? `非調色盤像素：${[...bad].slice(0, 5).join('、')}` : `${frames} 張畫面（序幕、事件各拍的三級鏡頭、日常），所有像素屬於 ${PALETTE_HEX.length} 色調色盤`);
@@ -1022,8 +1033,7 @@ try {
     const hashes = [];
     for (let i = 0; i < 2; i += 1) {
       await withPage('?static', { width: 1280, height: 720 }, async (pg) => {
-        const arr = await pg.eval(`Array.from(${GRAB})`);
-        hashes.push(createHash('sha256').update(Buffer.from(arr)).digest('hex'));
+        hashes.push(await pg.eval(FRAME_HASH));
       });
     }
     add('L1-8a static-deterministic', hashes[0] === hashes[1], `兩次 ?static 畫面雜湊${hashes[0] === hashes[1] ? '相同' : '不同'}：${hashes[0].slice(0, 12)} / ${hashes[1].slice(0, 12)}`);
@@ -1058,11 +1068,16 @@ try {
   // ---------- L1-9 場景確實會動（零件、電梯、人物） ----------
   await guard('L1-9 motion', () => withPage('?static&t=3', { width: 1280, height: 720 }, async (pg) => {
     await pg.eval(HELPERS);
-    const a = await pg.eval(`Array.from(${GRAB})`);
-    await pg.eval('__pf.seek(4)');
-    const b = await pg.eval(`Array.from(${GRAB})`);
-    let diff = 0;
-    for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) diff += 1;
+    const diff = await pg.eval(`(() => {
+      const a = ${GRAB};
+      __pf.seek(4);
+      const b = ${GRAB};
+      let count = 0;
+      for (let i = 0; i < a.length; i += 4) {
+        if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) count++;
+      }
+      return count;
+    })()`);
     const THRESH = 150;
     const f1 = await pg.eval('(() => { const F = __v.at(40); return { x: F.eng && F.eng.x, car: F.car.y }; })()');
     const f2 = await pg.eval('(() => { const F = __v.at(52); return { x: F.eng && F.eng.x, car: F.car.y }; })()');
@@ -1091,9 +1106,16 @@ try {
       await withPage(q, { width: 1280, height: 720 }, async (pg) => {
         for (const t of [null, 0, 2.5, 4.9, 8.3, 14, 20, 26, 30, 33, 70]) {
           if (t !== null) await pg.eval(`__pf.seek(${t})`);
-          const arr = await pg.eval(`Array.from(${GRAB})`);
+          amber += await pg.eval(`(() => {
+            const [r, g, b] = ${JSON.stringify(AMBER)};
+            const pixels = ${GRAB};
+            let count = 0;
+            for (let i = 0; i < pixels.length; i += 4) {
+              if (pixels[i] === r && pixels[i + 1] === g && pixels[i + 2] === b) count++;
+            }
+            return count;
+          })()`);
           frames += 1;
-          for (let i = 0; i < arr.length; i += 4) if (arr[i] === AMBER[0] && arr[i + 1] === AMBER[1] && arr[i + 2] === AMBER[2]) amber += 1;
         }
         const titleAmber = await pg.eval(`getComputedStyle(document.getElementById('title')).color === 'rgb(254, 174, 52)'`);
         if (titleAmber) probs.push(`${q} 標題用了琥珀色`);
@@ -1328,8 +1350,7 @@ try {
       const hs = [];
       for (const t of ts) {
         await withPage(`?static&t=${t}`, opts, async (pg) => {
-          const arr = await pg.eval(`Array.from(${GRAB})`);
-          hs.push(createHash('sha256').update(Buffer.from(arr)).digest('hex'));
+          hs.push(await pg.eval(FRAME_HASH));
         });
       }
       return hs;
