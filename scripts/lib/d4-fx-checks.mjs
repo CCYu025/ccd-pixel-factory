@@ -145,6 +145,8 @@ export async function runFxChecks({ ROOT, add, guard, json, withPage }) {
     const beacon = { kind: 'beacon', t0: 3, t1: 8, floor: 'B1' };
     const cases = [
       [[beacon, { ...beacon, floor: '1F' }], /重疊/],
+      [[{ ...beacon, extra: true }], /燈光欄位無效/],
+      [[{ kind: 'roof', t0: 4, t1: 6, floor: 'B1' }], /燈光欄位無效/],
       [[{ ...bubble, t1: 4.8 }], /過短/],
       [[bubble, { ...bubble, t0: 6.3, t1: 8 }], /間隔/],
       [[{ ...bubble, symbols: ['q', 'ex', 'warn', 'ok'] }], /符號/],
@@ -154,7 +156,7 @@ export async function runFxChecks({ ROOT, add, guard, json, withPage }) {
     ];
     for (const [bad, message] of cases) assert.throws(() => worldFor({ ...base, effects: { period: 180, script: bad } }), message);
     setup();
-    add('D4-fx-script', true, '七份錯誤劇本皆在建立世界時被拒絕');
+    add('D4-fx-script', true, '九份錯誤劇本皆在建立世界時被拒絕');
   });
 
   await guard('D4-fx-default', async () => {

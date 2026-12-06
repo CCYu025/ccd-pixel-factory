@@ -121,6 +121,10 @@ export function validateEffects(doc) {
     if (!e || !Object.hasOwn(tracks, e.kind)) fail(i, '種類無效');
     if (!Number.isFinite(e.t0) || !Number.isFinite(e.t1) || e.t0 < 0 || e.t0 >= e.t1 || e.t1 > period) fail(i, '時間無效');
     if (e.kind === 'beacon' && !Object.hasOwn(lamps, e.floor)) fail(i, '警示燈樓層無效');
+    if (e.kind !== 'bubble') {
+      const allowed = e.kind === 'beacon' ? ['kind', 't0', 't1', 'floor'] : ['kind', 't0', 't1'];
+      if (Object.keys(e).some((key) => !allowed.includes(key))) fail(i, '燈光欄位無效');
+    }
     if (e.kind === 'bubble') {
       if (Object.keys(e).some((key) => !['kind', 't0', 't1', 'symbols', 'basis'].includes(key))) fail(i, '泡泡欄位無效，泡泡只接受工程師');
       if (!['logged', 'routine', 'bystander'].includes(e.basis)) fail(i, '泡泡依據無效');
