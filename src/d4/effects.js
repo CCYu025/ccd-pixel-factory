@@ -65,12 +65,12 @@ function bubbleAt(doc, entry, cast) {
   };
   const preferred = eng.mode === 'walk' && eng.facing === 'left' ? 1 : -1;
   for (let lift = 0; lift <= (shaft ? 2 : 8); lift++) for (const side of [preferred, -preferred]) {
-    const y = top - 25 - lift;
+    const y = top - (shaft ? 25 : 24) - lift;
     const center = Math.round(middle);
     const x = Math.max(bounds.x0, Math.min(bounds.x1 - w, center + (side < 0 ? 4 - w : -4)));
     const tip = Math.max(x, Math.min(x + w - 1, center));
     if (Math.abs(tip - middle) > 3) continue;
-    const bubble = candidate(x, y, { x: tip, y: y + 24 }, 'above');
+    const bubble = candidate(x, y, { x: tip, y: top - 1 - lift }, 'above');
     if (bubble) return bubble;
   }
   if (shaft) return null;
