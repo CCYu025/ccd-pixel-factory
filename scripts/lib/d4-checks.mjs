@@ -413,8 +413,12 @@ export async function runD4(ctx) {
           if (__dv.inRect(x, y, turn) || __dv.inRect(x, y, belt) || __dv.inRect(x, y, feeder)) { coneSkip++; continue; }
           cone++; if (__dv.col(d, p * 4) === __dv.PAL[__dv.lt.OFF[__dv.base[p]]]) coneOk++; } }
       // 燈條 dim：1F 燈條區域的像素與 DIM 對應色相同（排除精靈）
+      const panel = __dv.SP;
+      const panelWidth = panel.digits * panel.dw + (panel.digits - 1) * panel.gap + 2 * panel.pad;
+      const panelHeight = panel.dh + 2 * panel.pad;
+      const panelRect = { x0: panel.x, y0: panel.y, x1: panel.x + panelWidth, y1: panel.y + panelHeight };
       const nid = __dv.zid['1F-neon']; let nn = 0; let nok = 0;
-      for (let p = 0; p < 960 * 540; p++) { if (__dv.mask[p] !== nid) continue; const x = p % 960; const y = (p / 960) | 0; if (__dv.inRect(x, y, turn) || __dv.inRect(x, y, belt) || __dv.inRect(x, y, feeder) || __dv.inRect(x, y, bins) || __dv.inRect(x, y, arm) || x > 878 || y < 118) continue; nn++; if (__dv.col(d, p * 4) === __dv.PAL[__dv.lt.DIM[__dv.base[p]]]) nok++; }
+      for (let p = 0; p < 960 * 540; p++) { if (__dv.mask[p] !== nid) continue; const x = p % 960; const y = (p / 960) | 0; if (__dv.inRect(x, y, turn) || __dv.inRect(x, y, belt) || __dv.inRect(x, y, feeder) || __dv.inRect(x, y, bins) || __dv.inRect(x, y, arm) || __dv.inRect(x, y, panelRect) || y < 118) continue; nn++; if (__dv.col(d, p * 4) === __dv.PAL[__dv.lt.DIM[__dv.base[p]]]) nok++; }
       const stop = __pf.doc.segments.find((s) => s.state === 'stop');
       const screen = [];
       const pixels = new Set();
@@ -442,9 +446,6 @@ export async function runD4(ctx) {
       const travelSpeed = __pf.doc.data.travelSpeed;
       const lengthB = lengths.reduce((sum, length) => sum + length, 0);
       const regions = Object.entries({ turn, belt, feeder, bins, arm });
-      const panel = __dv.SP;
-      const panelWidth = panel.digits * panel.dw + (panel.digits - 1) * panel.gap + 2 * panel.pad;
-      const panelHeight = panel.dh + 2 * panel.pad;
       const panelPixels = [];
       for (let y = panel.y; y < panel.y + panelHeight; y++) {
         for (let x = panel.x; x < panel.x + panelWidth; x++) panelPixels.push(y * 960 + x);
