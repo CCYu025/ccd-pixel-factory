@@ -5,6 +5,7 @@ import { actorFrames, drawActor } from './actor-sprites.js';
 import { racks } from '../art/sprites.js';
 import { SYMBOLS } from '../art/symbols.js';
 import { unpackBytes } from '../art/codec.js';
+import { LAYOUT } from '../art/bg-layout.js';
 
 export const lamps = Object.fromEntries([106, 252, 357, 438].map((y, i) =>
   [['1F', 'B1', 'B2', 'B3'][i], { x: 886, y, w: 9, h: 7 }]));
@@ -33,32 +34,59 @@ const leds = new Set(L.racks.flatMap((rect, i) => {
 
 const inside = (x, y, { x0, x1, y0, y1 }) => x >= x0 && x < x1 && y >= y0 && y < y1;
 const frameFor = (doc, actor) => actorFrames[doc.actors.definitions[actor.id].atlas][actor.floor][actor.frame];
+const inShaft = (eng) => Math.round(eng.position) < LAYOUT.shaft.x1 &&
+  (eng.mode === 'elevator' || eng.mode === 'walk');
 
-function bubbleAt(t, doc, entry, cast) {
+function bubbleAt(doc, entry, cast) {
   const eng = cast.find(({ id }) => id === 'eng');
-  let top = Infinity, left = Infinity, right = -Infinity;
-  drawActor((x, y) => {
-    if (y < top) { top = y; left = x; right = x; }
-    if (y === top) { left = Math.min(left, x); right = Math.max(right, x); }
-  }, eng, frameFor(doc, eng));
-  const middle = Math.round((left + right) / 2);
+  const actorPixels = [];
+  drawActor((x, y) => actorPixels.push([x, y]), eng, frameFor(doc, eng));
+  const top = Math.min(...actorPixels.map(([, y]) => y));
+  const crown = actorPixels.filter(([, y]) => y === top).map(([x]) => x);
+  const middle = (Math.min(...crown) + Math.max(...crown)) / 2;
+  // 頭盔與護目面罩落在圖集頭頂以下的前 15 列。
+  const head = actorPixels.filter(([, y]) => y < top + 15);
+  const face = new Set(head.map(([x, y]) => y * L.w + x));
   const w = widthOf(entry.symbols);
+  const shaft = inShaft(eng);
   const other = new Set();
-  for (const actor of cast) if (actor.id !== 'eng') {
+  for (const actor of cast) if (!shaft && actor.id !== 'eng') {
     drawActor((x, y) => other.add(y * L.w + x), actor, frameFor(doc, actor));
   }
-  const bounds = { ...L.interior, ...L.floors[eng.floor] };
-  const safe = (x, y) => inside(x, y, bounds) && !inside(x, y, L.neon[eng.floor]) &&
-    !obstacles.some((box) => inside(x, y, box)) && !leds.has(y * L.w + x) && !other.has(y * L.w + x);
-  const preferred = eng.mode === 'walk' && eng.facing === 'left' ? 1 : -1;
-  for (let lift = 0; lift <= 8; lift++) for (const side of [preferred, -preferred]) {
-    const y = top - 22 - 2 - lift;
-    const x = middle + (side < 0 ? 4 - w : -4);
-    const tail = { x: middle, y: y + 25 };
-    const bubble = { symbols: entry.symbols, basis: entry.basis, x, y, tail };
+  const bounds = shaft ? LAYOUT.shaft : { ...L.interior, ...L.floors[eng.floor] };
+  const safe = (x, y) => inside(x, y, bounds) && !face.has(y * L.w + x) && (shaft ||
+    (!inside(x, y, L.neon[eng.floor]) && !obstacles.some((box) => inside(x, y, box)) &&
+      !leds.has(y * L.w + x) && !other.has(y * L.w + x)));
+  const candidate = (x, y, tail, placement) => {
+    const bubble = { symbols: entry.symbols, basis: entry.basis, x, y, tail, placement };
     let fits = true;
     drawBubble((px, py) => { if (!safe(px, py)) fits = false; }, bubble);
-    if (fits) return bubble;
+    return fits ? bubble : null;
+  };
+  const preferred = eng.mode === 'walk' && eng.facing === 'left' ? 1 : -1;
+  for (let lift = 0; lift <= (shaft ? 2 : 8); lift++) for (const side of [preferred, -preferred]) {
+    const y = top - 25 - lift;
+    const center = Math.round(middle);
+    const x = Math.max(bounds.x0, Math.min(bounds.x1 - w, center + (side < 0 ? 4 - w : -4)));
+    const tip = Math.max(x, Math.min(x + w - 1, center));
+    if (Math.abs(tip - middle) > 3) continue;
+    const bubble = candidate(x, y, { x: tip, y: y + 24 }, 'above');
+    if (bubble) return bubble;
+  }
+  if (shaft) return null;
+
+  const left = Math.min(...head.map(([x]) => x));
+  const right = Math.max(...head.map(([x]) => x));
+  const headY = (top + Math.max(...head.map(([, y]) => y))) / 2;
+  for (const side of [-1, 1]) for (const offset of [0, 1, -1, 2, -2, 3, -3]) {
+    const y = Math.round(headY - 10.5 + offset);
+    if (Math.abs(y + 10.5 - headY) > 3) continue;
+    const edge = side < 0 ? left : right;
+    for (const gap of [5, 6]) {
+      const x = side < 0 ? edge - gap - w + 1 : edge + gap;
+      const bubble = candidate(x, y, { x: edge + side * (gap - 4), y: y + 11 }, side < 0 ? 'left' : 'right');
+      if (bubble) return bubble;
+    }
   }
   return null;
 }
@@ -118,11 +146,28 @@ export function validateEffects(doc) {
   if (!bubbles.length) return;
   const patrolPeriod = doc.actors.patrol?.period ?? period;
   if (patrolPeriod % period && period % patrolPeriod) throw new Error('效果與巡視週期未對齊');
-  for (let offset = 0; offset < patrolPeriod; offset += period) for (const entry of bubbles) {
+  const cycle = Math.max(period, patrolPeriod);
+  let previous, lastChange = -Infinity;
+  for (let offset = 0; offset < cycle * 2; offset += period) for (const entry of bubbles) {
     const a = offset + entry.t0, b = offset + entry.t1;
-    const times = [a, b - Math.min(1e-7, (b - a) / 2)];
-    for (let f = Math.ceil(a * 60); f < b * 60; f++) times.push(f / 60);
-    for (const t of times) if (!bubbleAt(t, doc, entry, actorsAt(t, doc))) fail(entry.i, t.toFixed(3) + ' 秒無泡泡位置');
+    const times = [a];
+    for (let f = Math.floor(a * 60) + 1; f < b * 60; f++) times.push(f / 60);
+    times.push(b - Math.min(1e-7, (b - a) / 2));
+    if (previous?.end !== a) { previous = undefined; lastChange = -Infinity; }
+    for (const t of times) {
+      const cast = actorsAt(t, doc);
+      const eng = cast.find(({ id }) => id === 'eng');
+      const bubble = bubbleAt(doc, entry, cast);
+      if (!bubble) fail(entry.i, t.toFixed(3) + ' 秒無泡泡位置');
+      const above = bubble.placement === 'above';
+      if (previous && previous.above !== above) {
+        if ((previous.eng.x === eng.x && previous.eng.y === eng.y) || t - lastChange < 0.5 - 1e-8) {
+          fail(entry.i, t.toFixed(3) + ' 秒泡泡擺法切換無效');
+        }
+        lastChange = t;
+      }
+      previous = { above, eng, end: b };
+    }
   }
 }
 
@@ -133,7 +178,7 @@ export function effectsAt(t, world) {
   const state = { bubble: null, beacon: null, roof: false, dimFloors: [] };
   for (const e of script) {
     if (phase < e.t0 || phase >= e.t1) continue;
-    if (e.kind === 'bubble') state.bubble = bubbleAt(t, doc, e, actorsAt(t, doc));
+    if (e.kind === 'bubble') state.bubble = bubbleAt(doc, e, actorsAt(t, doc));
     if (e.kind === 'beacon') {
       state.beacon = { floor: e.floor, frame: Math.floor((phase - e.t0) * 8) % 8 };
       state.dimFloors.push(e.floor);
@@ -143,7 +188,7 @@ export function effectsAt(t, world) {
   return state;
 }
 
-export function drawBubble(set, { symbols, x, y, tail, basis }) {
+export function drawBubble(set, { symbols, x, y, tail, basis, placement }) {
   const w = widthOf(symbols);
   for (let dy = 0; dy < 22; dy++) for (let dx = 0; dx < w; dx++) {
     const vertical = Math.min(dx, w - 1 - dx);
@@ -153,9 +198,15 @@ export function drawBubble(set, { symbols, x, y, tail, basis }) {
     const solid = basis !== 'bystander' || (horizontal === 0 ? dx : dy) % 4 < 2;
     set(x + dx, y + dy, edge && solid ? ROLE.ink : ROLE.bubble);
   }
-  for (let dy = 0; dy < 4; dy++) for (let dx = 0; dx < 4 - dy; dx++) {
-    const sign = tail.x - x < w / 2 ? 1 : -1;
-    set(tail.x + dx * sign, tail.y - 3 + dy, dx === 0 || dx === 3 - dy ? ROLE.ink : ROLE.bubble);
+  for (let depth = 0; depth < 4; depth++) for (let span = 0; span < 4 - depth; span++) {
+    const color = span === 0 || span === 3 - depth ? ROLE.ink : ROLE.bubble;
+    if (placement === 'left' || placement === 'right') {
+      const sign = placement === 'left' ? 1 : -1;
+      set(tail.x - (3 - depth) * sign, tail.y + span - Math.floor((3 - depth) / 2), color);
+    } else {
+      const sign = tail.x - x < w / 2 ? 1 : -1;
+      set(tail.x + span * sign, tail.y - 3 + depth, color);
+    }
   }
   for (const [i, symbol] of symbols.entries()) {
     symbolPixels[symbol].forEach((color, p) => {
