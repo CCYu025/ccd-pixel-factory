@@ -259,7 +259,7 @@ const conePolygons = [
 const rectangles = [
   ...[[251,288],[291,328]].flatMap(([y0,y1]) =>
     [[382,460],[468,548],[555,637],[644,724]].map(([x0,x1]) => [x0,y0,x1,y1])),
-  [453,365,531,398], [882,120,908,137],
+  [453,365,531,398], [246,118,272,135],
 ];
 const inside = (x, y, polygon) => polygon.reduce((hit, [ax, ay], i) => {
   const [bx, by] = polygon[(i + 1) % polygon.length];

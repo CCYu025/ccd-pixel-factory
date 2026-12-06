@@ -28,7 +28,7 @@ export async function installD4(SEGI) {
   const lits = {};
   const litOf = (st) => lits[st] || (lits[st] = lt.applyLighting(base, __pf.doc.states[st].lights));
   const fnv = (d, x0, y0, x1, y1, seed = 0x811c9dc5) => { let h = seed; for (let y = y0; y < y1; y += 1) for (let x = x0; x < x1; x += 1) { const q = (y * W + x) * 4; for (let k = 0; k < 3; k += 1) { h ^= d[q + k]; h = Math.imul(h, 0x01000193) >>> 0; } } return h >>> 0; };
-  const SP = ly.SPEED_PANEL;
+  const SP = { x: 246, y: 118, digits: 3, dw: 6, dh: 11, gap: 1, pad: 3 };
   const panelWidth = SP.digits * SP.dw + (SP.digits - 1) * SP.gap + 2 * SP.pad;
   const panelHeight = SP.dh + 2 * SP.pad;
   const panelIndices = (indices) => Uint8Array.from({ length: panelWidth * panelHeight }, (_, i) =>
@@ -58,6 +58,6 @@ export async function installD4(SEGI) {
     for (let y = r.y0; y < r.y1; y += 1) for (let x = r.x0; x < r.x1; x += 1) if (col(d, (y * W + x) * 4) !== PAL[lit[y * W + x]]) n += 1;
     return n;
   };
-  window.__dv = { W, H, PAL, base, mask, zid, lt, pal, cp, ly, grab, col, litOf, fnv, decode, panelIndices, inRect, diffCount, engineerMask, compareMask };
+  window.__dv = { W, H, PAL, base, mask, zid, lt, pal, cp, ly, grab, col, litOf, fnv, decode, panelIndices, SP, inRect, diffCount, engineerMask, compareMask };
   return true;
 }

@@ -1869,6 +1869,7 @@ const EXPECTED_CHECK_IDS = [
   'D4-ring-coverage',
   'D4-cone-continuity',
   'D4-rain',
+  'D4-seg placement',
   'D4-seg speed-decode',
   'D4-sprite-colors',
   'D4-sprite-manifest',

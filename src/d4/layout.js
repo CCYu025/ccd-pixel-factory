@@ -19,8 +19,8 @@ export const BIN = {
   ng: { x0: 824, x1: 876, floor: 206 },
 };
 
-// 七段速度表（1F 右側牆面，管線左邊）
-export const SPEED_PANEL = { x: 882, y: 120, digits: 3, dw: 6, dh: 11, gap: 1, pad: 3 };
+// 七段速度表（1F 左側牆面，送料盤上方）
+export const SPEED_PANEL = { x: 246, y: 118, digits: 3, dw: 6, dh: 11, gap: 1, pad: 3 };
 
 // 電梯廂（空廂停在 1F，位於電梯井玻璃內）
 export const CAR = { x0: 53, x1: 98, y0: 168, y1: 224 };

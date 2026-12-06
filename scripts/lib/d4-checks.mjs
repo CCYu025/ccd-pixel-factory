@@ -7,6 +7,8 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { engineerExclusion } from './d4-patrol-checks.mjs';
+import { actorsAt } from '../../src/d4/actors.js';
+import { actorFrames, opaqueActorPixels } from '../../src/d4/actor-sprites.js';
 import { installD4 } from './d4-page.mjs';
 import { checkAnnotation, checkConeContinuity, checkRingCoverage, checkTurnRate, motionRenderer } from './d4-motion-checks.mjs';
 
@@ -244,10 +246,10 @@ export async function runD4(ctx) {
     if (!(lay.BIN.ok.x0 >= L.binOk.x0 && lay.BIN.ok.x1 <= L.binOk.x1 && lay.BIN.ng.x0 >= L.binNg.x0 && lay.BIN.ng.x1 <= L.binNg.x1)) probs.push('料箱堆高範圍超出箱體');
     if (!inR(lay.ARM.ok, L.binOk) && !(lay.ARM.ok[0] >= L.binOk.x0 && lay.ARM.ok[0] <= L.binOk.x1)) probs.push('分揀臂良品落點不在良品箱上方');
     if (!(lay.ARM.ng[0] >= L.binNg.x0 && lay.ARM.ng[0] <= L.binNg.x1)) probs.push('分揀臂不良品落點不在不良品箱上方');
-    // 七段速度表：在 1F 內、在管線左側、每位至少 5×9
+    // 七段速度表：在 1F 內、在左側牆面、每位至少 5×9
     const S = lay.SPEED_PANEL; const w = S.digits * S.dw + (S.digits - 1) * S.gap + 2 * S.pad;
     if (S.dw < 5 || S.dh < 9) probs.push(`七段字每位 ${S.dw}×${S.dh}，至少 5×9`);
-    if (!(S.x > L.binNg.x1 && S.x + w < 909 && S.y >= f1.y0 && S.y + S.dh + 2 * S.pad < L.binNg.y0)) probs.push('速度表位置不在 1F 右側牆面空地（箱體右邊、管線左邊）');
+    if (!(S.x >= L.interior.x0 && S.x + w <= 276 && S.y >= L.neon['1F'].y1 && S.y + S.dh + 2 * S.pad <= L.feeder.y0)) probs.push('速度表位置不在 1F 左側牆面空地（送料盤上方、相機支架左側）');
     // 電梯廂在井道玻璃內，位於 1F
     const gl = L.shaft.glass; const c = lay.CAR;
     if (!(c.x0 >= gl.x0 && c.x1 <= gl.x1 && c.y0 >= f1.y0 && c.y1 <= L.floorLine['1F'] + 1)) probs.push('電梯廂不在井道玻璃內的 1F 位置');
@@ -256,7 +258,7 @@ export async function runD4(ctx) {
     if (doc.racks.ledsPerRack > 6) probs.push('每櫃 LED 超過版面容量');
     // 雨與水窪範圍
     if (lay.RAIN.y1 > L.floors.roof.y1 || lay.PUDDLE.y0 < L.floors.ground.y0) probs.push('雨必須在天空帶、水窪在地面帶');
-    add('D4-geometry sprite-layout', probs.length === 0, probs.length ? probs.slice(0, 5).join('；') : `1F 精靈（送料盤出口、斜槽、轉盤零件環 a=${lay.TURN.a} b=${lay.TURN.b} 在橢圓 ${T.rx}×${T.ry} 內、履帶、分揀臂、料箱）都在 1F 範圍與對應機台內；速度表每位 ${S.dw}×${S.dh}（≥5×9）在箱體與管線之間；電梯廂在井道玻璃內；機櫃 LED 在 7 台機櫃內；雨在天空帶、水窪在地面帶`);
+    add('D4-geometry sprite-layout', probs.length === 0, probs.length ? probs.slice(0, 5).join('；') : `1F 精靈（送料盤出口、斜槽、轉盤零件環 a=${lay.TURN.a} b=${lay.TURN.b} 在橢圓 ${T.rx}×${T.ry} 內、履帶、分揀臂、料箱）都在 1F 範圍與對應機台內；速度表每位 ${S.dw}×${S.dh}（≥5×9）在送料盤上方、相機支架左側；電梯廂在井道玻璃內；機櫃 LED 在 7 台機櫃內；雨在天空帶、水窪在地面帶`);
   });
 
   // ---------- D4-deterministic：同一個 t 載入兩次、不同視窗大小，主畫布雜湊相同；與存取順序無關 ----------
@@ -283,6 +285,50 @@ export async function runD4(ctx) {
   });
 
   // ---------- D4-seg 七段字解碼（逐格）與狀態對應的速度範圍 ----------
+  await guard('D4-seg placement', () => {
+    const { L, SPEED_PANEL: S } = lay;
+    const panel = { x0: S.x, y0: S.y, x1: S.x + 26, y1: S.y + 17 };
+    const overlaps = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+    const ellipse = ({ cx, cy, rx, ry }) => ({ x0: cx - rx, y0: cy - ry, x1: cx + rx + 1, y1: cy + ry + 1 });
+    const cone = (points) => {
+      const xs = points.map(([x]) => x);
+      const ys = points.map(([, y]) => y);
+      return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs) + 1, y1: Math.max(...ys) + 1 };
+    };
+    const obstacles = [
+      ['相機支架', { x0: 276, y0: 104, x1: 589, y1: 178 }],
+      ['燈具', L.neon['1F']],
+      ['送料盤', L.feeder],
+      ['轉盤', ellipse(L.turntable)],
+      ...L.cameras.flatMap(({ id, ring, cone: points }) => [[`相機燈具 ${id}`, ellipse(ring)], [`光錐 ${id}`, cone(points)]]),
+    ];
+    const problems = [];
+    if (panel.x0 < L.interior.x0 || panel.x1 > L.interior.x1 ||
+        panel.y0 < L.floors['1F'].y0 || panel.y1 > L.floorLine['1F']) problems.push('外框超出 1F 室內');
+    for (const [name, box] of obstacles) if (overlaps(panel, box)) problems.push('外框重疊 ' + name);
+    let top = Infinity;
+    let contact;
+    for (let i = 0; i < 180 * 60; i++) {
+      for (const actor of actorsAt(i / 60, doc)) {
+        const atlas = doc.actors.definitions[actor.id].atlas;
+        for (const p of opaqueActorPixels(actor, actorFrames[atlas][actor.floor][actor.frame])) {
+          const y = Math.floor(p / L.w);
+          const x = p % L.w;
+          if (actor.floor === '1F' || (y >= L.floors['1F'].y0 && y < L.floorLine['1F'])) top = Math.min(top, y);
+          if (x >= panel.x0 && x < panel.x1 && y >= panel.y0 && y < panel.y1) contact ??= actor.id + '，格 ' + i;
+        }
+      }
+    }
+    if (contact) problems.push('外框重疊人物 ' + contact);
+    if (!(panel.y1 < top)) problems.push('面板底緣未高於 1F 人物頭頂（最上方像素 y=' + top + '）');
+    if (panel.x0 !== 246 || panel.y0 !== 118 ||
+        S.digits * S.dw + (S.digits - 1) * S.gap + 2 * S.pad !== 26 || S.dh + 2 * S.pad !== 17) {
+      problems.push('面板座標或尺寸不符');
+    }
+    add('D4-seg placement', problems.length === 0, problems.join('；') ||
+      '面板外框在 1F 室內，避開設備與光錐，60 fps 取樣 180 秒均高於人物頭頂且未重疊不透明像素');
+  });
+
   await guard('D4-seg speed-decode', () => open(Q, OPT, async (pg) => {
     const movingRate = 4;
     const stoppedRate = 60;
@@ -396,7 +442,7 @@ export async function runD4(ctx) {
       const travelSpeed = __pf.doc.data.travelSpeed;
       const lengthB = lengths.reduce((sum, length) => sum + length, 0);
       const regions = Object.entries({ turn, belt, feeder, bins, arm });
-      const panel = __dv.ly.SPEED_PANEL;
+      const panel = __dv.SP;
       const panelWidth = panel.digits * panel.dw + (panel.digits - 1) * panel.gap + 2 * panel.pad;
       const panelHeight = panel.dh + 2 * panel.pad;
       const panelPixels = [];
