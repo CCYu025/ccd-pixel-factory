@@ -133,6 +133,9 @@ export async function runFxChecks({ ROOT, add, guard, json, withPage }) {
 
   await guard('D4-fx-bubble', () => {
     const w = setup();
+    const comp = createCompositor({ doc: demo, world: w, demo: true });
+    const without = { ...demo, effects: { ...demo.effects, script: script.filter((e) => e.kind !== 'bubble') } };
+    const control = createCompositor({ doc: without, world: worldFor(without), demo: true });
     assert.deepEqual(bubbles.slice(0, 11).map((e) => e.symbols), names.map((name) => [name]));
     assert.deepEqual(bubbles.slice(11).map((e) => e.symbols), [['look', 'gear'], ['q', 'ai'], ['fix', 'ok'], ['q']]);
     assert.equal(bubbles.at(-1).basis, 'bystander');
@@ -159,7 +162,12 @@ export async function runFxChecks({ ROOT, add, guard, json, withPage }) {
       const e = bubbles.find((entry) => on(entry, t));
       const { bubble } = effectsAt(t, w);
       assert.equal(Boolean(bubble), Boolean(e), '泡泡出現時間 ' + t);
-      if (!e) continue;
+      if (!e) {
+        if (bubbles.some(({ t0, t1 }) => Math.abs(t0 - t) <= 1 / 60 + 1e-8 || Math.abs(t1 - t) <= 1 / 60 + 1e-8)) {
+          assert.ok(Buffer.from(comp.render(t).indices).equals(control.render(t).indices), '泡泡在劇本時段外仍可見 ' + t);
+        }
+        continue;
+      }
       const cast = actorsAt(t, demo);
       const eng = cast.find((a) => a.id === 'eng');
       const engPixels = actorPixels(eng, demo);
@@ -174,7 +182,9 @@ export async function runFxChecks({ ROOT, add, guard, json, withPage }) {
       const pixels = raster((set) => drawBubble(set, bubble));
       const width = 18 * e.symbols.length + 4;
       const other = new Set(cast.filter((a) => a.id !== 'eng').flatMap((a) => actorPixels(a, demo)).map(([x, y]) => pos(x, y)));
-      for (const p of pixels.keys()) {
+      const canvas = comp.render(t).indices;
+      for (const [p, color] of pixels) {
+        assert.equal(canvas[p], color, '泡泡合成少畫或顏色錯誤 ' + t);
         const x = p % 960, y = Math.floor(p / 960);
         assert.ok(has(x, y, { ...L.interior, ...L.floors[eng.floor] }), '泡泡超出室內 ' + t);
         assert.ok(!other.has(p) && !rackPixels.has(p) && ![...fixed, L.neon[eng.floor]].some((box) => has(x, y, box)), '泡泡遮住禁區 ' + t);
