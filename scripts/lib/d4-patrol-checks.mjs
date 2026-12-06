@@ -59,8 +59,8 @@ export function checkPatrolRoute(doc) {
     const actor = cast.find(({ id }) => id === 'eng');
     if (!actor.riding) {
       const groundActor = cast.find(({ id, floor }) => id === groundActors[actor.floor] && floor === actor.floor);
-      assert.ok(groundActor, actor.floor + ' ????????');
-      assert.equal(actor.y, groundActor.y, actor.floor + ' ??????????????');
+      assert.ok(groundActor, actor.floor + ' 缺少同層固定人物');
+      assert.equal(actor.y, groundActor.y, actor.floor + ' 巡視腳底與同層固定人物不同高');
     }
     if (actor.mode === 'elevator') {
       assert.ok([4, 5].includes(actor.frame), '廂內及等候時須使用呼吸格');
@@ -324,7 +324,7 @@ export function checkPatrolElevator(doc, render) {
     const frame = render(t);
     const bottom = frame.info.carBottom;
     assert.ok(CAR.x0 >= glass.x0 && CAR.x1 <= glass.x1 &&
-      bottom - carHeight >= glass.y0 && bottom <= glass.y1, '?????????');
+      bottom - carHeight >= glass.y0 && bottom <= glass.y1, '電梯廂超出井道玻璃');
     if (!actor.riding) {
       assert.equal(bottom, lastStation, '離廂後未停在原樓層');
     } else {
