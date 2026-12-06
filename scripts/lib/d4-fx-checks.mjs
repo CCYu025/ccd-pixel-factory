@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { parentPort, workerData } from 'node:worker_threads';
+import { createCheckRunner, readJson } from './validate.mjs';
 import { actorsAt } from '../../src/d4/actors.js';
 import { actorFrames } from '../../src/d4/actor-sprites.js';
 import { createCompositor } from '../../src/d4/compose.js';
@@ -98,7 +100,7 @@ function actorPixels(actor, doc) {
   return out;
 }
 
-export async function runFxChecks({ ROOT, add, guard, json, withPage }) {
+export async function runFxChecks({ ROOT, add, guard, json }) {
   const base = json('data/d4-world.json');
   const demo = { ...base, effects: json('data/d4-fx-demo.json') };
   const numbers = json('data/numbers.json');
@@ -180,13 +182,6 @@ export async function runFxChecks({ ROOT, add, guard, json, withPage }) {
     const cold = performance.now();
     assert.equal(effectsAt(1e7, w).bubble, null);
     assert.ok(performance.now() - cold < 50);
-    if (withPage) {
-      await withPage('?d4&fx=demo&static&t=4', { width: 960, height: 600 }, async (pg) => {
-        const loaded = await pg.eval('({ effects: __pf.doc.effects, time: __pf.frame().info.t })');
-        assert.deepEqual(loaded.effects, demo.effects);
-        assert.equal(loaded.time, 4);
-      });
-    }
     add('D4-fx-default', true, '七個取樣時間的四盞熄滅燈罩逐像素符合圖樣，矩形外無差異');
   });
 
@@ -487,4 +482,15 @@ export async function runFxChecks({ ROOT, add, guard, json, withPage }) {
       ' 次、飽和紅轉換 ' + result.peak[2] + ' 次，180 秒';
     add('D4-fx-flicker', result.peak.every((n) => n <= 3), detail + ' ' + JSON.stringify(result.peaksAt));
   });
+}
+
+if (parentPort && workerData?.fx) {
+  const { ROOT, pattern } = workerData.fx;
+  const only = pattern ? new RegExp(pattern) : null;
+  const runner = createCheckRunner((id) => !only || only.test(id));
+  const json = (file) => readJson((rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8'), file);
+  runFxChecks({ ROOT, json, ...runner }).then(
+    () => parentPort.postMessage({ checks: runner.checks }),
+    (error) => parentPort.postMessage({ error: error.message }),
+  );
 }

@@ -1,4 +1,3 @@
-import { runFxChecks } from './lib/d4-fx-checks.mjs';
 // 一鍵驗證：npm run verify
 // 輸出 JSON（{pass, checks:[{id, pass, detail, ms}]}）到 stdout，並寫入 verify-result.json；結束碼反映結果。
 import { createServer } from 'node:http';
@@ -810,6 +809,15 @@ const actorChecks = new Promise((resolve) => {
 // ============================================================
 const d4Doc = json('data/d4-world.json');
 const ambient = selected('D4-ambient') ? startD4Ambient(d4Doc, numbers) : null;
+const fxIds = ['symbols', 'script', 'default', 'bubble', 'beacon', 'flicker'].map((id) => 'D4-fx-' + id);
+const fxChecks = fxIds.some(selected) ? new Promise((resolve) => {
+  const worker = new Worker(new URL('./lib/d4-fx-checks.mjs', import.meta.url), {
+    workerData: { fx: { ROOT, pattern: process.env.VERIFY_ONLY } },
+  });
+  worker.once('message', resolve);
+  worker.once('error', (error) => resolve({ error: error.message }));
+  worker.once('exit', (code) => resolve({ error: '效果檢查未回傳結果，結束碼 ' + code }));
+}).catch((error) => ({ error: error.message })) : null;
 const { server, origin } = await serve();
 let browser = null;
 const allRequests = [];
@@ -1812,8 +1820,34 @@ try {
     checks.splice(actorIndex, 0, ...actors.checks);
   }
 
-  await runFxChecks({ ROOT, add, guard, json, withPage });
+  const fxIndex = checks.length;
   await runD4({ ROOT, add, guard, selected, withPage, withIsolatedPage, json, numbers, SEG_INV, flash: { mkDet, analyzeAll, WCAG_CASES, DET_SRC, COMPACT_SRC, COMPACT_LIMIT, GW, GH, BW, AREA_PX, FPS_W, scanWithDeadline }, allRequests, allFailed, origin, ambient, doc: d4Doc });
+
+  if (fxChecks) {
+    const fx = await fxChecks;
+    if (fx.error) {
+      add('D4-fx', false, fx.error);
+    } else {
+      const defaultCheck = fx.checks.find(({ id }) => id === 'D4-fx-default');
+      if (defaultCheck?.pass) {
+        const started = performance.now();
+        try {
+          await withPage('?d4&fx=demo&static&t=4', { width: 960, height: 600 }, async (pg) => {
+            const loaded = await pg.eval('({ effects: __pf.doc.effects, time: __pf.frame().info.t })');
+            if (JSON.stringify(loaded.effects) !== JSON.stringify(json('data/d4-fx-demo.json')) || loaded.time !== 4) {
+              throw new Error('瀏覽器未在指定時間載入示範劇本');
+            }
+          });
+        } catch (error) {
+          defaultCheck.pass = false;
+          defaultCheck.detail = error.message;
+        } finally {
+          defaultCheck.ms += Math.round(performance.now() - started);
+        }
+      }
+      checks.splice(fxIndex, 0, ...fx.checks);
+    }
+  }
 
   // ---------- 引擎行為：delta 夾住、reduced-motion、?static ----------
   await guard('E-1 delta-clamp', () => withPage('', { width: 1280, height: 720 }, async (pg) => {
