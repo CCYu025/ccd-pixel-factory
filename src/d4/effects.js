@@ -179,7 +179,8 @@ export function sweepPixels({ floor, frame }) {
   const lamp = lamps[floor];
   const bounds = L.floors[floor];
   const ox = lamp.x + 4, oy = lamp.y + 3;
-  const axis = 0.32 + 0.26 * Math.sin(frame * Math.PI / 4);
+  // 每圈只往室內掃過一次，同一區塊不會被來回掃動。
+  const axis = 0.06 + frame * (0.52 / 7);
   const pixels = [];
   for (let x = ox - 108; x < lamp.x; x++) {
     const d = ox - x;

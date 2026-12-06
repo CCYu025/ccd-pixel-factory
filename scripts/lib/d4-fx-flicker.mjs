@@ -8,13 +8,13 @@ const blockOf = (x, y) => Math.floor(y / 10) * 96 + Math.floor(x / 10);
 export function measureFxFlicker({ timeAt, render, floorNeon, locations }) {
   let previous = new Map();
   const history = new Map();
-  const peak = [0, 0];
-  const peaksAt = [null, null];
+  const peak = [0, 0, 0];
+  const peaksAt = [null, null, null];
   function observe(block, channel, step, i) {
     if (!step) return;
-    const k = block * 2 + channel;
+    const k = block * 3 + channel;
     const work = history.get(k) ?? { dir: 0, hits: [] };
-    if (work.dir && work.dir !== step) {
+    if (channel === 2 || work.dir && work.dir !== step) {
       work.hits.push(i);
       work.dir = 0;
     } else {
@@ -72,7 +72,9 @@ export function measureFxFlicker({ timeAt, render, floorNeon, locations }) {
       const luminance = now[0] - then[0];
       const red = now[1] - then[1];
       observe(block, 0, Math.abs(luminance) >= .1 && Math.min(now[0], then[0]) < .8 ? Math.sign(luminance) : 0, i);
-      observe(block, 1, Math.abs(red) > 20 && (now[2] || then[2]) ? Math.sign(red) : 0, i);
+      const redStep = Math.abs(red) > 20 && (now[2] || then[2]) ? Math.sign(red) : 0;
+      observe(block, 1, redStep, i);
+      observe(block, 2, redStep, i);
       measured.set(block, now);
     }
     previous = measured;

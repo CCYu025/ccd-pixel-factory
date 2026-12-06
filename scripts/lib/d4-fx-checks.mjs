@@ -275,7 +275,8 @@ export async function runFxChecks({ ROOT, add, guard, json, withPage }) {
         assert.ok(when - transitions[i] >= 10, floor + ' 切換次數超過限制');
       }
     }
-    const detail = '一般反轉 ' + result.peak[0] + ' 次、紅色閃爍 ' + result.peak[1] + ' 次／秒，180 秒';
+    const detail = '每秒最多一般反轉 ' + result.peak[0] + ' 次、紅色閃爍 ' + result.peak[1] +
+      ' 次、飽和紅轉換 ' + result.peak[2] + ' 次，180 秒';
     add('D4-fx-flicker', result.peak.every((n) => n <= 3), detail + ' ' + JSON.stringify(result.peaksAt));
   });
 }
