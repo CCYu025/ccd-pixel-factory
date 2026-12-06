@@ -72,7 +72,7 @@ const ringHighlights = new Map([
   [9, steelStart + STEEL.indexOf('#d3d4de')],
 ]);
 
-export function createCompositor({ doc, world, demo = false }) {
+export function createCompositor({ doc, world }) {
   const seed = doc.seed;
   const M = doc.machine; const TL = world.timeline;
   const { exists, arrivals, LEN_A, LEN_B, T_DATA, T_ANNOTATE_DATA } = createDeliveryTiming(doc, TL);

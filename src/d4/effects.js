@@ -187,9 +187,9 @@ export function validateEffects(doc) {
         fail(entry.i, t.toFixed(3) + ' 秒泡泡擺法被迫在半秒內切換');
       }
       const { placement } = current && elapsed < cooldown - 1e-8 ? current : choices[0];
-      if (placement !== previous?.placement) {
-        if (previous) lastChange = t;
-        if (t >= cycle) transitions.push({ time: t - cycle, placement });
+      if (placement !== previous?.placement && previous) lastChange = t;
+      if (t >= cycle && (placement !== previous?.placement || t === cycle)) {
+        transitions.push({ time: t - cycle, placement });
       }
       previous = { placement, end: b };
     }

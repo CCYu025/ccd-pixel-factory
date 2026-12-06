@@ -191,6 +191,15 @@ export async function runFxChecks({ ROOT, add, guard, json, withPage }) {
   });
 
   await guard('D4-fx-bubble', () => {
+    const walk = { ...base, effects: { period: 180, script: [
+      { kind: 'bubble', t0: 0.8, t1: 2.5, symbols: ['q'], basis: 'routine' },
+    ] } };
+    const walkWorld = worldFor(walk);
+    // 第 96 格被迫移到右邊，第 99 格上方已可用，第 126 格才准切回。
+    for (let i = 48; i < 150; i++) {
+      const expected = i < 96 || i >= 126 ? 'above' : 'right';
+      assert.equal(effectsAt(i / 60, walkWorld).bubble?.placement, expected, '泡泡擺法遲滯，第 ' + i + ' 格');
+    }
     const w = setup();
     const comp = createCompositor({ doc: demo, world: w, demo: true });
     const without = { ...demo, effects: { ...demo.effects, script: script.filter((e) => e.kind !== 'bubble') } };
@@ -252,12 +261,12 @@ export async function runFxChecks({ ROOT, add, guard, json, withPage }) {
         if (shaft !== previous.shaft) {
           assert.ok((footX < L.shaft.x1) !== (previous.footX < L.shaft.x1), '泡泡井道切換與腳底跨界不同格 ' + t);
         }
-        if (above !== previous.above) {
+        if (placement !== previous.placement) {
           assert.ok(i - lastChange >= 30, '泡泡擺法切換間隔小於半秒 ' + t);
           lastChange = i;
         }
       }
-      previous = { above, shaft, footX, eng };
+      previous = { placement, shaft, footX, eng };
       assert.deepEqual(bubble.symbols, e.symbols);
       assert.equal(bubble.basis, e.basis);
       const pixels = raster((set) => drawBubble(set, bubble));
@@ -315,6 +324,17 @@ export async function runFxChecks({ ROOT, add, guard, json, withPage }) {
           const ys = [...pixels.keys()].filter((p) => p % 960 === tx).map((p) => Math.floor(p / 960));
           assert.equal(ys.length, d + 1, '側邊泡泡尾巴形狀 ' + t);
           assert.ok(ys.every((y) => Math.abs(y - tail.y) <= 2), '側邊泡泡尾巴方向 ' + t);
+        }
+        if (side !== preferred) {
+          const preferredEdge = preferred < 0 ? Math.min(...headXs) : Math.max(...headXs);
+          for (const offset of [0, 1, -1, 2, -2, 3, -3]) for (const g of [5, 6]) {
+            const y = Math.round(headY - 10.5 + offset);
+            if (Math.abs(y + 10.5 - headY) > 3) continue;
+            const x = preferred < 0 ? preferredEdge - g - width + 1 : preferredEdge + g;
+            const placement = preferred < 0 ? 'left' : 'right';
+            const tail = { x: preferredEdge + preferred * (g - 4), y: y + 11 };
+            assert.ok(!fits({ ...bubble, x, y, tail, placement }), '側邊泡泡偏離可用的預設側 ' + t);
+          }
         }
         if (eng.mode === 'dwell') sideStops.add(eng.floor);
       }
@@ -416,6 +436,7 @@ export async function runFxChecks({ ROOT, add, guard, json, withPage }) {
       const normal = comp.render(t, { omitEffects: true }).indices;
       frame ??= comp.render(t).indices;
       if (!e) assert.equal(frame.indexOf(57), -1, '熄燈時出現掃光色 ' + t);
+      if (e) assertHousing(frame, normal, tops[floors.indexOf(e.floor)], litHousings[actual.beacon.frame], t);
       for (const [floor, rect] of Object.entries(lamps)) {
         const x = rect.x + 4, y = rect.y + 2;
         assert.equal(frame[pos(x, y)], floor === e?.floor ? 63 : 65);
