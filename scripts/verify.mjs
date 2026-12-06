@@ -1,11 +1,11 @@
 // 一鍵驗證：npm run verify
 // 輸出 JSON（{pass, checks:[{id, pass, detail, ms}]}）到 stdout，並寫入 verify-result.json；結束碼反映結果。
-import { createServer } from 'node:http';
 import { Worker } from 'node:worker_threads';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Browser, Page } from './lib/cdp.mjs';
+import { serve } from './lib/verify-server.mjs';
 import { kioskTicks, sampleKioskHeap, advanceKiosk } from './lib/kiosk-heap.mjs';
 import { createCheckRunner, readJson, validate } from './lib/validate.mjs';
 import { entriesFromTerms, parseHashFile, scanRepo, scanText } from './lib/scan.mjs';
@@ -90,22 +90,6 @@ async function scanWithDeadline(pg, step, limit, expression) {
   }
 }
 // ---------- 靜態伺服器 ----------
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8' };
-function serve() {
-  const server = createServer((req, res) => {
-    const url = new URL(req.url, 'http://x');
-    let rel = normalize(decodeURIComponent(url.pathname)).replace(/^[\\/]+/, '');
-    if (rel === '') rel = 'index.html';
-    const full = resolve(ROOT, rel);
-    if (!full.startsWith(ROOT + sep) || !existsSync(full) || rel.startsWith('.git') || rel.startsWith('node_modules')) {
-      res.writeHead(404); res.end('not found'); return;
-    }
-    res.writeHead(200, { 'content-type': MIME[extname(full)] || 'application/octet-stream' });
-    res.end(readFileSync(full));
-  });
-  return new Promise((ok) => server.listen(0, '127.0.0.1', () => ok({ server, origin: `http://127.0.0.1:${server.address().port}` })));
-}
-
 const PALETTE_HEX = (await import(pathToFileURL(join(ROOT, 'src/palette.js')).href)).PALETTE;
 const stats = await import(pathToFileURL(join(ROOT, 'src/stats.js')).href);
 
@@ -819,7 +803,7 @@ const fxChecks = fxIds.some(selected) ? new Promise((resolve) => {
   worker.once('error', (error) => resolve({ error: error.message }));
   worker.once('exit', (code) => resolve({ error: '效果檢查未回傳結果，結束碼 ' + code }));
 }).catch((error) => ({ error: error.message })) : null;
-const { server, origin } = await serve();
+const { server, origin } = await serve(ROOT);
 let browser = null;
 const allRequests = [];
 const allFailed = [];
