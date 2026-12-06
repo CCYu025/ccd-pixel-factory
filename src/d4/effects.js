@@ -47,7 +47,7 @@ const phaseAt = (t, period) => {
 };
 const placementCycle = (doc, period) => Math.max(period, doc.actors.patrol?.period ?? period);
 
-// ?????????????????????????????
+// 候選位置只在同步呼叫中使用，回傳的泡泡物件不參考暫存容器。
 const actorPixels = [];
 const face = new Set();
 const other = new Set();
@@ -73,7 +73,7 @@ function bubbleCandidates(doc, entry, cast) {
     }
   }, eng, frameFor(doc, eng));
   const middle = (crownLeft + crownRight) / 2;
-  // ????????????????? 15 ??
+  // 頭盔與護目面罩落在圖集頭頂以下的前 15 列。
   let left = Infinity, right = -Infinity, headBottom = -Infinity;
   for (let i = 0; i < actorPixels.length; i += 2) {
     const x = actorPixels[i], y = actorPixels[i + 1];

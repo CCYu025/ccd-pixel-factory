@@ -1,4 +1,4 @@
-// ???????node scripts/diagnose-kiosk-heap.mjs [--snapshots]
+// 本機獨立診斷：node scripts/diagnose-kiosk-heap.mjs [--snapshots]
 import { closeSync, openSync, writeSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,7 +26,7 @@ const { server, origin } = await serve(root);
 let browser;
 try {
   browser = await Browser.launch();
-  console.error(`??? PID ${browser.pid}`);
+  console.error(`瀏覽器 PID ${browser.pid}`);
   const page = await Page.open(browser, origin + '/index.html?d4&kiosk&fx=demo', { width: 960, height: 600 });
   try {
     await page.eval('__pf.engine.setPaused(true)');
@@ -37,7 +37,7 @@ try {
       const bytes = await sampleKioskHeap(page);
       before ??= bytes;
       const ticks = (await kioskTicks(page)) - start;
-      if (ticks !== minute * 60 * 12 || page.errors.length) throw new Error('?????????????');
+      if (ticks !== minute * 60 * 12 || page.errors.length) throw new Error('長跑步數不符或畫面執行失敗');
       console.log(JSON.stringify({ minute, ticks, bytes, growthMB: (bytes - before) / 1048576 }));
       if (snapshots && (minute === 15 || minute === 180)) await takeSnapshot(page, minute);
     }

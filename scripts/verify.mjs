@@ -2,7 +2,7 @@
 // 輸出 JSON（{pass, checks:[{id, pass, detail, ms}]}）到 stdout，並寫入 verify-result.json；結束碼反映結果。
 import { Worker } from 'node:worker_threads';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { extname, join, normalize, resolve, sep } from 'node:path';
+import { extname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Browser, Page } from './lib/cdp.mjs';
 import { serve } from './lib/verify-server.mjs';
@@ -89,7 +89,6 @@ async function scanWithDeadline(pg, step, limit, expression) {
     unsubscribe();
   }
 }
-// ---------- 靜態伺服器 ----------
 const PALETTE_HEX = (await import(pathToFileURL(join(ROOT, 'src/palette.js')).href)).PALETTE;
 const stats = await import(pathToFileURL(join(ROOT, 'src/stats.js')).href);
 
@@ -855,7 +854,7 @@ async function measureKioskSoak(pg) {
 try {
   browser = await Browser.launch(); watchdogBrowser = browser;
 
-  // ???????????????????
+  // 兩段長跑各自在獨立的瀏覽器環境中並行。
   const startKioskSoak = (query, width, height) => (async () => {
     const began = performance.now();
     const { browserContextId } = await browser.send('Target.createBrowserContext', { disposeOnDetach: true });
