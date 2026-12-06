@@ -839,17 +839,17 @@ const FRAME_HASH = `(async () => {
 async function measureKioskSoak(pg) {
   await pg.send('HeapProfiler.collectGarbage');
   const before = (await pg.send('Runtime.getHeapUsage')).usedSize;
-  const t0 = await pg.eval('__pf.ticks()');
+  const t0 = await pg.eval('__pf.engine?.ticks ?? __pf.ticks()');
   const chunks = [];
   let prev = before;
   for (let i = 0; i < 4; i += 1) {
-    await pg.eval(`__pf.advance(${15 * 60})`);
+    await pg.eval(`__pf.engine ? __pf.engine.advance(${15 * 60}) : __pf.advance(${15 * 60})`);
     await pg.send('HeapProfiler.collectGarbage');
     const now = (await pg.send('Runtime.getHeapUsage')).usedSize;
     chunks.push((now - prev) / 1048576);
     prev = now;
   }
-  const t1 = await pg.eval('__pf.ticks()');
+  const t1 = await pg.eval('__pf.engine?.ticks ?? __pf.ticks()');
   const growthMB = (prev - before) / 1048576;
   const stepsExpected = Math.floor((3600) / (1 / 12));
   const probs = [];
@@ -864,19 +864,23 @@ try {
   browser = await Browser.launch(); watchdogBrowser = browser;
 
   // ?????????????????????????????
-  const kioskSoak = selected('L1-8b kiosk-soak') ? (async () => {
+  const startKioskSoak = (query, width, height) => (async () => {
     const began = performance.now();
     const { browserContextId } = await browser.send('Target.createBrowserContext', { disposeOnDetach: true });
     let page;
     try {
-      page = await Page.open(browser, `${origin}/index.html?kiosk`, { width: 1280, height: 720, browserContextId });
+      page = await Page.open(browser, `${origin}/index.html${query}`, { width, height, browserContextId });
       const result = await measureKioskSoak(page);
       return { result, page, ms: Math.round(performance.now() - began) };
     } finally {
       if (page) await page.close();
       await browser.send('Target.disposeBrowserContext', { browserContextId });
     }
-  })().catch((error) => ({ error })) : null;
+  })().catch((error) => ({ error }));
+  const kioskSoak = selected('L1-8b kiosk-soak') ? Promise.all([
+    startKioskSoak('?kiosk', 1280, 720),
+    startKioskSoak('?d4&kiosk&fx=demo', 960, 600),
+  ]) : null;
 
 
 
@@ -1248,10 +1252,12 @@ try {
     add('L1-8a static-deterministic', hashes[0] === hashes[1], `兩次 ?static 畫面雜湊${hashes[0] === hashes[1] ? '相同' : '不同'}：${hashes[0].slice(0, 12)} / ${hashes[1].slice(0, 12)}`);
   });
   await guard('L1-8b kiosk-soak', async () => {
-    const { result, error, ms, page } = await kioskSoak;
-    if (page) collect(page);
-    if (error) throw error;
-    add('L1-8b kiosk-soak', result.pass, result.detail, ms);
+    const results = await kioskSoak;
+    for (const { page } of results) if (page) collect(page);
+    for (const { error } of results) if (error) throw error;
+    const [standard, demo] = results;
+    add('L1-8b kiosk-soak', standard.result.pass && demo.result.pass,
+      '一般展示：' + standard.result.detail + '；D4 示範：' + demo.result.detail, Math.max(standard.ms, demo.ms));
   });
 
 
