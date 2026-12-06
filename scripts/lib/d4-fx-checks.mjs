@@ -111,7 +111,7 @@ export async function runFxChecks({ ROOT, add, guard, json, withPage }) {
     add('D4-fx-script', true, '七份錯誤劇本皆在建立世界時被拒絕');
   });
 
-  await guard('D4-fx-default', () => {
+  await guard('D4-fx-default', async () => {
     assert.deepEqual(base.effects, { period: 90, script: [] });
     const w = worldFor(base);
     const comp = createCompositor({ doc: base, world: w });
