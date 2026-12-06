@@ -104,7 +104,7 @@ export async function runFxChecks({ ROOT, add, guard, json, withPage }) {
       [[{ ...bubble, symbols: ['q', 'ex', 'warn', 'ok'] }], /符號/],
       [[{ ...bubble, actor: 'op' }], /只接受工程師/],
       [[{ ...bubble, symbols: ['unknown'] }], /符號/],
-      [[{ ...bubble, t0: 0, t1: 1 }], /無泡泡位置/],
+      [[{ ...bubble, t0: 141, t1: 143, symbols: ['fix', 'ok'] }], /第 1 筆 141\.000 秒無泡泡位置/],
     ];
     for (const [bad, message] of cases) assert.throws(() => worldFor({ ...base, effects: { period: 180, script: bad } }), message);
     setup();
@@ -155,14 +155,20 @@ export async function runFxChecks({ ROOT, add, guard, json, withPage }) {
       { x0: 822, y0: 9, x1: 831, y1: 16 }, ...L.screens.map(({ frame }) => frame), L.b2Screen.glass];
     for (const [i, e] of bubbles.entries()) {
       assert.equal(e.t1 - e.t0, i < 11 ? 2 : 3);
-      if (i) assert.ok(e.t0 - bubbles[i - 1].t1 >= 0.5);
     }
+    const timeline = [...bubbles].sort((a, b) => a.t0 - b.t0);
+    for (let i = 1; i < timeline.length; i++) assert.ok(timeline[i].t0 - timeline[i - 1].t1 >= 0.5);
+    const sideStops = new Set();
+    let crossedFloor = false;
+    let previous, lastChange = -Infinity;
     for (let i = 0; i < frames; i++) {
       const t = i / 60;
       const e = bubbles.find((entry) => on(entry, t));
       const { bubble } = effectsAt(t, w);
       assert.equal(Boolean(bubble), Boolean(e), '泡泡出現時間 ' + t);
       if (!e) {
+        previous = undefined;
+        lastChange = -Infinity;
         if (bubbles.some(({ t0, t1 }) => Math.abs(t0 - t) <= 1 / 60 + 1e-8 || Math.abs(t1 - t) <= 1 / 60 + 1e-8)) {
           assert.ok(Buffer.from(comp.render(t).indices).equals(control.render(t).indices), '泡泡在劇本時段外仍可見 ' + t);
         }
@@ -172,23 +178,68 @@ export async function runFxChecks({ ROOT, add, guard, json, withPage }) {
       const eng = cast.find((a) => a.id === 'eng');
       const engPixels = actorPixels(eng, demo);
       const top = Math.min(...engPixels.map(([, y]) => y));
-      const head = engPixels.filter(([, y]) => y === top).map(([x]) => x);
-      const middle = (Math.min(...head) + Math.max(...head)) / 2;
-      assert.ok(Math.abs(bubble.tail.x - middle) <= 3, '泡泡尾巴 ' + t);
-      const gap = top - (bubble.y + 21);
-      assert.ok(gap >= 2 && gap <= 14, '泡泡高度 ' + t);
+      const crown = engPixels.filter(([, y]) => y === top).map(([x]) => x);
+      const middle = (Math.min(...crown) + Math.max(...crown)) / 2;
+      const head = engPixels.filter(([, y]) => y < top + 15);
+      const face = new Set(head.map(([x, y]) => pos(x, y)));
+      const footX = Math.round(eng.position);
+      const shaft = footX >= L.shaft.x0 && footX < L.shaft.x1;
+      const { placement, tail } = bubble;
+      const above = placement === 'above';
+      assert.ok(above || placement === 'left' || placement === 'right', '泡泡擺法 ' + t);
+      if (eng.riding) assert.ok(shaft && above, '搭電梯時泡泡必須在頭頂 ' + t);
+      if (previous) {
+        if (eng.riding && previous.eng.riding && eng.floor !== previous.eng.floor) crossedFloor = true;
+        if (shaft !== previous.shaft) {
+          assert.ok((footX < L.shaft.x1) !== (previous.footX < L.shaft.x1), '泡泡井道切換與腳底跨界不同格 ' + t);
+        }
+        if (above !== previous.above) {
+          assert.ok(eng.x !== previous.eng.x || eng.y !== previous.eng.y, '泡泡切換時工程師沒有移動 ' + t);
+          assert.ok(i - lastChange >= 30, '泡泡擺法切換間隔小於半秒 ' + t);
+          lastChange = i;
+        }
+      }
+      previous = { above, shaft, footX, eng };
       assert.deepEqual(bubble.symbols, e.symbols);
       assert.equal(bubble.basis, e.basis);
       const pixels = raster((set) => drawBubble(set, bubble));
       const width = 18 * e.symbols.length + 4;
+      const { x: bx, y: by } = bubble;
+      assert.ok([bx, by, tail.x, tail.y].every(Number.isInteger), '泡泡座標必須為整數 ' + t);
+      if (above) {
+        assert.ok(Math.abs(tail.x - middle) <= 3 && tail.y < top && tail.y >= by + 23, '泡泡尾巴 ' + t);
+        const gap = top - (by + 21);
+        assert.ok(gap >= 2 && gap <= (shaft ? 6 : 14), '泡泡高度 ' + t);
+      } else {
+        assert.ok(!shaft, '側邊泡泡超出室內 ' + t);
+        const side = placement === 'left' ? -1 : 1;
+        const headXs = head.map(([x]) => x);
+        const edge = side < 0 ? Math.min(...headXs) : Math.max(...headXs);
+        const bodyEdge = side < 0 ? bx + width - 1 : bx;
+        const gap = side * (bodyEdge - edge);
+        const headY = (top + Math.max(...head.map(([, y]) => y))) / 2;
+        assert.ok(Math.abs(by + 10.5 - headY) <= 3, '側邊泡泡未對齊頭部中心 ' + t);
+        assert.ok(gap >= 2 && gap <= 6, '側邊泡泡和頭部距離 ' + t);
+        assert.ok(side * (tail.x - edge) >= 0 && side * (tail.x - edge) <= 2, '側邊泡泡尾尖距離頭部 ' + t);
+        assert.ok(Math.abs(tail.y - (by + 10.5)) <= 1 && bodyEdge - 4 * side === tail.x, '側邊泡泡尾巴未水平伸出 4 像素 ' + t);
+        for (let d = 0; d < 4; d++) {
+          const tx = tail.x + d * side;
+          const ys = [...pixels.keys()].filter((p) => p % 960 === tx).map((p) => Math.floor(p / 960));
+          assert.equal(ys.length, d + 1, '側邊泡泡尾巴形狀 ' + t);
+          assert.ok(ys.every((y) => Math.abs(y - tail.y) <= 2), '側邊泡泡尾巴方向 ' + t);
+        }
+        if (eng.mode === 'dwell') sideStops.add(eng.floor);
+      }
       const other = new Set(cast.filter((a) => a.id !== 'eng').flatMap((a) => actorPixels(a, demo)).map(([x, y]) => pos(x, y)));
       const canvas = comp.render(t).indices;
       for (const [p, color] of pixels) {
         assert.equal(canvas[p], color, '泡泡合成少畫或顏色錯誤 ' + t);
         const x = p % 960, y = Math.floor(p / 960);
-        assert.ok(has(x, y, { ...L.interior, ...L.floors[eng.floor] }), '泡泡超出室內 ' + t);
-        assert.ok(!other.has(p) && !rackPixels.has(p) && ![...fixed, L.neon[eng.floor]].some((box) => has(x, y, box)), '泡泡遮住禁區 ' + t);
-        assert.ok(x >= bubble.x && x < bubble.x + width && y >= bubble.y && y < bubble.y + 26);
+        assert.ok(has(x, y, shaft ? L.shaft : { ...L.interior, ...L.floors[eng.floor] }), '泡泡超出所在區域 ' + t);
+        assert.ok(!face.has(p), '泡泡蓋到工程師的臉 ' + t);
+        if (!shaft) assert.ok(!other.has(p) && !rackPixels.has(p) && ![...fixed, L.neon[eng.floor]].some((box) => has(x, y, box)), '泡泡遮住禁區 ' + t);
+        assert.ok(x >= (placement === 'right' ? bx - 4 : bx) && x < bx + width + (placement === 'left' ? 4 : 0) &&
+          y >= by && y < by + (above ? 26 : 22));
       }
       assert.equal(pixels.get(pos(bubble.x + 1, bubble.y + 3)), 63);
       for (let x = 3; x < width - 3; x++) {
@@ -196,7 +247,9 @@ export async function runFxChecks({ ROOT, add, guard, json, withPage }) {
       }
       assert.equal(pixels.get(pos(bubble.tail.x, bubble.tail.y)), 0);
     }
-    add('D4-fx-bubble', true, '180 秒逐格比對劇本、人物圖集與泡泡像素');
+    assert.ok(crossedFloor, '示範缺少橫跨樓層的電梯泡泡');
+    assert.ok(sideStops.has('B2') && sideStops.has('B3'), '示範缺少 B2 或 B3 停留點的側邊泡泡');
+    add('D4-fx-bubble', true, '180 秒逐格驗證井道、室內、頭部、尾巴與擺法切換');
   });
 
   await guard('D4-fx-beacon', () => {
