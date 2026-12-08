@@ -28,6 +28,8 @@ export async function bootD4() {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const mode = parseMode(location.search, reduced);
   const [numbers, doc] = await Promise.all([loadJson('data/numbers.json'), loadJson('data/d4-world.json')]);
+  const demo = new URLSearchParams(location.search).get('fx') === 'demo';
+  if (demo) doc.effects = await loadJson('data/d4-fx-demo.json');
   const world = createD4World({ doc, numbers });
   const comp = createCompositor({ doc, world });
 

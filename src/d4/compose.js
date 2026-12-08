@@ -9,6 +9,7 @@ import { rings, smallRings, stackedRings, racks, TRANSPARENT } from '../art/spri
 import { createDeliveryTiming, pathLen } from './delivery.js';
 import { patrolAt } from './patrol.js';
 import { actorsAt } from './actors.js';
+import { drawBubble, drawLamp, effectsAt, lamps, sweepPixels } from './effects.js';
 import { actorFrames, drawActor } from './actor-sprites.js';
 import { SEG } from '../pixel.js';
 import { rnd } from './state.js';
@@ -130,9 +131,10 @@ export function createCompositor({ doc, world }) {
   })();
 
   // ---------- 一幀 ----------
-  function render(t, { omitParts = false, omitActors = false } = {}) {
+  function render(t, { omitParts = false, omitActors = false, omitEffects = false, effectTime = t } = {}) {
     const S = world.at(t);
     const st = S.state; const m = S.m;
+    const effects = omitEffects ? null : effectsAt(effectTime, world);
     const buf = lit(st).slice();
     const set = (x, y, c) => { if (x >= 0 && x < W && y >= 0 && y < H) buf[y * W + x] = c; };
     const fill = (x, y, w, h, c) => { for (let j = y; j < y + h; j += 1) for (let i = x; i < x + w; i += 1) set(i, j, c); };
@@ -313,6 +315,8 @@ export function createCompositor({ doc, world }) {
       });
     }
 
+    if (effects?.beacon) for (const p of sweepPixels(effects.beacon)) buf[p] = ROLE.sweepRed;
+
     // 7 透明電梯廂
     {
       const patrol = patrolAt(t, doc);
@@ -359,6 +363,22 @@ export function createCompositor({ doc, world }) {
         }
       }
     }
+    for (const floor of effects?.dimFloors ?? []) {
+      const neon = L.neon[floor];
+      const id = zoneId[floor + '-neon'];
+      for (let y = neon.y0; y < neon.y1; y++) for (let x = neon.x0; x < neon.x1; x++) {
+        const p = y * W + x;
+        if (mask[p] === id) buf[p] = DIM[buf[p]] ?? buf[p];
+      }
+    }
+
+    if (effects) {
+      for (const [floor, rect] of Object.entries(lamps)) {
+        drawLamp(set, rect, effects.beacon?.floor === floor, effects.beacon?.frame);
+      }
+    }
+    if (effects?.roof) drawLamp(set, L.roofLamp, true);
+    if (effects?.bubble) drawBubble(set, effects.bubble);
     return { indices: buf, info };
   }
   return { render, info: { windows: windows.length, windowPixels: windows, lenA: LEN_A, lenB: LEN_B, tData: T_DATA, D: { D1, D2, D3, D4, D5 } } };

@@ -1,0 +1,24 @@
+Use your built-in image generation tool to create exactly one image. Do not run any shell commands.
+
+The attached style.png is the scene style reference: a 16-bit neon rainy-night factory in pixel art. Match its pixel density, its clean 1-pixel dark outlines and its flat 2-3 tone shading.
+
+Create a PIXEL-ART ICON SHEET of 11 small pictogram icons for speech bubbles, in the same 16-bit (SNES-era) style:
+- Each icon is exactly 16 x 16 pixels in the original pixel grid. Draw it scaled up so every original pixel is a large, perfectly square, solid-color block of identical size; no anti-aliasing, no gradients, no blur, no sub-pixel detail.
+- Every icon has a 1-pixel very dark navy outline (#141428), bold readable silhouette, centered in its cell, filling about 12-14 pixels.
+- Layout: 4 columns x 3 rows grid of equal-size cells, in this order (left to right, top to bottom):
+  1. a question mark pictogram (dark navy)
+  2. an exclamation mark pictogram (yellow body, dark outline)
+  3. a warning triangle (red #e0202a triangle with a dark exclamation stroke inside)
+  4. a magnifying glass (inspect / look): light cyan glass, grey handle
+  5. a wrench (adjust / repair): light steel grey
+  6. a check mark (confirmed OK): bright green #3ccf5a
+  7. a cross X (rejected / NG): red #e0202a
+  8. a gear cog: amber orange
+  9. a small industrial camera seen from the side with a lens: dark body, cyan lens
+  10. a label tag card (annotation): pale pink card with a punched hole
+  11. a cute robot head (AI): grey-blue head, two cyan dot eyes, small antenna
+  12. leave this last cell completely empty
+- Limited palette: at most 16 colors for the whole sheet.
+- Background: perfectly flat pure green #00FF00 everywhere around and between the icons, no grid lines, no shadows, no frames, no bubbles.
+
+Strict: no words, no letters other than the single question mark and exclamation mark pictograms, no numbers, no logos, no watermark.

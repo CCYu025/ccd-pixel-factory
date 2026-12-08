@@ -102,7 +102,7 @@ function indexEntries(entries) {
 }
 
 // 滑動視窗比對雜湊
-function windowHits(rel, str, byLen, tag) {
+function windowHits(rel, str, byLen, tag, digests) {
   const hits = [];
   // BMP 文字可直接切片。補充平面的字元仍以 Unicode 碼點計算位置和長度。
   const cps = /[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(str) ? Array.from(str) : null;
@@ -110,7 +110,12 @@ function windowHits(rel, str, byLen, tag) {
   for (const [len, hashes] of byLen) {
     for (let i = 0; i + len <= length; i += 1) {
       const fragment = cps ? cps.slice(i, i + len).join('') : str.slice(i, i + len);
-      const h = hash('sha256', fragment);
+      let h = digests.get(fragment);
+      if (h === undefined) {
+        h = hash('sha256', fragment);
+        if (digests.size >= 65536) digests.clear();
+        digests.set(fragment, h);
+      }
       if (hashes.has(h)) hits.push({ file: rel, kind: `${tag}hash:${hashes.get(h)}`, at: i });
     }
   }
@@ -133,30 +138,30 @@ export function base64Decodes(text) {
   return out;
 }
 
-export function scanText(rel, rawText, entries) {
+export function scanText(rel, rawText, entries, digests = new Map()) {
   const hits = [];
   const text = decode(rawText).replace(/127\.0\.0\.1|0\.0\.0\.0/g, '');
   const byLen = indexEntries(entries);
   // 直接比對（保留底線，供本來就含底線的詞）＋去除底線再比對（名稱中間夾底線）
   const direct = stripWs(text);
   const withoutUnderscores = stripWsUnderscore(text);
-  const directHits = windowHits(rel, direct, byLen, '');
+  const directHits = windowHits(rel, direct, byLen, '', digests);
   hits.push(...directHits);
   const underscoreHits = direct === withoutUnderscores
     ? directHits.map((hit) => ({ ...hit, kind: 'underscore:' + hit.kind }))
-    : windowHits(rel, withoutUnderscores, byLen, 'underscore:');
+    : windowHits(rel, withoutUnderscores, byLen, 'underscore:', digests);
   hits.push(...underscoreHits);
   const compact = stripSeparators(text);
   if (compact !== withoutUnderscores) {
-    hits.push(...windowHits(rel, compact, byLen, "separator:"));
+    hits.push(...windowHits(rel, compact, byLen, "separator:", digests));
   }
   // base64 編碼的名稱：解碼後同樣比對雜湊與格式規則
   for (const d of base64Decodes(text)) {
     const dec = decode(d);
     const base64Text = stripWsUnderscore(dec);
-    hits.push(...windowHits(rel, base64Text, byLen, 'base64:'));
+    hits.push(...windowHits(rel, base64Text, byLen, 'base64:', digests));
     const compactDecoded = stripSeparators(dec);
-    if (compactDecoded !== base64Text) hits.push(...windowHits(rel, compactDecoded, byLen, 'base64:separator:'));
+    if (compactDecoded !== base64Text) hits.push(...windowHits(rel, compactDecoded, byLen, 'base64:separator:', digests));
     if (printableRatio(dec) >= 0.9 && dec.length >= 8) {
       for (const [name, re] of FORMAT_RULES) if (re.test(dec)) hits.push({ file: rel, kind: `base64:format:${name}` });
     }
@@ -184,12 +189,13 @@ export function scanRepo(root, hashFileText, extraEntries = []) {
   const entries = [...parseHashFile(hashFileText), ...extraEntries];
   const files = listFiles(root);
   const hits = [];
+  const digests = new Map();
   for (const f of files) {
-    hits.push(...scanText(`${f.rel}（檔名）`, f.rel, entries));
+    hits.push(...scanText(`${f.rel}（檔名）`, f.rel, entries, digests));
     if (f.binary) continue;
     const buf = readFileSync(f.full);
     if (buf.includes(0)) continue; // 含 NUL 視為二進位
-    hits.push(...scanText(f.rel, buf.toString('utf8'), entries));
+    hits.push(...scanText(f.rel, buf.toString('utf8'), entries, digests));
   }
   return { hits, files: files.length, terms: entries.length };
 }

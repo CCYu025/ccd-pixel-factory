@@ -2,6 +2,8 @@ import { Buffer } from 'node:buffer';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { parentPort, workerData } from 'node:worker_threads';
+import { createCheckRunner, readJson } from './validate.mjs';
 import { actorFrames, drawActor, opaqueActorPixels } from '../../src/d4/actor-sprites.js';
 import { actorsAt } from '../../src/d4/actors.js';
 import { createCompositor } from '../../src/d4/compose.js';
@@ -542,4 +544,18 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
     assert.ok(Number.isFinite(margin) && margin >= requiredMargin, summary + '。' + detail.join('、'));
     add('D4-actor-brightest', true, summary + '。' + detail.join('、'));
   });
+}
+
+if (workerData?.verifyActors) {
+  const { ROOT, only } = workerData.verifyActors;
+  const filter = only ? new RegExp(only) : null;
+  const { checks, add, guard } = createCheckRunner((id) => !filter || filter.test(id));
+  const read = (rel) => readFileSync(join(ROOT, rel), 'utf8');
+  const json = (rel) => readJson(read, rel);
+  try {
+    await runActorChecks({ ROOT, add, guard, json });
+    parentPort.postMessage({ checks });
+  } catch (error) {
+    parentPort.postMessage({ error: error.message });
+  }
 }

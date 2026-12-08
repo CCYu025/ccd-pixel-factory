@@ -24,12 +24,24 @@ function reservedRackPixel(frame, racks) {
   }
 }
 
+export function startD4Ambient(doc, numbers) {
+  const start = performance.now();
+  return new Promise((resolve) => {
+    const worker = new Worker(new URL('./d4-motion-checks.mjs', import.meta.url), {
+      workerData: { d4Ambient: { doc, numbers } },
+    });
+    const complete = (data) => resolve({ ...data, ms: Math.round(performance.now() - start) });
+    worker.once('message', (result) => complete({ result }));
+    worker.once('error', (error) => complete({ error }));
+    worker.once('exit', (code) => complete({ error: new Error(`環境掃描執行緒未回傳結果（結束碼 ${code}）`) }));
+  }).catch((error) => ({ error, ms: Math.round(performance.now() - start) }));
+}
+
 export async function runD4(ctx) {
-  const { ROOT, add, guard, selected, withPage, withIsolatedPage, json, numbers, SEG_INV, flash, allRequests, allFailed, origin, serveHits } = ctx;
+  const { ROOT, add, guard, selected, withPage, withIsolatedPage, json, numbers, SEG_INV, flash, allRequests, allFailed, origin, serveHits, ambient, doc } = ctx;
   const pal = await import(pathToFileURL(join(ROOT, 'src/palette-d4.js')).href);
   const lay = await import(pathToFileURL(join(ROOT, 'src/d4/layout.js')).href);
   const stateMod = await import(pathToFileURL(join(ROOT, 'src/d4/state.js')).href);
-  const doc = json('data/d4-world.json');
   const PALI = pal.PALETTE.map((h) => parseInt(h.slice(1), 16));
   const RES = Object.fromEntries(pal.RESERVED.map((r, i) => [r.role, pal.BG.length + i]));
   const Q = '?d4&static&t=0';
@@ -60,7 +72,6 @@ export async function runD4(ctx) {
     ['D4-B2 annotation', () => checkAnnotation(doc, render)],
   ]) await guard(id, () => { const result = check(); add(id, result.pass, result.detail); });
 
-  let ambient;
   await guard('D4-photo-shapes', () => open(Q, OPT, async (pg) => {
     const runtime = await pg.eval(`(() => {
       const palette = new Map(__dv.PAL.map((color, index) => [color, index]));
@@ -84,19 +95,6 @@ export async function runD4(ctx) {
     const screen = checkPhotoShapes(runtime, root, manifest);
     add('D4-photo-shapes', data.pass && screen.pass, '資料：' + data.detail + '；畫布：' + screen.detail);
   }));
-
-  await guard('D4-ambient', () => {
-    const start = performance.now();
-    const worker = new Worker(new URL('./d4-motion-checks.mjs', import.meta.url), {
-      workerData: { d4Ambient: { doc, numbers } },
-    });
-    ambient = new Promise((resolve) => {
-      const complete = (data) => resolve({ ...data, ms: Math.round(performance.now() - start) });
-      worker.once('message', (result) => complete({ result }));
-      worker.once('error', (error) => complete({ error }));
-      worker.once('exit', (code) => complete({ error: new Error(`環境掃描執行緒未回傳結果（結束碼 ${code}）`) }));
-    });
-  });
 
   let pendingFlash;
   const flashId = 'D4-flash wcag';
@@ -270,7 +268,12 @@ export async function runD4(ctx) {
       for (const t of ts) await withPage(`?d4&static&t=${t}`, opts, async (pg) => { await pg.eval(installSrc); hs.push(await pg.eval('(() => { const d = __dv.grab(); return __dv.fnv(d, 0, 0, 960, 540) + "-" + __dv.fnv(d, 0, 0, 960, 540, 12345); })()')); });
       return hs;
     };
-    const a = await run({ width: 1280, height: 720 }); const b = await run({ width: 1366, height: 768 });
+    const batches = await Promise.allSettled([
+      run({ width: 1280, height: 720 }),
+      run({ width: 1366, height: 768 }),
+    ]);
+    for (const batch of batches) if (batch.status === 'rejected') throw batch.reason;
+    const [a, b] = batches.map(({ value }) => value);
     ts.forEach((t, i) => { if (a[i] !== b[i]) probs.push(`t=${t} 兩次載入（不同視窗大小）的內部畫布雜湊不同`); });
     if (new Set(a).size < ts.length - 1) probs.push(`不同時間點的畫面雜湊幾乎相同（${new Set(a).size}/${ts.length}），檢查失效`);
     // 存取順序：先亂跑 200 個其他時間，再回頭畫指定的 t，雜湊必須和一開始相同
