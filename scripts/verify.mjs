@@ -24,7 +24,18 @@ const ambientIds = ['D4-motion-light', 'D4-patrol-flicker', 'D4-rain', 'D4-windo
 const selected = (id) => !ONLY || ONLY.test(id) ||
   (id === 'D4-ambient' && ambientIds.some((child) => ONLY.test(child)));
 const runner = createCheckRunner(selected, started);
-const { checks, add, guard } = runner;
+const { checks, add } = runner;
+const timing = [];
+function startTiming(id) {
+  const entry = { id, startMs: Math.round(performance.now() - started) };
+  timing.push(entry);
+  return () => { entry.endMs = Math.round(performance.now() - started); };
+}
+async function timed(id, fn) {
+  const end = startTiming(id);
+  try { return await fn(); } finally { end(); }
+}
+const guard = (id, fn) => runner.guard(id, () => timed(id, fn));
 // 總 watchdog：300 秒仍未結束就印出失敗結果並結束（只關自己啟動的瀏覽器），不讓 verify 無限等待
 const WATCHDOG_MS = 300000;
 let watchdogBrowser = null;
@@ -44,7 +55,7 @@ const pauseMonitor = new Worker(`
 `, { eval: true, workerData: heartbeat });
 function finish(extra = {}) {
   const pass = checks.every((check) => check.pass);
-  const result = { pass, ms: Math.round(performance.now() - started), checks, ...extra };
+  const result = { pass, ms: Math.round(performance.now() - started), checks, timing, ...extra };
   try { writeFileSync(join(ROOT, 'verify-result.json'), JSON.stringify(result, null, 2)); } catch { /* 仍輸出到 stdout */ }
   console.log(JSON.stringify(result, null, 2));
   process.exitCode = pass ? 0 : 1;
@@ -665,7 +676,7 @@ if (selected(localNamesId)) {
     rmdirSync(fixture);
   }
 }
-const localNames = selected(localNamesId) && !scanSelfTestError ? new Promise((done) => {
+const localNames = selected(localNamesId) && !scanSelfTestError ? timed('名稱掃描執行緒', () => new Promise((done) => {
   const worker = new Worker(`
     const { parentPort, workerData } = require('node:worker_threads');
     const { readFileSync } = require('node:fs');
@@ -689,7 +700,7 @@ const localNames = selected(localNamesId) && !scanSelfTestError ? new Promise((d
   worker.once('message', done);
   worker.once('error', (error) => done({ error: error.message }));
   worker.once('exit', (code) => done({ error: '名稱掃描執行緒未回傳結果（結束碼 ' + code + '）' }));
-}) : null;
+})) : null;
 
 // ============================================================
 // L1-4c 掃描器自我測試：L2 漏網的七種寫法都必須被抓到；乾淨文字不能被誤報
@@ -779,30 +790,30 @@ await guard('L1-4d workflow-guard', () => {
 const skip = (id, detail) => { if (!ONLY || ONLY.test(id)) checks.push({ id, pass: true, skipped: true, detail }); };
 await runStatic({ ROOT, add, guard, skip });
 const actorIndex = checks.length;
-const actorChecks = new Promise((resolve) => {
+const actorChecks = timed('人物檢查執行緒', () => new Promise((resolve) => {
   const worker = new Worker(new URL('./lib/d4-actor-checks.mjs', import.meta.url), {
     workerData: { verifyActors: { ROOT, only: ONLY?.source } },
   });
   worker.once('message', resolve);
   worker.once('error', (error) => resolve({ error: error.message }));
   worker.once('exit', (code) => resolve({ error: '人物驗證執行緒未回傳結果，結束碼 ' + code }));
-}).catch((error) => ({ error: error.message }));
+})).catch((error) => ({ error: error.message }));
 
 // ============================================================
 // 瀏覽器相關
 // ============================================================
 const d4Doc = json('data/d4-world.json');
-const ambient = selected('D4-ambient') ? startD4Ambient(d4Doc, numbers) : null;
+const ambient = selected('D4-ambient') ? timed('D4 環境量測', () => startD4Ambient(d4Doc, numbers)) : null;
 const fxIds = ['symbols', 'script', 'default', 'bubble', 'beacon', 'flicker'].map((id) => 'D4-fx-' + id);
-const fxChecks = fxIds.some(selected) ? new Promise((resolve) => {
+const fxChecks = fxIds.some(selected) ? timed('特效檢查執行緒', () => new Promise((resolve) => {
   const worker = new Worker(new URL('./lib/d4-fx-checks.mjs', import.meta.url), {
     workerData: { fx: { ROOT, pattern: process.env.VERIFY_ONLY } },
   });
   worker.once('message', resolve);
   worker.once('error', (error) => resolve({ error: error.message }));
   worker.once('exit', (code) => resolve({ error: '效果檢查未回傳結果，結束碼 ' + code }));
-}).catch((error) => ({ error: error.message })) : null;
-const { server, origin } = await serve(ROOT);
+})).catch((error) => ({ error: error.message })) : null;
+const { server, origin } = await timed('啟動驗證伺服器', () => serve(ROOT));
 let browser = null;
 const allRequests = [];
 const allFailed = [];
@@ -852,10 +863,10 @@ async function measureKioskSoak(pg) {
 }
 
 try {
-  browser = await Browser.launch(); watchdogBrowser = browser;
+  browser = await timed('啟動瀏覽器', () => Browser.launch()); watchdogBrowser = browser;
 
   // 兩段長跑各自在獨立的瀏覽器環境中並行。
-  const startKioskSoak = (query, width, height) => (async () => {
+  const startKioskSoak = (query, width, height) => timed('展示長跑 ' + query, async () => {
     const began = performance.now();
     const { browserContextId } = await browser.send('Target.createBrowserContext', { disposeOnDetach: true });
     let page;
@@ -867,7 +878,7 @@ try {
       if (page) await page.close();
       await browser.send('Target.disposeBrowserContext', { browserContextId });
     }
-  })().catch((error) => ({ error }));
+  }).catch((error) => ({ error }));
   const kioskSoak = selected('L1-8b kiosk-soak') ? Promise.all([
     startKioskSoak('?kiosk', 1280, 720),
     startKioskSoak('?d4&kiosk&fx=demo', 960, 600),
@@ -1169,7 +1180,7 @@ try {
   let flickPass = null;
   const runFlickPass = () => {
     if (flickPass) return flickPass;
-    flickPass = (async () => {
+    flickPass = timed('V-D 全週期光敏量測', async () => {
       const t0 = Date.now();
       const res = await withIsolatedPage('?static&t=0', { width: 1280, height: 720 }, async (pg) => {
         await pg.eval(HELPERS);
@@ -1223,7 +1234,7 @@ try {
       res.ev = { g: dec(res.ev.g), r: dec(res.ev.r) };
       res.sec = Math.round((Date.now() - t0) / 1000);
       return res;
-    })();
+    });
     return flickPass;
   };
 
