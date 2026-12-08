@@ -74,6 +74,15 @@ const ringHighlights = new Map([
 
 export function createCompositor({ doc, world }) {
   const seed = doc.seed;
+  const rackRows = L.racks.map((rect, i) => {
+    const sprite = racks[i % racks.length];
+    const width = rect.x1 - rect.x0;
+    const flip = i >= racks.length;
+    return Array.from({ length: sprite.h }, (_, y) => Uint8Array.from({ length: width }, (_, x) => {
+      const sx = Math.floor(x * sprite.w / width);
+      return sprite.indices[y * sprite.w + (flip ? sprite.w - 1 - sx : sx)];
+    }));
+  });
   const M = doc.machine; const TL = world.timeline;
   const { exists, arrivals, LEN_A, LEN_B, T_DATA, T_ANNOTATE_DATA, imageTravel, imageArrivals, photoIndex } = createDeliveryTiming(doc, TL);
   const FLK = doc.flicker;
@@ -330,10 +339,7 @@ export function createCompositor({ doc, world }) {
         const rack = racks[ri % racks.length];
         const width = rk.x1 - rk.x0;
         const flip = ri >= racks.length;
-        for (let y = 0; y < rack.h; y += 1) for (let x = 0; x < width; x += 1) {
-          const sx = Math.floor(x * rack.w / width);
-          set(rk.x0 + x, rk.y0 + y, rack.indices[y * rack.w + (flip ? rack.w - 1 - sx : sx)]);
-        }
+        for (const [y, row] of rackRows[ri].entries()) buf.set(row, (rk.y0 + y) * W + rk.x0);
         rackLights[ri % racks.length].forEach((pixels, k) => {
           const id = ri * rack.w * rack.h + k;
           const P = periods[Math.floor(rnd(seed, id, 40) * periods.length)];

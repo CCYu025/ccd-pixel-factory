@@ -70,7 +70,13 @@ export async function bootD4() {
       live.textContent = lastBeat?.sr ?? '';
     }
     const idx = f.indices;
-    for (let p = 0; p < idx.length; p += 1) img32[p] = lut[idx[p]];
+    // 畫布每列寬度可被 4 整除，依四個像素一組轉換索引。
+    for (let p = 0; p < idx.length; p += 4) {
+      img32[p] = lut[idx[p]];
+      img32[p + 1] = lut[idx[p + 1]];
+      img32[p + 2] = lut[idx[p + 2]];
+      img32[p + 3] = lut[idx[p + 3]];
+    }
     ctx.putImageData(img, 0, 0);
     if (withView && !plan.integer) {
       vctx.imageSmoothingEnabled = false;
