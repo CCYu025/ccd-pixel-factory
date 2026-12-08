@@ -1253,15 +1253,6 @@ try {
     }
     add('L1-8a static-deterministic', hashes[0] === hashes[1], `兩次 ?static 畫面雜湊${hashes[0] === hashes[1] ? '相同' : '不同'}：${hashes[0].slice(0, 12)} / ${hashes[1].slice(0, 12)}`);
   });
-  await guard('L1-8b kiosk-soak', async () => {
-    const results = await kioskSoak;
-    for (const { page } of results) if (page) collect(page);
-    for (const { error } of results) if (error) throw error;
-    const [standard, demo] = results;
-    add('L1-8b kiosk-soak', standard.result.pass && demo.result.pass,
-      '一般展示：' + standard.result.detail + '；D4 示範：' + demo.result.detail, Math.max(standard.ms, demo.ms));
-  });
-
 
 
   // ---------- L1-9 場景確實會動（零件、電梯、人物） ----------
@@ -1855,6 +1846,16 @@ try {
     add('E-2 reduced-motion', m === true && ticks === 0, `prefers-reduced-motion 下 static=${m}，600ms 後時鐘步數 ${ticks}（應為 0）`);
   }));
   await previewCheck({ ROOT, add, guard, Page, browser, origin });
+
+  // 其餘頁面檢查可以在固定步長長跑期間完成，關閉瀏覽器前才收齊長跑結果。
+  await guard('L1-8b kiosk-soak', async () => {
+    const results = await kioskSoak;
+    for (const { page } of results) if (page) collect(page);
+    for (const { error } of results) if (error) throw error;
+    const [standard, demo] = results;
+    add('L1-8b kiosk-soak', standard.result.pass && demo.result.pass,
+      '一般展示：' + standard.result.detail + '；D4 示範：' + demo.result.detail, Math.max(standard.ms, demo.ms));
+  });
 } catch (err) {
   add('browser', false, `瀏覽器驅動失敗：${err.message}`);
 } finally {
