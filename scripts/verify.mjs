@@ -1932,6 +1932,7 @@ const EXPECTED_CHECK_IDS = [
   'D4-deterministic',
   'D4-fit viewport',
   'D4-flash wcag',
+  'D4-lighting-transitions',
   'D4-flicker registry',
   'D4-geometry sprite-layout',
   'D4-actor-sprites',

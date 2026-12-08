@@ -100,14 +100,15 @@ export async function runD4(ctx) {
 
   let pendingFlash;
   const flashId = 'D4-flash wcag';
-  if (selected(flashId)) {
+  const lightingId = 'D4-lighting-transitions';
+  if (selected(flashId) || selected(lightingId)) {
     const start = performance.now();
     const complete = (outcome) => ({ ...outcome, ms: Math.round(performance.now() - start) });
-    const formal = () => eventDoc(doc, json('data/d4-e21.json'));
+    const formal = eventDoc(doc, json('data/d4-e21.json'));
     pendingFlash = Promise.all([
-      Promise.resolve().then(() => checkFlash('?d4&static&t=0', formal().cycle, '正式')),
-      checkFlash(Q, doc.cycle, '狀態示範'),
-    ]).then(([formal, demo]) => ({ pass: formal.pass && demo.pass, detail: formal.detail + '；' + demo.detail })).then(
+      Promise.resolve().then(() => checkFlash('?d4&static&t=0', formal, '正式')),
+      checkFlash(Q, doc, '狀態示範'),
+    ]).then(
       (result) => complete({ result }),
       (error) => complete({ error }),
     );
@@ -742,8 +743,23 @@ export async function runD4(ctx) {
   }));
 
   // ---------- D4-flash 光敏：沿用 V-D wcag-flash 的演算法與門檻，分析一個完整正式循環（60fps） ----------
-  async function checkFlash(query, cycle, label) {
-    const { mkDet, analyzeAll, WCAG_CASES, DET_SRC, COMPACT_SRC, COMPACT_LIMIT, GW, GH, BW, AREA_PX, FPS_W } = flash;
+  async function checkFlash(query, scene, label) {
+    const { analyzeAll, WCAG_CASES, DET_SRC, COMPACT_SRC, COMPACT_LIMIT, GW, GH, BW, AREA_PX, FPS_W } = flash;
+    const { cycle, e21, segments } = scene;
+    const stops = segments.filter(({ state }) => state === 'stop');
+    // 探針落在照明遮罩內，避開人物、轉盤工件和燈罩。
+    // B1 用熄屏色識別 off，允許亮屏正常換照片。
+    const probes = {
+      '1F-neon': [[316, 96], [791, 96], [532, 97], [223, 100]],
+      '1F-cone1': [[375, 135], [372, 148], [376, 160], [378, 173]],
+      '1F-cone2': [[457, 133], [453, 148], [453, 160], [461, 172]],
+      '1F-cone3': [[519, 136], [542, 148], [523, 161], [512, 174]],
+      '1F-cone4': [[337, 161], [341, 168], [340, 174], [346, 182]],
+      '1F-cone5': [[567, 161], [568, 168], [580, 173], [573, 180]],
+      'B1-screen': [[702, 255], [665, 259], [615, 263], [578, 267], [528, 271], [491, 275], [440, 279], [403, 283]],
+    };
+    const expected = Object.keys(probes).map((key) => key === '1F-neon' && e21 ?
+      [{ from: e21.start, to: e21.recover }] : stops.map(({ from, to }) => ({ from, to })));
     const probs = [];
     const selfTest = [];
     for (const [name, fn, shouldFail] of WCAG_CASES) { const a = fn(); if (a.bad !== shouldFail) probs.push(`D4 光敏自測：${name} 應${shouldFail ? '失敗' : '通過'}`); selfTest.push(a.bad ? '失敗' : '通過'); }
@@ -768,10 +784,35 @@ export async function runD4(ctx) {
       const cg = document.getElementById('c').getContext('2d'); const BS = ${BW * 2}; const AREA = BS * BS;
       const averages = new Float64Array(n * 4);
       const outsidePalette = new Uint32Array(n);
+      const lit = __dv.litOf('run'), dark = __dv.litOf('stop');
+      const expected = ${JSON.stringify(expected)};
+      const lighting = Object.entries(${JSON.stringify(probes)}).map(([key, xy]) => {
+        const points = xy.map(([x, y]) => y * 960 + x);
+        if (points.some((p) => __dv.mask[p] !== __dv.zid[key] || lit[p] === dark[p])) {
+          throw new Error(key + ' 照明探針不在有效遮罩內');
+        }
+        return { key, points, edges: 0, prior: null, mismatch: null };
+      });
       let previous;
-      for (let i = 0; i < ${N}; i++) {
-        __pf.renderAt(i / ${FPS_W});
+      for (let i = 0; i <= ${N}; i++) {
+        const t = i / ${FPS_W};
+        __pf.renderAt(t);
         const rgba = cg.getImageData(0, 0, 960, 540).data;
+        for (let j = 0; j < lighting.length; j++) {
+          const probe = lighting[j];
+          const shaded = expected[j].some(({ from, to }) => t >= from && t < to);
+          let darkCount = 0, litCount = 0;
+          for (const p of probe.points) {
+            const color = __dv.col(rgba, p * 4);
+            darkCount += Number(color === PALc[dark[p]]);
+            litCount += Number(probe.key === 'B1-screen' ? color !== PALc[dark[p]] : color === PALc[lit[p]]);
+          }
+          const actual = darkCount === probe.points.length ? true : litCount === probe.points.length ? false : null;
+          if (probe.prior !== null && probe.prior !== actual) probe.edges++;
+          if (actual !== shaded) probe.mismatch ??= t;
+          probe.prior = actual;
+        }
+        if (i === ${N}) break;
         const pixels = new Uint32Array(rgba.buffer, rgba.byteOffset, rgba.length / 4);
         for (let by = 0; by < ${GH}; by++) for (let bx = 0; bx < ${GW}; bx++) {
           const x0 = bx * BS; const y0 = by * BS; const block = by * ${GW} + bx;
@@ -806,7 +847,15 @@ export async function runD4(ctx) {
         if ((i + 1) % 600 === 0) console.info('verify-frame-progress', i + 1);
       }
       const cp = compact(det, ${COMPACT_LIMIT});
-      return { ev: { g: cp.g, r: cp.r }, overflow: cp.overflow, nonPal: np };
+      const stopBlocks = {};
+      for (const { key } of lighting) {
+        const id = __dv.zid[key], blocks = new Set();
+        for (let p = 0; p < __dv.mask.length; p++) if (__dv.mask[p] === id) {
+          blocks.add(Math.floor(p / (960 * BS)) * ${GW} + Math.floor((p % 960) / BS));
+        }
+        stopBlocks[key] = [...blocks];
+      }
+      return { ev: { g: cp.g, r: cp.r }, overflow: cp.overflow, nonPal: np, lighting, stopBlocks };
     })()`);
     });
     const dec = (list) => { const o = {}; for (const { a, bs } of list) for (const b of bs) o[b] = a; return o; };
@@ -816,15 +865,40 @@ export async function runD4(ctx) {
     const a = analyzeAll(ev);
     if (a.g.bad) probs.push(`一般閃爍：任意 1 秒內超過 3 次，合併面積 ${a.g.worst} 像素 > ${AREA_PX}（x=${a.g.where[0]} y=${a.g.where[1]}，約第 ${a.g.where[2]} 秒）`);
     if (a.r.bad) probs.push(`紅色閃爍：合併面積 ${a.r.worst} 像素 > ${AREA_PX}`);
+    const mismatches = res.lighting.flatMap(({ key, edges, mismatch }, i) => {
+      const count = expected[i].length * 2;
+      return mismatch !== null || edges !== count ?
+        [key + ' 實際切換 ' + edges + ' 次、預期 ' + count + ' 次，首個不符 t=' + mismatch] : [];
+    });
+    const lighting = { pass: mismatches.length === 0, detail: label + ' ' + (N + 1) + ' 格，' +
+      res.lighting.map(({ key, edges }) => key + ' ' + edges + ' 次').join('、') +
+      (mismatches.length ? '；' + mismatches.join('；') : '') };
+    let stopDetail = '';
+    for (const { from, to } of stops) {
+      const restricted = (events, indices) => Object.fromEntries(indices.flatMap((b) => {
+        const frames = events[b]?.filter((i) => i >= from * FPS_W && i < to * FPS_W);
+        return frames?.length ? [[b, frames]] : [];
+      }));
+      const stats = (indices) => {
+        const { g, r } = analyzeAll({ g: restricted(ev.g, indices), r: restricted(ev.r, indices) });
+        return g.worst + '／' + r.worst + ' px';
+      };
+      stopDetail += '；停機 ' + (to - from) * FPS_W + ' 格，一般／紅色閃爍面積全畫面 ' +
+        stats(Object.keys({ ...ev.g, ...ev.r })) + '，' + Object.entries(res.stopBlocks)
+          .map(([key, indices]) => key + ' ' + stats(indices)).join('、');
+    }
     const sec = Math.round((Date.now() - t0) / 1000);
-    return { pass: probs.length === 0, detail: probs.length ? probs.join('；') : `完整${label}循環 ${cycle} 秒（${N} 格，60fps）：960×540 輸出以 10×10 區塊平均（等同先 2×2 平均縮成 480×270、再取 5×5 區塊）共 ${GW}×${GH} 格，沿用 V-D 演算法與門檻（1 秒內超過 3 次閃爍且合併面積 >${AREA_PX} 像素，以 480×270 計）：一般閃爍最大面積 ${a.g.worst} 像素（${a.g.hot} 個區塊曾超過 3 次／秒）、紅色 ${a.r.worst} 像素；非調色盤像素 0；耗時 ${sec} 秒；自測 ${WCAG_CASES.length} 例結果正確` };
+    return { lighting, pass: probs.length === 0, detail: (probs.length ? probs.join('；') : `完整${label}循環 ${cycle} 秒（${N} 格，60fps）：960×540 輸出以 10×10 區塊平均（等同先 2×2 平均縮成 480×270、再取 5×5 區塊）共 ${GW}×${GH} 格，沿用 V-D 演算法與門檻（1 秒內超過 3 次閃爍且合併面積 >${AREA_PX} 像素，以 480×270 計）：一般閃爍最大面積 ${a.g.worst} 像素（${a.g.hot} 個區塊曾超過 3 次／秒）、紅色 ${a.r.worst} 像素；非調色盤像素 0；耗時 ${sec} 秒；自測 ${WCAG_CASES.length} 例結果正確`) + stopDetail };
   }
 
-  if (pendingFlash) await guard(flashId, async () => {
+  if (pendingFlash) {
     const { result, error, ms } = await pendingFlash;
-    if (error) { add(flashId, false, error.message, ms); return; }
-    add(flashId, result.pass, result.detail, ms);
-  });
+    for (const id of [flashId, lightingId]) await guard(id, () => {
+      if (error) { add(id, false, error.message, ms); return; }
+      const [formal, demo] = result.map((check) => id === lightingId ? check.lighting : check);
+      add(id, formal.pass && demo.pass, formal.detail + '；' + demo.detail, ms);
+    });
+  }
 
   if (ambient) await guard('D4-ambient', async () => {
     const { result, error, ms } = await ambient;
