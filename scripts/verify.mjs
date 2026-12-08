@@ -21,7 +21,7 @@ const json = (rel) => readJson(read, rel);
 const started = performance.now();
 // VERIFY_ONLY=正規表示式：只跑符合的檢查（突變測試時加速用；CI 與一般使用不設定）
 const ONLY = process.env.VERIFY_ONLY ? new RegExp(process.env.VERIFY_ONLY) : null;
-const ambientIds = ['D4-motion-light', 'D4-patrol-flicker', 'D4-rain', 'D4-window-step'];
+const ambientIds = ['D4-motion-light', 'D4-patrol-flicker', 'D4-patrol-flicker-demo', 'D4-rain', 'D4-window-step'];
 const selected = (id) => !ONLY || ONLY.test(id) ||
   (id === 'D4-ambient' && ambientIds.some((child) => ONLY.test(child)));
 const runner = createCheckRunner(selected, started);
@@ -804,7 +804,7 @@ const actorChecks = timed('人物檢查執行緒', () => new Promise((resolve) =
 // 瀏覽器相關
 // ============================================================
 const d4Doc = json('data/d4-world.json');
-const ambient = selected('D4-ambient') ? timed('D4 環境量測', () => startD4Ambient(d4Doc, numbers, eventDoc(d4Doc, json('data/d4-e21.json')))) : null;
+const ambient = selected('D4-ambient') ? timed('D4 環境量測', async () => startD4Ambient(d4Doc, numbers, eventDoc(d4Doc, json('data/d4-e21.json')))).catch((error) => ({ error, ms: 0 })) : null;
 const fxIds = ['symbols', 'script', 'default', 'bubble', 'beacon', 'flicker'].map((id) => 'D4-fx-' + id);
 const fxChecks = fxIds.some(selected) ? timed('特效檢查執行緒', () => new Promise((resolve) => {
   const worker = new Worker(new URL('./lib/d4-fx-checks.mjs', import.meta.url), {
@@ -1905,6 +1905,9 @@ await guard('A3-readme-disclosure', () => {
 
 const EXPECTED_CHECK_IDS = [
   'D4-e21-timeline',
+  'D4-e21-formal-states',
+  'D4-e21-canvas-timing',
+  'D4-e21-inspector',
   'D4-e21-beacon',
   'D4-e21-robot-feed',
   'D4-e21-op-yield',
@@ -1957,6 +1960,8 @@ const EXPECTED_CHECK_IDS = [
   'D4-fx-default',
   'D4-fx-script',
   'D4-patrol-flicker',
+  'D4-patrol-flicker-demo',
+  'D4-e21-demo-effects',
   'D4-palette',
   'D4-paths data-lines',
   'D4-perf render-time',

@@ -2,22 +2,24 @@ import assert from 'node:assert/strict';
 import { actorsAt } from '../../src/d4/actors.js';
 import { createCompositor } from '../../src/d4/compose.js';
 import { createDeliveryTiming } from '../../src/d4/delivery.js';
-import { eventDoc } from '../../src/d4/e21.js';
+import { eventDoc, eventSegments } from '../../src/d4/e21.js';
 import { lamps } from '../../src/d4/effects.js';
 import { patrolAt } from '../../src/d4/patrol.js';
 import { routineEvents } from '../../src/d4/routines.js';
 import { createD4World } from '../../src/d4/state.js';
-import { actorFrames } from '../../src/d4/actor-sprites.js';
+import { actorFrames, drawActor } from '../../src/d4/actor-sprites.js';
 import { CHUTE, L } from '../../src/d4/layout.js';
 import { getIndices, W } from '../../src/art/bg-plate.js';
 import { getMask, ZONES } from '../../src/art/bg-light.js';
 import { PALETTE, ROLE, RGB, STEEL } from '../../src/palette-d4.js';
 import { scanRoutines } from './d4-routine-checks.mjs';
 
+import { installD4 } from './d4-page.mjs';
+
 const linear = (v) => v <= 10 ? v / 3294.6 : ((v / 255 + 0.055) / 1.055) ** 2.4;
 const luminance = RGB.map(([r, g, b]) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b));
 
-export async function checkE21({ guard, add, json, numbers, withPage }) {
+export async function checkE21({ guard, add, json, numbers, withPage, SEG_INV }) {
   const base = json('data/d4-world.json');
   const script = json('data/d4-e21.json');
   const setup = () => {
@@ -25,9 +27,26 @@ export async function checkE21({ guard, add, json, numbers, withPage }) {
     const world = createD4World({ doc, numbers });
     return { doc, world, event: doc.e21 };
   };
+  await guard('D4-e21-formal-states', () => {
+    const segments = eventSegments(base, script);
+    assert.ok(segments.every(({ state }) => ['run', 'slow'].includes(state)), '正式時間軸出現 run／slow 以外的狀態');
+    add('D4-e21-formal-states', true, '正式時間軸 ' + segments.length + ' 段僅有 run 及 slow');
+  });
+
   await guard('D4-e21-timeline', () => {
     const { doc, world, event } = setup();
-    assert.equal(world.info.cycle, 210);
+    assert.equal(world.info.cycle, script.duration + 180);
+    const timing = createDeliveryTiming(doc, world.timeline);
+    assert.equal(event.start - event.spawnSlow, 7);
+    assert.equal(event.recover - event.spawnRun, 7);
+    assert.equal(event.spawnRun, event.phases.find(({ id }) => id === 'fix4').from);
+    for (let j = 0; j < Math.round(event.cycle / timing.spawnEvery); j++) {
+      const generated = j * timing.spawnEvery;
+      const slow = generated >= event.spawnSlow && generated < event.spawnRun;
+      const rank = (((j * 0.6180339887498949) % 1) + 1) % 1;
+      assert.equal(timing.exists(j), rank < doc.states[slow ? 'slow' : 'run'].density,
+        '零件生成未依拍照時間前導 7 秒 t=' + generated);
+    }
     assert.equal(event.start, 8);
     const reference = json('data/event-scripts.json');
     const find = (value) => {
@@ -47,10 +66,10 @@ export async function checkE21({ guard, add, json, numbers, withPage }) {
     for (let round = 0; round < 2; round++) {
       const transitions = [];
       let previous = 'run';
-      for (let i = 0; i < 210 * 60; i++) {
-        const phase = i / 60, t = round * 210 + phase;
+      for (let i = 0; i < event.cycle * 60; i++) {
+        const phase = i / 60, t = round * event.cycle + phase;
         const state = world.at(t);
-        assert.equal(state.state, phase >= 8 && phase < 28 ? 'slow' : 'run');
+        assert.equal(state.state, phase >= event.start && phase < event.recover ? 'slow' : 'run');
         if (state.state !== previous) transitions.push(phase);
         previous = state.state;
         if (phase >= 8 && phase < event.end) {
@@ -61,8 +80,8 @@ export async function checkE21({ guard, add, json, numbers, withPage }) {
           assert.ok(base.actors.definitions.eng.idle.frames.includes(actorsAt(t, doc)[0].frame));
         }
       }
-      assert.deepEqual(transitions, [8, 28]);
-      const resume = round * 210 + event.end;
+      assert.deepEqual(transitions, [event.start, event.recover]);
+      const resume = round * event.cycle + event.end;
       for (const elapsed of [0, 1 / 60, 0.5, 5]) {
         const { phase, ...after } = patrolAt(resume + elapsed, doc);
         const { phase: expectedPhase, ...expected } = patrolAt(8 + elapsed, base);
@@ -70,10 +89,33 @@ export async function checkE21({ guard, add, json, numbers, withPage }) {
         assert.deepEqual(after, expected);
       }
     }
-    add('D4-e21-timeline', true, '210 秒、首發 8 秒、12 拍出處符合 V1，兩圈各切入與切出一次，發現後 1 秒回升，巡視暫停 30 秒且原地接續');
+    add('D4-e21-timeline', true, '週期 ' + event.cycle + ' 秒，12 拍出處符合 V1，兩圈各切入與切出一次，生成在 ' + event.spawnSlow + '／' + event.spawnRun + ' 秒切換，拍照在 ' + event.start + '／' + event.recover + ' 秒切換，巡視原地接續');
+  });
+
+  await guard('D4-e21-demo-effects', async () => {
+    const frames = await withPage('?d4&states=demo&static&t=0', { width: 960, height: 600 }, (pg) => pg.eval(`(() => {
+      const colors = ${JSON.stringify([ROLE.alarmRed, ROLE.sweepRed, ROLE.bubble])};
+      const steel = new Set(${JSON.stringify(STEEL.map((hex) => PALETTE.indexOf(hex)))});
+      const { x, y } = ${JSON.stringify(script.jig)};
+      const jig = [[0, -1, 1, 5], [0, 0, 0, 6], [0, 1, 0, 6]].flatMap(([, dy, left, right]) =>
+        Array.from({ length: right - left }, (_, i) => (y + dy) * 960 + x + left + i));
+      const frames = __pf.doc.cycle * 60;
+      for (let i = 0; i < frames; i++) {
+        const t = i / 60;
+        const { indices } = __pf.comp.render(t);
+        if (colors.some((color) => indices.includes(color))) throw new Error('示範畫面出現紅燈、旋轉掃光或泡泡，t=' + t);
+        if (jig.every((p) => steel.has(indices[p]))) throw new Error('示範畫面出現治具，t=' + t);
+      }
+      if (__pf.doc.effects.script.some(({ kind }) => ['beacon', 'roof', 'bubble'].includes(kind))) {
+        throw new Error('示範時間軸含警示燈或泡泡');
+      }
+      return frames;
+    })()`));
+    add('D4-e21-demo-effects', true, '示範全循環 ' + frames + ' 格無紅燈、旋轉掃光、泡泡或治具');
   });
 
   await guard('D4-e21-beacon', async () => {
+    const { event } = setup();
     const result = await withPage('?d4&static&t=0', { width: 960, height: 600 }, (pg) => pg.eval(`(() => {
       const { renderAt } = __pf;
       const context = document.getElementById('c').getContext('2d');
@@ -85,9 +127,9 @@ export async function checkE21({ guard, add, json, numbers, withPage }) {
       const pixel = (pixels, i) => pixels.slice(i * 4, i * 4 + 3).join();
       let on = 0;
       let unlitNeon;
-      for (const t of [...Array.from({length: 210 * 8 + 1}, (_, i) => i / 8), 8 - 1/60, 28 - 1/60]) {
+      for (const t of [...Array.from({length: ${event.cycle} * 8 + 1}, (_, i) => i / 8), ${event.start} - 1/60, ${event.recover} - 1/60]) {
         renderAt(t);
-        const active = t >= 8 && t < 28;
+        const active = t >= ${event.start} && t < ${event.recover};
         const neon = context.getImageData(475, 100, 1, 1).data.slice(0, 3).join();
         if (t === 0) unlitNeon = neon;
         if ((neon !== unlitNeon) !== active) throw new Error('一樓霓虹與警燈時段不符 t=' + t);
@@ -101,7 +143,7 @@ export async function checkE21({ guard, add, json, numbers, withPage }) {
           for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) {
             if ((dy === 0 && (dx < 2 || dx > 6)) || (dy === 1 && (dx === 0 || dx === 8))) continue;
             const c = pixel(px, dy * w + dx);
-            const [gx, gy] = glints[Math.floor((t - 8) * 8 + 1e-8) % 8] ?? [];
+            const [gx, gy] = glints[Math.floor((t - ${event.start}) * 8 + 1e-8) % 8] ?? [];
             const wanted = dy >= 5 ? rgb[64].join() : !expected ? rgb[65].join() :
               (dy === 2 || dy === 3) && dx === 4 ? rgb[${ROLE.bubble}].join() :
               dx === gx && dy === gy ? dark : alarm;
@@ -112,7 +154,7 @@ export async function checkE21({ guard, add, json, numbers, withPage }) {
       }
       return on;
     })()`));
-    add('D4-e21-beacon', true, '最終畫布 1,683 個時間點，僅一樓紅燈亮 ' + result + ' 個取樣點，逐像素核對 8 格旋轉、其他燈熄滅及一樓霓虹 dim');
+    add('D4-e21-beacon', true, '最終畫布 ' + (event.cycle * 8 + 3) + ' 個時間點，僅一樓紅燈亮 ' + result + ' 個取樣點，逐像素核對 8 格旋轉、其他燈熄滅及一樓霓虹 dim');
   });
 
   await guard('D4-e21-robot-feed', () => {
@@ -136,8 +178,12 @@ export async function checkE21({ guard, add, json, numbers, withPage }) {
       }
     }
     assert.ok(pathSamples && alongPipe / pathSamples >= 0.9, 'B1 到 B3 的影像路徑偏離背景管線');
-    const arrivals = timing.imageArrivals(0, 210).filter(({ from, to }) => from >= 0 && to < 210);
-    const scans = routineEvents(doc, 210).filter(({ action }) => action === 'scan');
+    const delay = timing.T_DATA + timing.imageTravel;
+    assert.ok(delay <= 3, '拍照到 B3 超過 3 秒：' + delay);
+    const start = event.start + delay;
+    const end = event.recover + delay;
+    const arrivals = timing.imageArrivals(0, event.cycle).filter(({ from, to }) => from >= 0 && to < event.cycle);
+    const scans = routineEvents(doc, event.cycle).filter(({ action }) => action === 'scan');
     assert.equal(scans.length, arrivals.length);
     const lag = Math.max(...scans.map(({ start, end }, i) => {
       assert.ok(end - start >= 0.59 && end - start <= 0.61);
@@ -151,13 +197,17 @@ export async function checkE21({ guard, add, json, numbers, withPage }) {
       assert.ok(visible, '到達後 0.1 秒內未顯示處理姿勢 t=' + arrivals[i].to);
       return lag;
     }));
-    const slow = scans.filter(({ start }) => world.at(start).state === 'slow').length;
-    const run = scans.length - slow;
-    const slowSpan = event.recover - event.start;
-    assert.ok(slow / slowSpan <= 0.85 * run / (210 - slowSpan), 'slow 處理率未低於 run');
+    const measured = routineEvents(doc, 2 * event.cycle, event.cycle)
+      .filter(({ action, start }) => action === 'scan' && start >= event.cycle);
+    const slow = measured.filter((scan) => scan.start >= event.cycle + start && scan.start < event.cycle + end).length;
+    const run = measured.length - slow;
+    const slowSpan = end - start;
+    const runSpan = event.cycle - slowSpan;
+    const ratio = (slow / slowSpan) / (run / runSpan);
+    assert.ok(ratio <= 0.5, 'slow/run 處理率比值 ' + ratio);
     const frequencies = scanRoutines(doc).frequency();
     let previous, min = Infinity, swaps = 0;
-    for (let i = 0; i <= 210 * 60; i++) {
+    for (let i = 0; i <= event.cycle * 60; i++) {
       const { frame } = actorsAt(i / 60, doc).find(({ id }) => id === 'robot');
       if (frame !== previous?.frame) {
         if (previous) { min = Math.min(min, i - previous.i); swaps++; }
@@ -180,7 +230,88 @@ export async function checkE21({ guard, add, json, numbers, withPage }) {
       peak = Math.max(peak, Math.abs(sum / 100));
     }
     assert.ok(peak < 0.1, 'scan 交替格亮度差 ' + peak);
-    add('D4-e21-robot-feed', true, 'slow ' + slow + ' 次／20 秒、run ' + run + ' 次／190 秒，最大延遲 ' + lag.toFixed(3) + ' 秒，' + swaps + ' 次換格、最短 ' + min + ' 格，亮度差 ' + peak.toFixed(5) + '，管線取樣 ' + alongPipe + '/' + pathSamples + '，' + frequencies);
+    add('D4-e21-robot-feed', true, 'slow ' + slow + ' 次／' + slowSpan + ' 秒、run ' + run + ' 次／' + runSpan + ' 秒，比值 ' + ratio.toFixed(3) + '，B3 slow 窗口 ' + start.toFixed(3) + '–' + end.toFixed(3) + ' 秒，傳輸 ' + delay.toFixed(3) + ' 秒，處理最大延遲 ' + lag.toFixed(3) + ' 秒，' + swaps + ' 次換格、最短 ' + min + ' 格，亮度差 ' + peak.toFixed(5) + '，管線取樣 ' + alongPipe + '/' + pathSamples + '，' + frequencies);
+  });
+
+  await guard('D4-e21-inspector', () => {
+    const { doc, world, event } = setup();
+    const timing = createDeliveryTiming(doc, world.timeline);
+    const photos = timing.arrivals(0, event.cycle).filter(({ tA }) => tA >= 0 && tA < event.cycle);
+    const compositor = createCompositor({ doc, world });
+    const visits = routineEvents(doc, event.cycle).filter(({ action }) => action === 'lookUp');
+    assert.ok(visits.length > 0);
+    let previous = -Infinity;
+    let peak = 0;
+    for (const { start, end } of visits) {
+      const photo = photos.find(({ tA }) => Math.abs(tA - start) <= 0.1);
+      assert.ok(photo, '抬頭未對準 B1 照片送達，t=' + start);
+      assert.ok(start - previous >= 5 - 1e-8 && end - start >= 1.2 - 1e-8 && end - start <= 1.2 + 1e-8);
+      assert.ok(!photos.some(({ tA }) => tA >= previous + 8 && tA < start), '抬頭錯過 B1 照片');
+      const frame = Math.ceil(start * 60) / 60;
+      const earlier = compositor.render(photo.tA - 1/60).info.cells;
+      const after = compositor.render(frame).info.cells;
+      assert.ok(!earlier.includes(photo.j) && after.includes(photo.j), '抬頭時 B1 未換新圖');
+      assert.equal(actorsAt(frame, doc).find(({ id }) => id === 'insp').frame,
+        doc.actors.definitions.insp.routines.lookUp.frames[0]);
+      peak = Math.max(peak, Math.abs(photo.tA - start));
+      previous = start;
+    }
+    add('D4-e21-inspector', true, '正式首圈 ' + visits.length + ' 次抬頭均在 B1 換新圖時出現，最大時差 ' + peak.toFixed(3) + ' 秒');
+  });
+
+  await guard('D4-e21-canvas-timing', async () => {
+    const { doc, event } = setup();
+    const beat = (id) => event.phases.find((phase) => phase.id === id);
+    const robot = doc.actors.definitions.robot;
+    const templates = (frames) => frames.map((index) => {
+      const sprite = actorFrames.robot.B3[index];
+      const pixels = [];
+      drawActor((x, y, index) => pixels.push([y * W + x, ...RGB[index]]), robot, sprite);
+      return pixels;
+    });
+    const idle = templates(robot.idle.frames);
+    const scan = templates(robot.routines.scan.frames);
+    const runBand = doc.speedPanel.run.map((key) => numbers[key].value);
+    const result = await withPage('?d4&static&t=0', { width: 960, height: 600 }, async (pg) => {
+      await pg.eval(`(${installD4.toString()})(${JSON.stringify(SEG_INV)})`);
+      return pg.eval(`(() => {
+        const g = document.getElementById('c').getContext('2d');
+        const x = ${robot.x}, y = ${robot.y - 52}, width = 48;
+        const idle = ${JSON.stringify(idle)}, scan = ${JSON.stringify(scan)};
+        const matches = (templates, rgba) => templates.some((pose) => pose.every(([p, r, g, b]) => {
+          const i = ((Math.floor(p / 960) - y) * width + (p % 960) - x) * 4;
+          return rgba[i] === r && rgba[i + 1] === g && rgba[i + 2] === b;
+        }));
+        const sample = ({ from, to }, templates, countEdges) => {
+          let current = 0, longest = 0, edges = 0;
+          for (let i = Math.ceil(from * 60); i < to * 60; i++) {
+            __pf.renderAt(i / 60);
+            const active = matches(templates, g.getImageData(x, y, width, 52).data);
+            if (active && !current) edges++;
+            current = active ? current + 1 : 0;
+            longest = Math.max(longest, current);
+          }
+          return countEdges ? edges : longest / 60;
+        };
+        const inspect = sample(${JSON.stringify(beat('suspect'))}, idle, false);
+        const verdict = sample(${JSON.stringify(beat('verdict'))}, scan, true);
+        const [lo, hi] = ${JSON.stringify(runBand)};
+        let recover;
+        for (let i = ${Math.ceil(event.start * 60)}; i <= ${Math.ceil(event.end * 60)}; i++) {
+          __pf.renderAt(i / 60);
+          const { s, bad } = __dv.decode();
+          if (!bad && Number(s) >= lo && Number(s) <= hi) { recover = i / 60; break; }
+        }
+        return { inspect, verdict, recover };
+      })()`);
+    });
+    assert.ok(result.inspect >= 1.5, '雙層鏡最長閒置 ' + result.inspect + ' 秒');
+    assert.ok(result.verdict >= 1, '判決鏡未見處理姿勢');
+    assert.equal(result.recover, Math.ceil(event.recover * 60) / 60, '速度表回升時間與拍照不符');
+    const lead = result.recover - beat('discover').from;
+    assert.ok(lead >= 0.5, '發現拍早於速度回升 ' + lead + ' 秒');
+    add('D4-e21-canvas-timing', true, '雙層鏡連續閒置 ' + result.inspect.toFixed(3) +
+      ' 秒，判決鏡處理 ' + result.verdict + ' 次，發現拍比速度表回升早 ' + lead + ' 秒');
   });
 
   await guard('D4-e21-op-yield', () => {
@@ -192,7 +323,7 @@ export async function checkE21({ guard, add, json, numbers, withPage }) {
       assert.ok(op.x >= 600 && doc.actors.definitions.op.idle.frames.includes(op.frame));
     }
     assert.ok(routineEvents(doc, event.end, event.start).every(({ id, action }) => id !== 'op' || action !== 'pick'));
-    add('D4-e21-op-yield', true, '30 秒逐格最低 x=' + min + '，補料動作 0 次');
+    add('D4-e21-op-yield', true, (event.end - event.start) + ' 秒逐格最低 x=' + min + '，補料動作 0 次');
   });
 
   await guard('D4-e21-jig', () => {
@@ -201,7 +332,7 @@ export async function checkE21({ guard, add, json, numbers, withPage }) {
     assert.equal(event.jigFrom, fix.to);
     assert.ok(event.jigReset > event.end);
     assert.ok(['B2', 'B3'].includes(patrolAt(event.jigReset, doc).floor));
-    const nearest = Math.min(event.jigReset - event.start, event.jigReset - event.recover, 210 + event.start - event.jigReset);
+    const nearest = Math.min(event.jigReset - event.start, event.jigReset - event.recover, event.cycle + event.start - event.jigReset);
     assert.ok(nearest >= 60);
     const { x, y } = event.jig;
     assert.ok(Math.abs(x - CHUTE.at(-2)[0]) <= 10 && Math.abs(y - CHUTE.at(-2)[1]) <= 5);
@@ -218,7 +349,7 @@ export async function checkE21({ guard, add, json, numbers, withPage }) {
       assert.ok(((px - 455) / 128) ** 2 + ((py - 192) / 14) ** 2 > 1, '治具覆蓋轉盤');
     }
     for (const [time, visible] of [[fix.to - 1/60, false], [fix.to, true], [event.end, true],
-      [event.jigReset - 1/60, true], [event.jigReset, false], [210 + fix.to, true]]) {
+      [event.jigReset - 1/60, true], [event.jigReset, false], [event.cycle + fix.to, true]]) {
       const frame = comp.render(time, { omitParts: true }).indices;
       const colored = pixels.every(([px, py]) => tones.has(frame[py * 960 + px]));
       assert.equal(colored, visible, '治具合成時刻 ' + time);

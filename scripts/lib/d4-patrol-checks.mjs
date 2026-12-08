@@ -393,7 +393,7 @@ const linear = (value) => value <= 10 ? value / 3294.6 : ((value / 255 + 0.055) 
 const light = RGB.map(([r, g, b]) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b));
 
 // 半尺寸畫布每 2×2 像素取平均，5×5 區塊等價於原尺寸對齊偶數座標的 10×10 平均。
-export function patrolFlicker(doc, render) {
+export function patrolFlicker(doc, render, duration = doc.e21?.cycle ?? period) {
   const threshold = 0.1;
   const limit = 3;
   const peaks = { walk: { count: 0 }, elevator: { count: 0 } };
@@ -409,7 +409,7 @@ export function patrolFlicker(doc, render) {
     (table[k] - table[k - 10] - table[k - 10 * stride] + table[k - 10 * stride - 10]) / 100;
   let previousActor = engineer(doc, 0);
   let previousFrame = render(0).indices;
-  for (let i = 1; i <= ((doc.e21?.cycle ?? period) + 1) * hz; i++) {
+  for (let i = 1; i <= (duration + 1) * hz; i++) {
     const t = i / hz;
     const actor = engineer(doc, t);
     const mode = actor.riding || previousActor.riding ? 'elevator' :
