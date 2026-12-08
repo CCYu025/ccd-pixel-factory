@@ -24,17 +24,18 @@ export function routineSample(id, sequence) {
 export function validateRoutineSchedule(doc, timeline = createTimeline(doc)) {
   if (!doc.actors.script.some(({ action }) => action === 'routine')) return;
   const edges = [];
+  const routineCycle = doc.routineCycle ?? doc.cycle;
   for (const [id, [action, starts]] of Object.entries(slots)) {
-    if (id === 'eng' && doc.actors.patrol) continue;
+    if ((id === 'eng' && doc.actors.patrol) || (id === 'robot' && doc.e21)) continue;
     const spec = doc.actors.definitions[id]?.routines?.[action];
     const [lo, hi] = spec?.interval ?? [];
     const duration = Array.isArray(spec?.duration) ? spec.duration[1] : spec?.duration;
     // 以整個可能佔用區間計算人數。跨輪相鄰起點各自偏移 0–0.12 秒，
     // 所以最短與最長間隔是基準間隔分別減去與加上 0.12 秒。
     for (const [i, start] of starts.entries()) {
-      const next = starts[i + 1] ?? doc.cycle + starts[0];
+      const next = starts[i + 1] ?? routineCycle + starts[0];
       const end = start + variation + duration;
-      if (!(end <= Math.min(doc.cycle, next) && next - start - variation >= lo &&
+      if (!(end <= Math.min(routineCycle, next) && next - start - variation >= lo &&
           next - start + variation <= hi) ||
           (action === 'pick' && timeline.segs.some((s) => s.state === 'stop' && start < s.to && end > s.from))) {
         throw new Error('日常動作時間槽不符：' + action + ' ' + start);
@@ -58,18 +59,30 @@ const tablets = new WeakMap();
 function tabletWindows(doc, full) {
   const { period } = doc.actors.patrol;
   const [min, max] = doc.actors.definitions.eng.routines.tablet.duration;
-  const blocked = Array.from({ length: Math.ceil(period / doc.cycle) }, (_, round) =>
-    full.map(([start, end]) => [start + round * doc.cycle, end + round * doc.cycle])).flat();
-  const windows = patrolPlan(doc).map(({ floor, arrive, leave }) => {
-    const duration = min + (max - min) * routineSample('tablet/' + floor, 0);
-    let start = arrive + 0.75;
-    for (const [lo, hi] of blocked) {
-      if (start < hi && start + duration > lo) start = hi + 1 / 60;
-    }
-    if (start + duration > leave - 0.5) throw new Error('巡視停留無可用的平板時段');
-    return { start, duration };
-  });
-  tablets.set(doc, windows);
+  const cadence = doc.routineCycle ?? doc.cycle;
+  const paused = doc.e21 ? doc.e21.end - doc.e21.start : 0;
+  const rounds = Array.from({ length: cadence }, (_, round) => round)
+    .find((round) => round > 0 && (round * doc.cycle) % cadence === 0) ?? cadence;
+  const windowsForRound = (round) => {
+    const from = round * doc.cycle;
+    const blocked = Array.from({ length: Math.ceil((period + paused) / cadence) + 1 }, (_, index) => {
+      const offset = (Math.floor(from / cadence) + index) * cadence - from;
+      return full.map(([start, end]) => [start + offset, end + offset]);
+    }).flat();
+    if (doc.e21) blocked.push([doc.e21.start, doc.e21.end]);
+    blocked.sort(([a], [b]) => a - b);
+    return patrolPlan(doc).map(({ floor, arrive, leave }) => {
+      const duration = min + (max - min) * routineSample('tablet/' + floor, 0);
+      const shift = doc.e21 && leave > doc.e21.start ? paused : 0;
+      let start = arrive + 0.75 + shift;
+      for (const [lo, hi] of blocked) {
+        if (start < hi && start + duration > lo) start = hi + 1 / 60;
+      }
+      if (start + duration > leave + shift - 0.5) throw new Error('巡視停留無可用的平板時段');
+      return { start, duration };
+    });
+  };
+  tablets.set(doc, Array.from({ length: rounds }, (_, round) => windowsForRound(round)));
 }
 
 function scheduleFor(doc) {
@@ -90,24 +103,30 @@ function eventsInRound(doc, round) {
   const from = round * doc.cycle;
   const to = from + doc.cycle;
   const items = [];
-  const add = (id, action, start, duration = defs[id].routines[action].duration) => {
-    if (start >= from && start < to) items.push({ id, action, start, end: start + duration });
+  const add = (id, action, start, duration = defs[id].routines[action].duration, frame) => {
+    if (start >= from && start < to) items.push({ id, action, start, end: start + duration, ...(frame !== undefined && { frame }) });
   };
+  const cadence = doc.routineCycle ?? doc.cycle;
   for (const [id, [action, starts]] of Object.entries(slots)) {
-    if (id === 'eng' && doc.actors.patrol) continue;
+    if ((id === 'eng' && doc.actors.patrol) || (id === 'robot' && doc.e21)) continue;
     const { duration } = defs[id].routines[action];
-    const offset = variation * routineSample(id, round);
-    for (const [index, start] of starts.entries()) {
-      const length = Array.isArray(duration)
-        ? duration[0] + (duration[1] - duration[0]) * routineSample(id + '/duration/' + index, round)
-        : duration;
-      add(id, action, from + start + offset, length);
+    for (let r = Math.floor(from / cadence); r * cadence < to; r++) {
+      const offset = variation * routineSample(id, r);
+      for (const [index, start] of starts.entries()) {
+        const time = r * cadence + start + offset;
+        const length = Array.isArray(duration)
+          ? duration[0] + (duration[1] - duration[0]) * routineSample(id + '/duration/' + index, r)
+          : duration;
+        if (doc.e21 && action === 'pick' && time < from + doc.e21.end && time + length > from + doc.e21.start) continue;
+        add(id, action, time, length);
+      }
     }
   }
   if (doc.actors.patrol) {
-    const { period } = doc.actors.patrol;
-    for (let first = Math.floor(from / period) * period; first < to; first += period) {
-      for (const { start, duration } of tablets.get(doc)) add('eng', 'tablet', first + start, duration);
+    const period = doc.e21 ? doc.cycle : doc.actors.patrol.period;
+    const windows = tablets.get(doc);
+    for (let r = Math.floor(from / period); r * period < to; r++) {
+      for (const { start, duration } of windows[r % windows.length]) add('eng', 'tablet', r * period + start, duration);
     }
   }
   const { period, boxAt, dotEvery, dotOffset } = doc.annotate;
@@ -125,8 +144,19 @@ function eventsInRound(doc, round) {
   for (let n = Math.ceil((from - blinkFirst) / blinkStep); blinkFirst + n * blinkStep < to; n++) {
     add('robot', 'blink', blinkFirst + n * blinkStep);
   }
-  // 冷卻從復機開始重算，回看範圍由停機時序限定。
-  const restart = Math.max(0, timeline.lastStopEnd(from));
+  if (doc.e21) {
+    // 保留天線與眨眼的起訖，避免影像處理換出不足 0.15 秒的姿勢。
+    const overrides = items.filter(({ id }) => id === 'robot');
+    for (const { j, from: sent, to: arrival } of timing.imageArrivals(from, to)) {
+      if (sent < 0 || arrival < from || arrival >= to) continue;
+      const previous = overrides.findLast(({ end }) => end <= arrival && arrival - end < 0.15);
+      const start = previous ? Math.max(arrival, previous.end + 0.15) : arrival;
+      const frames = defs.robot.routines.scan.frames;
+      add('robot', 'scan', start, doc.e21.processing.duration, frames[Math.abs(j) % frames.length]);
+    }
+  }
+  // 冷卻從復機開始重算，正式模式每圈獨立計算。
+  const restart = Math.max(doc.e21 ? from : 0, timeline.lastStopEnd(from));
   let cooldown = restart;
   let seen = restart;
   const { duration, interval: [lo, hi] } = defs.insp.routines.lookUp;

@@ -1,0 +1,136 @@
+{
+  "start": 8,
+  "duration": 30,
+  "beats": [
+    {
+      "id": "incident",
+      "dur": 3,
+      "source": "E21.symptom",
+      "sr": "送料變慢，速度表降到約四百，一樓紅燈亮起。"
+    },
+    {
+      "id": "suspect",
+      "dur": 3,
+      "source": "E21.suspected:none",
+      "sr": "送料稀疏，轉盤上的零件之間有空位。"
+    },
+    {
+      "id": "look",
+      "dur": 3,
+      "source": "E21.rootCause",
+      "sr": "日誌記下直振與震動盤送料太慢。"
+    },
+    {
+      "id": "fix1",
+      "dur": 2.5,
+      "source": "E21.fix:jig",
+      "sr": "日誌記下調整直振治具。"
+    },
+    {
+      "id": "fix2",
+      "dur": 2.5,
+      "source": "E21.fix:valve",
+      "sr": "日誌記下調整氣閥。"
+    },
+    {
+      "id": "fix3",
+      "dur": 2.5,
+      "source": "E21.fix:selfmade-jig",
+      "sr": "日誌記下使用簡易自製治具。"
+    },
+    {
+      "id": "fix4",
+      "dur": 2.5,
+      "source": "E21.fix:frequency",
+      "sr": "斜槽出口多了一塊小治具。日誌也記下調整頻率。"
+    },
+    {
+      "id": "discover",
+      "dur": 1,
+      "source": "E21.rootCause",
+      "sr": "問題出在送料機構。"
+    },
+    {
+      "id": "recover1",
+      "dur": 1,
+      "source": "E21.fix:frequency",
+      "sr": "速度回到正常範圍，一樓紅燈熄滅。"
+    },
+    {
+      "id": "recover2",
+      "dur": 4,
+      "source": "E21.fix:frequency",
+      "sr": "轉盤上的零件逐漸變密。"
+    },
+    {
+      "id": "verdict",
+      "dur": 2,
+      "source": "E21.rootCause",
+      "sr": "這次速度下滑的原因是送料太慢。"
+    },
+    {
+      "id": "return",
+      "dur": 3,
+      "source": "E21.fix",
+      "sr": "事件即將結束，工程師接著繼續巡視。"
+    }
+  ],
+  "jig": {
+    "x": 322,
+    "y": 199,
+    "resetDelay": 60
+  },
+  "imagePath": [
+    [
+      724,
+      279
+    ],
+    [
+      739,
+      279
+    ],
+    [
+      742,
+      281
+    ],
+    [
+      742,
+      308
+    ],
+    [
+      747,
+      312
+    ],
+    [
+      900,
+      312
+    ],
+    [
+      906,
+      314
+    ],
+    [
+      914,
+      320
+    ],
+    [
+      916,
+      326
+    ],
+    [
+      916,
+      465
+    ],
+    [
+      912,
+      472
+    ],
+    [
+      903,
+      472
+    ]
+  ],
+  "processing": {
+    "duration": 0.6
+  }
+}

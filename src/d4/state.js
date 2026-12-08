@@ -1,3 +1,4 @@
+import { e21At, patrolClock } from './e21.js';
 import { validateEffects } from './effects.js';
 import { validatePatrolDwell } from './patrol.js';
 // D4 狀態系統：示範時間軸（run／slow／stop）→ 各層狀態。純函式，沒有 DOM，沒有執行期亂數（亂數一律種子化）。
@@ -24,6 +25,7 @@ export function createTimeline(doc) {
   }
   if (expect !== C) throw new Error('示範時間軸必須剛好涵蓋一個循環');
   const Mc = acc;
+  const stops = segs.filter(({ state }) => state === 'stop');
   const wrap = (t, P) => { const k = Math.floor(t / P); return [k, t - k * P]; };
 
   function segAt(t) {
@@ -33,6 +35,7 @@ export function createTimeline(doc) {
   }
   /** 動作時鐘：停機凍結。 */
   function motion(t) {
+    if (Mc === C) return t;
     const { seg, k, tl } = segAt(t);
     return k * Mc + seg.mFrom + (seg.state === 'stop' ? 0 : tl - seg.from);
   }
@@ -44,6 +47,7 @@ export function createTimeline(doc) {
   }
   /** 動作時鐘 m 對應的牆上時間。 */
   function tOfM(m) {
+    if (Mc === C) return m;
     const [k, ml] = wrap(m, Mc);
     for (const s of segs) if (s.state !== 'stop' && ml >= s.mFrom && ml < s.mFrom + (s.to - s.from)) return k * C + s.from + (ml - s.mFrom);
     return k * C;
@@ -51,8 +55,9 @@ export function createTimeline(doc) {
   /** t 之前（含）最近一次停機結束的牆上時間。 */
   function lastStopEnd(t) {
     let best = -Infinity;
+    if (!stops.length) return best;
     const [k0] = wrap(t, C);
-    for (let k = k0; k >= k0 - 1; k -= 1) for (const s of segs) if (s.state === 'stop') { const e = k * C + s.to; if (e <= t && e > best) best = e; }
+    for (let k = k0; k >= k0 - 1; k -= 1) for (const s of stops) { const e = k * C + s.to; if (e <= t && e > best) best = e; }
     return best;
   }
   /** t 是否正好在停機段內。 */
@@ -81,6 +86,7 @@ export function createD4World({ doc, numbers }) {
     else if (seg.state === 'slow') speed = walkSlow(t);
     return {
       t,
+      ...(doc.e21 && { e21: e21At(t, doc.e21), patrolTime: patrolClock(t, doc.e21) }),
       segId: seg.id,
       state: seg.state,
       demo: seg.demo === true,

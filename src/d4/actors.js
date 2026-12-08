@@ -1,4 +1,5 @@
 import { activeRoutine, isOptional, routineEvents } from './routines.js';
+import { e21At } from './e21.js';
 import { patrolAt, patrolPlan } from './patrol.js';
 import { actorFrames } from './actor-sprites.js';
 
@@ -39,6 +40,9 @@ function makeTrack(defaults, { id, t, world, definition, t0 }) {
   const patrol = id === 'eng' && world.actors.patrol;
   const walkEdges = patrol ? patrolPlan(world).flatMap(({ walkStart, arrive, leave, back }) =>
     [[walkStart, -1], [arrive, 1], [leave, -1], [back, 1]]) : [];
+  const patrolPeriod = world.e21 ? world.cycle : patrol?.period;
+  const robotFeed = id === 'robot' && world.e21;
+  const minimumGap = robotFeed ? 0.15 : Math.ceil(0.125 * 60) / 60;
   const idleSamples = new Map();
   const step = defaults.period / 2;
   const phase = defaults.phase * defaults.period;
@@ -46,19 +50,20 @@ function makeTrack(defaults, { id, t, world, definition, t0 }) {
     const time = t0 + n * step - phase;
     let adjusted = time;
     // 待機換格在步行首尾的靜止側保留四分之一秒間隔。
-    for (const [boundary, side] of walkEdges) {
-      const nearest = boundary + Math.round((time - boundary) / patrol.period) * patrol.period;
+    for (const [edgeTime, side] of walkEdges) {
+      const boundary = world.e21 && edgeTime > world.e21.start ? edgeTime + world.e21.end - world.e21.start : edgeTime;
+      const nearest = boundary + Math.round((time - boundary) / patrolPeriod) * patrolPeriod;
       const distance = (time - nearest) * side;
       if (distance >= 0 && distance < 0.25) adjusted = nearest + side * 0.25;
     }
     idleSamples.set(adjusted, time);
     edge(adjusted, 1);
   }
-  for (const { action, start, end } of events) {
-    const priority = 3;
-    edge(start, priority);
+  for (const { action, frame, start, end } of events) {
+    const priority = frame === undefined ? 3 : 2;
+    edge(start, frame === undefined ? priority : 2.5);
     edge(end, priority);
-    const { hold } = definition.routines[action];
+    const hold = frame === undefined ? definition.routines[action].hold : 0;
     for (let i = 1; hold && start + i * hold < end - 1e-8; i++) {
       const time = start + i * hold;
       if (action === 'type' && events.some((event) =>
@@ -72,14 +77,13 @@ function makeTrack(defaults, { id, t, world, definition, t0 }) {
     const active = activeRoutine(events, id, time);
     if (priority === 1 && active) continue;
     const frame = active
-      ? routines.get(active.action)(definition.routines[active.action], time - active.start + 1e-8)
+      ? active.frame ?? routines.get(active.action)(definition.routines[active.action], time - active.start + 1e-8)
       : idle(defaults, (idleSamples.get(time) ?? time) - t0 + 1e-8).frame;
     if (frame !== previous) changes.push({ time, priority, frame });
     previous = frame;
   }
   // 由短暫動作、可選動作到待機依序保留換格。短暫動作的首尾照原時刻顯示。
   const better = (a, b) => a.priority > b.priority || (a.priority === b.priority && a.time < b.time);
-  const minimumGap = Math.ceil(0.125 * 60) / 60;
   const spaced = changes.filter((change, i) => {
     if (change.priority === 3) return true;
     for (let j = i - 1; j >= 0 && change.time - changes[j].time < minimumGap - 1e-8; j--) {

@@ -75,12 +75,29 @@ const ringHighlights = new Map([
 export function createCompositor({ doc, world }) {
   const seed = doc.seed;
   const M = doc.machine; const TL = world.timeline;
-  const { exists, arrivals, LEN_A, LEN_B, T_DATA, T_ANNOTATE_DATA } = createDeliveryTiming(doc, TL);
+  const { exists, arrivals, LEN_A, LEN_B, T_DATA, T_ANNOTATE_DATA, imageTravel, imageArrivals, photoIndex } = createDeliveryTiming(doc, TL);
   const FLK = doc.flicker;
   const base = getIndices();
   const mask = getMask();
   const zoneId = Object.fromEntries(ZONES.map((z) => [z.key, z.id]));
   const litCache = new Map();
+  const photos = new Map();
+  const photo = (buf, box, kind, jx, jy) => {
+    const w = box.x1 - box.x0;
+    const h = box.y1 - box.y0;
+    let cached = photos.get(box);
+    if (!cached) {
+      const indices = new Uint8Array(w * h);
+      const rows = Array.from({ length: h }, (_, y) => indices.subarray(y * w, (y + 1) * w));
+      cached = { indices, rows };
+      photos.set(box, cached);
+    }
+    if (cached.kind !== kind || cached.jx !== jx || cached.jy !== jy) {
+      drawPhoto(cached.indices, w, { x: 0, y: 0, w, h }, kind, jx, jy);
+      Object.assign(cached, { kind, jx, jy });
+    }
+    for (let y = 0; y < h; y++) buf.set(cached.rows[y], (box.y0 + y) * W + box.x0);
+  };
   const lit = (state) => {
     let a = litCache.get(state);
     if (!a) {
@@ -103,8 +120,9 @@ export function createCompositor({ doc, world }) {
     }
     return out;
   };
+  const pathLengths = new Map([CHUTE, PATH_A, PATH_B, doc.e21?.imagePath].filter(Boolean).map((path) => [path, pathLen(path)]));
   const polyAt = (P, u) => {
-    const total = pathLen(P); let d = Math.max(0, Math.min(1, u)) * total;
+    let d = Math.max(0, Math.min(1, u)) * pathLengths.get(P);
     for (let i = 1; i < P.length; i += 1) { const sl = Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); if (d <= sl || i === P.length - 1) { const k = sl ? Math.min(1, d / sl) : 0; return [lerp(P[i - 1][0], P[i][0], k), lerp(P[i - 1][1], P[i][1], k)]; } d -= sl; }
     return P[P.length - 1];
   };
@@ -138,7 +156,7 @@ export function createCompositor({ doc, world }) {
     const buf = lit(st).slice();
     const set = (x, y, c) => { if (x >= 0 && x < W && y >= 0 && y < H) buf[y * W + x] = c; };
     const fill = (x, y, w, h, c) => { for (let j = y; j < y + h; j += 1) for (let i = x; i < x + w; i += 1) set(i, j, c); };
-    const info = { t, state: st, segId: S.segId, speedText: S.speedText, cells: new Array(B1_CELLS.length).fill(null), dots: 0, tableParts: 0 };
+    const info = { t, state: st, segId: S.segId, speedText: S.speedText, cells: new Array(B1_CELLS.length).fill(null), dots: 0, tableParts: 0, beat: S.e21?.beat };
 
     // 3a 窗燈：一次一格，分兩階慢慢亮或滅
     {
@@ -251,14 +269,24 @@ export function createCompositor({ doc, world }) {
       for (let i = 0; i < 5; i += 1) { set(847 + i, 214 + i, ROLE.ngDark); set(851 - i, 214 + i, ROLE.ngDark); }
     }
 
+    if (S.e21?.jig) {
+      const { x, y } = doc.e21.jig;
+      fill(x, y, 6, 2, steelStart + 4);
+      fill(x + 1, y - 1, 4, 1, steelStart + 7);
+    }
+
     // 5a B1 螢幕牆：每拍一張，最舊的一格換新圖；停機時整面不顯示（保持 OFF 的背景）
-    const tE = TL.lastStopEnd(t); const mE = TL.motion(tE);
+    const tE = doc.e21 ? 0 : TL.lastStopEnd(t); const mE = TL.motion(tE);
     if (st !== 'stop') {
-      const done = arrivals(mE, m).filter((a) => a.tA <= t && a.tA >= tE);
-      done.forEach((a, s) => { info.cells[s % B1_CELLS.length] = a.j; });
+      const earliest = doc.e21 ? Math.max(mE, m - M.spawnEvery * B1_CELLS.length * 6) : mE;
+      const done = arrivals(earliest, m).filter((a) => a.tA <= t && a.tA >= tE);
+      done.forEach((a, s) => {
+        const slot = doc.e21 ? photoIndex(a.j) : s;
+        info.cells[((slot % B1_CELLS.length) + B1_CELLS.length) % B1_CELLS.length] = a.j;
+      });
       info.cells.forEach((j, c) => {
         if (j === null) return; const g = B1_CELLS[c];
-        drawPhoto(buf, W, { x: g.x0, y: g.y0, w: g.x1 - g.x0, h: g.y1 - g.y0 }, Math.floor(rnd(seed, j, 3) * PHOTO_KINDS), Math.floor(rnd(seed, j, 4) * 7) - 3, Math.floor(rnd(seed, j, 5) * 5) - 2);
+        photo(buf, g, Math.floor(rnd(seed, j, 3) * PHOTO_KINDS), Math.floor(rnd(seed, j, 4) * 7) - 3, Math.floor(rnd(seed, j, 5) * 5) - 2);
       });
     }
     // 5b 資料光點（1F → B1）：每拍一個，沿管線下行
@@ -269,6 +297,12 @@ export function createCompositor({ doc, world }) {
         const [x, y] = polyAt(PATH_A, (m - a.mL) / T_DATA); dot(Math.round(x), Math.round(y)); info.dots += 1;
       }
     }
+    if (doc.e21) for (const { from, to } of imageArrivals(t, t)) {
+      if (from < 0 || t >= to) continue;
+      const [x, y] = polyAt(doc.e21.imagePath, (t - from) / imageTravel);
+      dot(Math.round(x), Math.round(y));
+      info.dots += 1;
+    }
     // 5c B2 標注螢幕：照片 → 黃色標注框 → 換下一張
     {
       const A = doc.annotate; const c = Math.floor(t / A.period); const local = t - c * A.period; const g = B2_GLASS;
@@ -276,7 +310,7 @@ export function createCompositor({ doc, world }) {
       // 交替使用奇偶偏移，讓相鄰兩張照片即使抽到相同種別也會換圖。
       const jx = (rawX & 1) === (c & 1) ? rawX : rawX + (rawX === 4 ? -1 : 1);
       const jy = Math.floor(rnd(seed, c, 7) * 3) - 1;
-      drawPhoto(buf, W, rect, Math.floor(rnd(seed, c, 8) * PHOTO_KINDS), jx, jy);
+      photo(buf, g, Math.floor(rnd(seed, c, 8) * PHOTO_KINDS), jx, jy);
       info.b2 = { c, box: local >= A.boxAt };
       if (local >= A.boxAt) {
         const b = boxOf(rect, jx, jy);

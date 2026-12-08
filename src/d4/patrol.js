@@ -1,3 +1,4 @@
+import { patrolClock } from './e21.js';
 import { routineSample } from './routines.js';
 
 const plans = new WeakMap();
@@ -49,7 +50,8 @@ export function patrolPlan(doc) {
 export function patrolAt(t, doc, interrupt) {
   if (!doc.actors.patrol) return null;
   const { period, shaftX, fps, frames } = doc.actors.patrol;
-  const phase = ((t % period) + period) % period;
+  const clock = patrolClock(t, doc.e21);
+  const phase = ((clock % period) + period) % period;
   const visits = patrolPlan(doc);
   const visit = visits.find(({ end }) => phase < end);
   const { floor, x, y, next, walkStart, arrive, leave, back, walk, rideStart } = visit;

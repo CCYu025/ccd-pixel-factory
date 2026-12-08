@@ -5,6 +5,7 @@ import { createEngine, parseMode } from '../engine.js';
 import { RGB } from '../palette-d4.js';
 import { W, H } from '../art/bg-plate.js';
 import { createD4World } from './state.js';
+import { eventDoc } from './e21.js';
 import { createCompositor } from './compose.js';
 
 async function loadJson(url) {
@@ -27,9 +28,12 @@ export function fitPlan(availW, availH) {
 export async function bootD4() {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const mode = parseMode(location.search, reduced);
-  const [numbers, doc] = await Promise.all([loadJson('data/numbers.json'), loadJson('data/d4-world.json')]);
-  const demo = new URLSearchParams(location.search).get('fx') === 'demo';
-  if (demo) doc.effects = await loadJson('data/d4-fx-demo.json');
+  const [numbers, base] = await Promise.all([loadJson('data/numbers.json'), loadJson('data/d4-world.json')]);
+  const params = new URLSearchParams(location.search);
+  const statesDemo = params.get('states') === 'demo';
+  const fxDemo = !statesDemo && params.get('fx') === 'demo';
+  const doc = statesDemo || fxDemo ? base : eventDoc(base, await loadJson('data/d4-e21.json'));
+  if (fxDemo) doc.effects = await loadJson('data/d4-fx-demo.json');
   const world = createD4World({ doc, numbers });
   const comp = createCompositor({ doc, world });
 
@@ -53,12 +57,18 @@ export async function bootD4() {
   RGB.forEach((c, i) => { lut[i] = (255 << 24) | (c[2] << 16) | (c[1] << 8) | c[0]; });
   const img = ctx.createImageData(W, H);
   const img32 = new Uint32Array(img.data.buffer);
+  const live = document.getElementById('live');
+  let lastBeat;
   let last = null;
   let plan = { k: 1, integer: true, dw: W, dh: H };
 
   const draw = (t, withView, layers) => {
     const f = comp.render(t, layers);
     last = f;
+    if (withView && f.info.beat !== lastBeat) {
+      lastBeat = f.info.beat;
+      live.textContent = lastBeat?.sr ?? '';
+    }
     const idx = f.indices;
     for (let p = 0; p < idx.length; p += 1) img32[p] = lut[idx[p]];
     ctx.putImageData(img, 0, 0);
