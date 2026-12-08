@@ -260,8 +260,35 @@ export async function checkE21({ guard, add, json, numbers, withPage, SEG_INV })
   });
 
   await guard('D4-e21-canvas-timing', async () => {
-    const { doc, event } = setup();
+    const { doc, world, event } = setup();
     const beat = (id) => event.phases.find((phase) => phase.id === id);
+    const timing = createDeliveryTiming(doc, world.timeline);
+    const verdictBeat = beat('verdict');
+    const arrivals = timing.imageArrivals(0, verdictBeat.to).filter(({ photo }) => photo >= event.recover);
+    assert.ok(arrivals[0]?.to <= verdictBeat.from, '判決拍在回升後的影像抵達 B3 前開始');
+    const scans = routineEvents(doc, verdictBeat.to).filter(({ action }) => action === 'scan');
+    const windows = [beat('suspect'), verdictBeat];
+    const predicted = windows.map(({ from, to }) => {
+      const active = scans.filter((scan) => scan.start < to && scan.end > from);
+      const busy = active.reduce((sum, scan) => sum + Math.min(to, scan.end) - Math.max(from, scan.start), 0);
+      return { count: active.length, ratio: busy / (to - from) };
+    });
+
+    const { from, to } = arrivals[0];
+    const path = event.imagePath;
+    const lengths = path.slice(1).map(([x, y], i) => Math.hypot(x - path[i][0], y - path[i][1]));
+    const middleFrame = Math.round((from + timing.imageTravel / 2) * 60);
+    let distance = (middleFrame / 60 - from) * event.imageTravelSpeed;
+    const segment = lengths.findIndex((length) => {
+      if (distance <= length) return true;
+      distance -= length;
+      return false;
+    });
+    const midpoint = path[segment].map((value, axis) =>
+      value + (path[segment + 1][axis] - value) * distance / lengths[segment]);
+    // 前一格最多差一格的位移，另留整數像素取整的距離。
+    const endpointTolerance = event.imageTravelSpeed / 60 + Math.SQRT1_2;
+    const arrivalFrame = Math.ceil(to * 60);
     const robot = doc.actors.definitions.robot;
     const templates = (frames) => frames.map((index) => {
       const sprite = actorFrames.robot.B3[index];
@@ -282,36 +309,85 @@ export async function checkE21({ guard, add, json, numbers, withPage, SEG_INV })
           const i = ((Math.floor(p / 960) - y) * width + (p % 960) - x) * 4;
           return rgba[i] === r && rgba[i + 1] === g && rgba[i + 2] === b;
         }));
-        const sample = ({ from, to }, templates, countEdges) => {
-          let current = 0, longest = 0, edges = 0;
+        const sample = ({ from, to }) => {
+          let current = 0, longest = 0, edges = 0, busy = 0, frames = 0, idleFrames = 0;
           for (let i = Math.ceil(from * 60); i < to * 60; i++) {
             __pf.renderAt(i / 60);
-            const active = matches(templates, g.getImageData(x, y, width, 52).data);
+            const rgba = g.getImageData(x, y, width, 52).data;
+            const active = matches(scan, rgba);
             if (active && !current) edges++;
             current = active ? current + 1 : 0;
-            longest = Math.max(longest, current);
+            busy += Number(active);
+            frames++;
+            idleFrames = matches(idle, rgba) ? idleFrames + 1 : 0;
+            longest = Math.max(longest, idleFrames);
           }
-          return countEdges ? edges : longest / 60;
+          return { count: edges, ratio: busy / frames, frames, idle: longest / 60 };
         };
-        const inspect = sample(${JSON.stringify(beat('suspect'))}, idle, false);
-        const verdict = sample(${JSON.stringify(beat('verdict'))}, scan, true);
+        const [inspect, verdict] = ${JSON.stringify(windows)}.map(sample);
         const [lo, hi] = ${JSON.stringify(runBand)};
+        const inRun = ({ s, bad }) => !bad && s.length === 3 && Number(s) >= lo && Number(s) <= hi;
+        const nextIncident = ${event.cycle + event.start} * 60;
+        let runSamples = 0, runMin = Infinity, runMax = -Infinity;
+        for (let i = 0; i < nextIncident; i++) {
+          if (i >= ${event.start} * 60 && i < ${event.recover} * 60) continue;
+          if (i >= (${event.recover} + 1) * 60 && i < nextIncident - 60 && i % 60 !== 0) continue;
+          __pf.renderAt(i / 60);
+          const reading = __dv.decode();
+          if (!inRun(reading)) throw new Error('運轉段速度表越界，t=' + i / 60 + '，讀值 ' + reading.s);
+          runSamples++;
+          runMin = Math.min(runMin, Number(reading.s));
+          runMax = Math.max(runMax, Number(reading.s));
+        }
+        const dotDistance = (frame, [x, y], radius) => {
+          __pf.renderAt(frame / 60);
+          const left = Math.floor(x) - radius - 1, top = Math.floor(y) - radius - 1;
+          const size = radius * 2 + 3;
+          const pixels = g.getImageData(left, top, size, size).data;
+          let best = null;
+          for (let dy = 1; dy < size - 1; dy++) for (let dx = 1; dx < size - 1; dx++) {
+            const p = dy * size + dx;
+            if (__dv.col(pixels, p * 4) !== __dv.PAL[55] ||
+                ![-1, 1, -size, size].every((offset) => __dv.col(pixels, (p + offset) * 4) === __dv.PAL[53])) continue;
+            const distance = Math.hypot(left + dx - x, top + dy - y);
+            if (distance <= radius && (best === null || distance < best)) best = distance;
+          }
+          return best;
+        };
+        const endpoint = ${JSON.stringify(path.at(-1))};
+        const nearEnd = dotDistance(${arrivalFrame - 1}, endpoint, ${Math.ceil(endpointTolerance)});
+        const afterArrival = dotDistance(${arrivalFrame}, endpoint, ${Math.ceil(endpointTolerance)});
+        const middle = dotDistance(${middleFrame}, ${JSON.stringify(midpoint)}, 2);
         let recover;
         for (let i = ${Math.ceil(event.start * 60)}; i <= ${Math.ceil(event.end * 60)}; i++) {
           __pf.renderAt(i / 60);
-          const { s, bad } = __dv.decode();
-          if (!bad && Number(s) >= lo && Number(s) <= hi) { recover = i / 60; break; }
+          if (inRun(__dv.decode())) { recover = i / 60; break; }
         }
-        return { inspect, verdict, recover };
+        return { inspect, verdict, recover, runSamples, runMin, runMax, nearEnd, afterArrival, middle };
       })()`);
     });
-    assert.ok(result.inspect >= 1.5, '雙層鏡最長閒置 ' + result.inspect + ' 秒');
-    assert.ok(result.verdict >= 1, '判決鏡未見處理姿勢');
+    assert.ok(result.inspect.idle >= 1.5, '雙層鏡最長閒置 ' + result.inspect.idle + ' 秒');
+    assert.ok(result.verdict.count >= 2 && result.verdict.ratio >= 0.35,
+      '判決鏡畫布處理 ' + result.verdict.count + ' 次，忙碌比例 ' + result.verdict.ratio.toFixed(3));
+    for (const [i, measured] of [result.inspect, result.verdict].entries()) {
+      const expected = predicted[i];
+      assert.equal(measured.count, expected.count, windows[i].id + ' 處理次數與時序不符');
+      assert.ok(Math.abs(measured.ratio - expected.ratio) <= 2 * expected.count / measured.frames,
+        windows[i].id + ' 忙碌比例與時序不符');
+    }
+    assert.ok(result.nearEnd !== null && result.nearEnd <= endpointTolerance && result.afterArrival === null,
+      'B3 到達前後光點位置不符（前一格距離 ' + result.nearEnd + '，到達格距離 ' + result.afterArrival + '）');
+    assert.ok(result.middle !== null && result.middle <= 2, '路徑中段光點與預期位置相差超過 2 px');
     assert.equal(result.recover, Math.ceil(event.recover * 60) / 60, '速度表回升時間與拍照不符');
     const lead = result.recover - beat('discover').from;
     assert.ok(lead >= 0.5, '發現拍早於速度回升 ' + lead + ' 秒');
-    add('D4-e21-canvas-timing', true, '雙層鏡連續閒置 ' + result.inspect.toFixed(3) +
-      ' 秒，判決鏡處理 ' + result.verdict + ' 次，發現拍比速度表回升早 ' + lead + ' 秒');
+    const describe = ({ count, ratio }) => count + ' 次，忙碌比例 ' + ratio.toFixed(3);
+    add('D4-e21-canvas-timing', true, '雙層鏡處理 ' + describe(result.inspect) +
+      '、連續閒置 ' + result.inspect.idle.toFixed(3) + ' 秒；判決鏡處理 ' + describe(result.verdict) +
+      '；時序預期 ' + predicted.map(describe).join('／') +
+      '；發現拍比速度表回升早 ' + lead + ' 秒；運轉段速度表 ' + result.runSamples + ' 格、' +
+      result.runMin + '–' + result.runMax + '；光點中段誤差 ' + result.middle.toFixed(2) +
+      ' px、抵達前一格距 B3 ' + result.nearEnd.toFixed(2) + ' px、抵達格消失');
   });
 
   await guard('D4-e21-op-yield', () => {

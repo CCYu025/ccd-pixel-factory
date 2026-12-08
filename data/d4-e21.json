@@ -58,7 +58,7 @@
     },
     {
       "id": "recover2",
-      "dur": 2.5,
+      "dur": 2.7,
       "source": "E21.fix:frequency",
       "sr": "轉盤上的零件逐漸變密。"
     },
@@ -70,7 +70,7 @@
     },
     {
       "id": "return",
-      "dur": 1,
+      "dur": 0.8,
       "source": "E21.fix",
       "sr": "事件即將結束，工程師接著繼續巡視。"
     }
