@@ -11,6 +11,7 @@ import { createCheckRunner, readJson, validate } from './lib/validate.mjs';
 import { entriesFromTerms, parseHashFile, scanRepo, scanText } from './lib/scan.mjs';
 import { previewCheck, runStatic } from './lib/a3-art.mjs';
 import { checkSprites } from './lib/d4-sprite-checks.mjs';
+import { eventDoc } from '../src/d4/e21.js';
 import { runD4, startD4Ambient } from './lib/d4-checks.mjs';
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -803,7 +804,7 @@ const actorChecks = timed('人物檢查執行緒', () => new Promise((resolve) =
 // 瀏覽器相關
 // ============================================================
 const d4Doc = json('data/d4-world.json');
-const ambient = selected('D4-ambient') ? timed('D4 環境量測', () => startD4Ambient(d4Doc, numbers)) : null;
+const ambient = selected('D4-ambient') ? timed('D4 環境量測', () => startD4Ambient(d4Doc, numbers, eventDoc(d4Doc, json('data/d4-e21.json')))) : null;
 const fxIds = ['symbols', 'script', 'default', 'bubble', 'beacon', 'flicker'].map((id) => 'D4-fx-' + id);
 const fxChecks = fxIds.some(selected) ? timed('特效檢查執行緒', () => new Promise((resolve) => {
   const worker = new Worker(new URL('./lib/d4-fx-checks.mjs', import.meta.url), {
@@ -1903,6 +1904,11 @@ await guard('A3-readme-disclosure', () => {
 });
 
 const EXPECTED_CHECK_IDS = [
+  'D4-e21-timeline',
+  'D4-e21-beacon',
+  'D4-e21-robot-feed',
+  'D4-e21-op-yield',
+  'D4-e21-jig',
   'A3-1 bg-plate',
   'A3-10 codec-errors',
   'A3-11 layout-bounds',

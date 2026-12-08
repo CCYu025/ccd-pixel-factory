@@ -409,7 +409,7 @@ export function patrolFlicker(doc, render) {
     (table[k] - table[k - 10] - table[k - 10 * stride] + table[k - 10 * stride - 10]) / 100;
   let previousActor = engineer(doc, 0);
   let previousFrame = render(0).indices;
-  for (let i = 1; i <= (period + 1) * hz; i++) {
+  for (let i = 1; i <= ((doc.e21?.cycle ?? period) + 1) * hz; i++) {
     const t = i / hz;
     const actor = engineer(doc, t);
     const mode = actor.riding || previousActor.riding ? 'elevator' :

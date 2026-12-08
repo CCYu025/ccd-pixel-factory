@@ -5,9 +5,10 @@ import { join } from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
 import { createCheckRunner, readJson } from './validate.mjs';
 import { actorFrames, drawActor, opaqueActorPixels } from '../../src/d4/actor-sprites.js';
+import { eventDoc } from '../../src/d4/e21.js';
 import { actorsAt } from '../../src/d4/actors.js';
 import { createCompositor } from '../../src/d4/compose.js';
-import { checkRoutineSchedule, crossCheckRoutineEvents, checkRoutinePurity, checkRoutineFrequency, routineSync, sampledCycles } from './d4-routine-checks.mjs';
+import { checkRoutineSchedule, crossCheckRoutineEvents, checkRoutinePurity, checkRoutineFrequency, routineSync, sampledCycles, scanRoutines } from './d4-routine-checks.mjs';
 import { createD4World } from '../../src/d4/state.js';
 import { ACTOR_COLORS, PALETTE, RESERVED, RGB } from '../../src/palette-d4.js';
 import { antennaRows, buildActors } from '../../tools/art/build-actors.mjs';
@@ -475,7 +476,9 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
   });
   await guard('D4-routine-frequency', () => {
     const summary = checkRoutineFrequency(doc);
-    add('D4-routine-frequency', true, summary);
+    const formal = eventDoc(doc, json('data/d4-e21.json'));
+    const formalSummary = scanRoutines(formal).frequency();
+    add('D4-routine-frequency', true, summary + '；正式 210 秒：' + formalSummary);
   });
   await guard('D4-routine-sync', () => {
     add('D4-routine-sync', true, routineSync(doc, compose));

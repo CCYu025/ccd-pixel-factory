@@ -284,7 +284,7 @@ function lightMeter(bounds, block) {
   };
 }
 
-export function checkAmbient(doc, numbers, render) {
+export function checkAmbient(doc, numbers, render, formal) {
   const dry = { ...doc, ambient: { ...doc.ambient, rainStreaks: 0 } };
   const dryWorld = createD4World({ doc: dry, numbers });
   const dryComp = createCompositor({ doc: dry, world: dryWorld });
@@ -410,7 +410,7 @@ export function checkAmbient(doc, numbers, render) {
   const advanceLimit = Math.ceil(speedLimit / fps);
   const invalid = [...colors].filter((color) => !allowed.has(color));
   return {
-    patrolFlicker: patrolFlicker(doc, render),
+    patrolFlicker: formal ? patrolFlicker(formal, motionRenderer(formal, numbers)) : patrolFlicker(doc, render),
     flash: { pass: sky.delta < 0.1 && parts.delta < 0.1 && actors < 0.1 && actors < idleBudget, detail: `60fps、縮半後 5×5 區塊最大亮度差：雨絲 ${peakText(sky)}、零件 ${peakText(parts)}、人物 ${actors.toFixed(5)}，須小於 0.1。待機預算 < ${idleBudget}：${idleDetail}` },
     windows: { pass: windows.length > 0 && changingWindows.size === windows.length && mostWindows <= 1 && !missingDim &&
       windowStates.every(({ transitions }) => transitions >= 2), detail: `連續 ${Math.max(windowFrames, weatherFrames) + 1} 格，${changed} 次變化（${changingWindows.size}/${windows.length} 個窗戶），最多同時 ${mostWindows} 格${firstWindow === undefined ? '' : `，首例 t=${firstWindow}`}；${missingDim ? `窗 ${missingDim.id} 於 t=${missingDim.t} 未依序經過 DIM` : '每次亮滅均經過 DIM'}` },
@@ -422,6 +422,6 @@ export function checkAmbient(doc, numbers, render) {
 }
 
 if (workerData?.d4Ambient) {
-  const { doc, numbers } = workerData.d4Ambient;
-  parentPort.postMessage(checkAmbient(doc, numbers, motionRenderer(doc, numbers)));
+  const { doc, numbers, formal } = workerData.d4Ambient;
+  parentPort.postMessage(checkAmbient(doc, numbers, motionRenderer(doc, numbers), formal));
 }
