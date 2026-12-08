@@ -4,19 +4,19 @@
   "beats": [
     {
       "id": "incident",
-      "dur": 3,
+      "dur": 2.5,
       "source": "E21.symptom",
       "sr": "送料變慢，速度表降到約四百，一樓紅燈亮起。"
     },
     {
       "id": "suspect",
-      "dur": 3,
+      "dur": 4,
       "source": "E21.suspected:none",
       "sr": "送料稀疏，轉盤上的零件之間有空位。"
     },
     {
       "id": "look",
-      "dur": 3,
+      "dur": 2.5,
       "source": "E21.rootCause",
       "sr": "日誌記下直振與震動盤送料太慢。"
     },
@@ -58,7 +58,7 @@
     },
     {
       "id": "recover2",
-      "dur": 0.5,
+      "dur": 1,
       "source": "E21.fix:frequency",
       "sr": "轉盤上的零件逐漸變密。"
     },
@@ -70,7 +70,7 @@
     },
     {
       "id": "return",
-      "dur": 3,
+      "dur": 2.5,
       "source": "E21.fix",
       "sr": "事件即將結束，工程師接著繼續巡視。"
     }
@@ -80,7 +80,7 @@
     "y": 199,
     "resetDelay": 60
   },
-  "imageTravelSpeed": 440,
+  "imageTravelSpeed": 420,
   "imagePath": [
     [
       724,
