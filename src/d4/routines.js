@@ -85,19 +85,51 @@ function tabletWindows(doc, full) {
   tablets.set(doc, Array.from({ length: rounds }, (_, round) => windowsForRound(round)));
 }
 
+function formalLookUps(doc, timing) {
+  const cycle = doc.cycle;
+  const spec = doc.actors.definitions.insp.routines.lookUp;
+  const [lo, hi] = spec.interval;
+  const arrivals = timing.arrivals(0, cycle).filter(({ tA }) => tA >= 0 && tA < cycle);
+  const rounds = [];
+  const seen = new Map();
+  let ready = 0;
+  while (!seen.has(ready)) {
+    seen.set(ready, rounds.length);
+    const entries = [];
+    for (const { j, tA } of arrivals) {
+      if (tA < ready) continue;
+      entries.push(tA);
+      ready = tA + lo + (hi - lo) * routineSample('insp/lookUp', j);
+    }
+    rounds.push(entries);
+    ready = Math.max(0, ready - cycle);
+  }
+  const repeatsFrom = seen.get(ready);
+  const period = rounds.length - repeatsFrom;
+  return (round) => {
+    if (round < 0) return [];
+    const index = round < rounds.length ? round : repeatsFrom + (round - repeatsFrom) % period;
+    return rounds[index].map((start) => ({
+      id: 'insp', action: 'lookUp', start: start + round * cycle, end: start + round * cycle + spec.duration,
+    }));
+  };
+}
+
 function scheduleFor(doc) {
   let schedule = schedules.get(doc);
   if (!schedule) {
     const timeline = createTimeline(doc);
     validateRoutineSchedule(doc, timeline);
-    schedule = { timeline, timing: createDeliveryTiming(doc, timeline), rounds: new Map() };
+    const timing = createDeliveryTiming(doc, timeline);
+    const lookUps = doc.e21 ? formalLookUps(doc, timing) : null;
+    schedule = { timeline, timing, lookUps, rounds: new Map() };
     schedules.set(doc, schedule);
   }
   return schedule;
 }
 
 function eventsInRound(doc, round) {
-  const { timeline, timing, rounds } = scheduleFor(doc);
+  const { timeline, timing, lookUps, rounds } = scheduleFor(doc);
   if (rounds.has(round)) return rounds.get(round);
   const defs = doc.actors.definitions;
   const from = round * doc.cycle;
@@ -155,24 +187,27 @@ function eventsInRound(doc, round) {
       add('robot', 'scan', start, doc.e21.processing.duration, frames[Math.abs(j) % frames.length]);
     }
   }
-  // 冷卻從復機開始重算，正式模式每圈獨立計算。
-  const restart = Math.max(doc.e21 ? from : 0, timeline.lastStopEnd(from));
-  let cooldown = restart;
-  let seen = restart;
-  const { duration, interval: [lo, hi] } = defs.insp.routines.lookUp;
-  for (const { j, tA } of timing.arrivals(timeline.motion(restart), timeline.motion(to))) {
-    if (tA < restart || tA >= to || timeline.isStop(tA)) continue;
-    const resumed = Math.max(0, timeline.lastStopEnd(tA));
-    if (resumed > seen) {
-      seen = resumed;
-      cooldown = resumed;
+  if (lookUps) items.push(...lookUps(round));
+  else {
+    // 示範模式的冷卻從復機開始重算。
+    const restart = Math.max(0, timeline.lastStopEnd(from));
+    let cooldown = restart;
+    let seen = restart;
+    const { duration, interval: [lo, hi] } = defs.insp.routines.lookUp;
+    for (const { j, tA } of timing.arrivals(timeline.motion(restart), timeline.motion(to))) {
+      if (tA < restart || tA >= to || timeline.isStop(tA)) continue;
+      const resumed = Math.max(0, timeline.lastStopEnd(tA));
+      if (resumed > seen) {
+        seen = resumed;
+        cooldown = resumed;
+      }
+      if (tA < cooldown) continue;
+      const { tl, k } = timeline.segAt(tA);
+      const nextStop = timeline.segs.find((s) => s.state === 'stop' && s.from > tl);
+      if (nextStop && tA + duration > k * doc.cycle + nextStop.from) continue;
+      add('insp', 'lookUp', tA);
+      cooldown = tA + lo + (hi - lo) * routineSample('insp/lookUp', j);
     }
-    if (tA < cooldown) continue;
-    const { tl, k } = timeline.segAt(tA);
-    const nextStop = timeline.segs.find((s) => s.state === 'stop' && s.from > tl);
-    if (nextStop && tA + duration > k * doc.cycle + nextStop.from) continue;
-    add('insp', 'lookUp', tA);
-    cooldown = tA + lo + (hi - lo) * routineSample('insp/lookUp', j);
   }
   for (const span of timeline.segs.filter(({ state }) => state === 'stop')) {
     const step = 7.5;
@@ -183,7 +218,8 @@ function eventsInRound(doc, round) {
     for (let i = 0; i < count; i++) add('insp', 'turn', from + span.from + offset + i * step);
   }
   // 打字與覆蓋的可見邊界太接近時，讓排程共用該邊界，避免短暫閃入打字或待機格。
-  const overrides = items.filter(({ id, action }) => id === "insp" && action !== "type");
+  const overrides = items.filter(({ id, action }) => id === 'insp' && action !== 'type');
+  if (lookUps) overrides.push(...lookUps(round - 1), ...lookUps(round + 1));
   const minimumGap = 8 / 60;
   for (const event of items.filter(({ action }) => action === "type")) {
     const [min, max] = defs.insp.routines.type.duration;

@@ -477,8 +477,9 @@ export async function runActorChecks({ ROOT, add, guard, json }) {
   await guard('D4-routine-frequency', () => {
     const summary = checkRoutineFrequency(doc);
     const formal = eventDoc(doc, json('data/d4-e21.json'));
-    const formalSummary = scanRoutines(formal).frequency();
-    add('D4-routine-frequency', true, summary + '；正式 210 秒：' + formalSummary);
+    const formalRounds = [0, 1, 2, 3, 49, 2142, Math.floor(1e7 / formal.cycle) - 1];
+    const formalSummary = formalRounds.map((round) => scanRoutines(formal, round).frequency());
+    add('D4-routine-frequency', true, summary + '；正式 210 秒含跨圈，抽樣 ' + formalSummary.length + ' 圈');
   });
   await guard('D4-routine-sync', () => {
     add('D4-routine-sync', true, routineSync(doc, compose));
