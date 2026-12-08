@@ -1,8 +1,31 @@
 import { patrolAt, patrolPlan } from './patrol.js';
+import { photoAge } from './delivery.js';
+
+function eventPhases({ start, beats }) {
+  let cursor = start;
+  return beats.map((beat) => {
+    const phase = { ...beat, from: cursor, to: cursor + beat.dur };
+    cursor = phase.to;
+    return phase;
+  });
+}
+
+export function eventSegments(doc, script, phases = eventPhases(script)) {
+  const recover = phases.find(({ id }) => id === 'recover1').from;
+  return [
+    { id: 'routine-start', state: 'run', from: 0, to: script.start, source: 'routine' },
+    ...phases.map(({ id, from, to, source }) => ({
+      id, from, to, source, state: from < recover ? 'slow' : 'run',
+    })),
+    { id: 'routine-end', state: 'run', from: phases.at(-1).to,
+      to: doc.actors.patrol.period + script.duration, source: 'routine' },
+  ];
+}
 
 export function createE21(doc, script) {
-  const { start, duration, jig, beats, imagePath, processing } = script;
+  const { start, duration, jig, imagePath, imageTravelSpeed, processing } = script;
   if (!Number.isFinite(start) || !Number.isFinite(duration) || !Number.isFinite(jig.resetDelay) || jig.resetDelay < 60 ||
+      !Number.isFinite(imageTravelSpeed) || imageTravelSpeed <= 0 ||
       !Array.isArray(imagePath) || imagePath.length < 2 || imagePath.some((point) =>
         !Array.isArray(point) || point.length !== 2 || !point.every(Number.isFinite)) ||
       !Number.isFinite(processing.duration) || processing.duration < 0.15) {
@@ -10,15 +33,10 @@ export function createE21(doc, script) {
   }
   const patrolPeriod = doc.actors.patrol.period;
   const cycle = patrolPeriod + duration;
-  let cursor = start;
-  const phases = beats.map((beat) => {
-    if (!(beat.dur > 0) || !Number.isFinite(beat.dur) || !beat.source || !beat.sr) {
-      throw new Error('E21 拍的時間、出處或描述無效');
-    }
-    const phase = { ...beat, from: cursor, to: cursor + beat.dur };
-    cursor = phase.to;
-    return phase;
-  });
+  const phases = eventPhases(script);
+  if (phases.some(({ dur, source, sr }) => !(dur > 0) || !Number.isFinite(dur) || !source || !sr)) {
+    throw new Error('E21 拍的時間、出處或描述無效');
+  }
   const phase = (id) => {
     const beat = phases.find((item) => item.id === id);
     if (!beat) throw new Error('E21 缺少拍 ' + id);
@@ -27,7 +45,11 @@ export function createE21(doc, script) {
   const end = start + duration;
   const recover = phase('recover1').from;
   const jigFrom = phase('fix3').to;
-  if (cycle !== 210 || start < 0 || end > cycle || cursor !== end ||
+  const lead = photoAge(doc.machine);
+  const spawnSlow = start - lead;
+  const spawnRun = recover - lead;
+  if (spawnSlow < 0 || end >= cycle || Math.abs(phases.at(-1).to - end) > 1e-9 ||
+      Math.abs(spawnRun - phase('fix4').from) > 1e-9 || phase('discover').from < spawnRun ||
       recover - phase('discover').from < 0.5 || phase('incident').from !== start) {
     throw new Error('E21 週期、拍長或回升時刻無效');
   }
@@ -43,8 +65,8 @@ export function createE21(doc, script) {
   if (!reset || !Number.isInteger(jig.x) || !Number.isInteger(jig.y)) {
     throw new Error('E21 治具位置或重置時段無效');
   }
-  return { cycle, start, end, recover, phases, jigFrom, jigReset: reset.from, jig,
-    imagePath, processing };
+  return { cycle, start, end, recover, spawnSlow, spawnRun, phases, jigFrom, jigReset: reset.from, jig,
+    imagePath, imageTravelSpeed, processing };
 }
 
 export function e21At(t, event) {
@@ -66,13 +88,10 @@ export function patrolClock(t, event) {
 
 export function eventDoc(doc, script) {
   const e21 = createE21(doc, script);
-  const segments = [
-    { id: 'routine-start', state: 'run', from: 0, to: e21.start, source: 'routine' },
-    ...e21.phases.map(({ id, from, to, source }) => ({
-      id, from, to, source, state: from < e21.recover ? 'slow' : 'run',
-    })),
-    { id: 'routine-end', state: 'run', from: e21.end, to: e21.cycle, source: 'routine' },
-  ];
+  const segments = eventSegments(doc, script, e21.phases);
+  if (segments.some(({ state }) => state !== 'run' && state !== 'slow')) {
+    throw new Error('E21 正式時間軸僅允許 run 與 slow');
+  }
   return {
     ...doc, e21, cycle: e21.cycle, routineCycle: doc.cycle, segments,
     effects: { period: e21.cycle, script: [{ kind: 'beacon', floor: '1F', t0: e21.start, t1: e21.recover }] },

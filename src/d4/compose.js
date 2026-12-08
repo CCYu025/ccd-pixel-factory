@@ -84,7 +84,7 @@ export function createCompositor({ doc, world }) {
     }));
   });
   const M = doc.machine; const TL = world.timeline;
-  const { exists, arrivals, LEN_A, LEN_B, T_DATA, T_ANNOTATE_DATA, imageTravel, imageArrivals, photoIndex } = createDeliveryTiming(doc, TL);
+  const { exists, arrivals, spawnEvery, LEN_A, LEN_B, T_DATA, T_ANNOTATE_DATA, imageTravel, imageArrivals, photoIndex } = createDeliveryTiming(doc, TL);
   const FLK = doc.flicker;
   const base = getIndices();
   const mask = getMask();
@@ -123,8 +123,8 @@ export function createCompositor({ doc, world }) {
   const isNg = (j) => rnd(seed, j, 2) < M.defectRate;
   const partsAt = (m, from, to) => { // 年齡落在 [from, to) 的存在零件
     const out = [];
-    for (let j = Math.ceil((m - to) / M.spawnEvery); j <= Math.floor((m - from) / M.spawnEvery); j += 1) {
-      const age = m - j * M.spawnEvery;
+    for (let j = Math.ceil((m - to) / spawnEvery); j <= Math.floor((m - from) / spawnEvery); j += 1) {
+      const age = m - j * spawnEvery;
       if (age >= from && age < to && exists(j)) out.push({ j, age });
     }
     return out;
@@ -262,8 +262,8 @@ export function createCompositor({ doc, world }) {
     // 料箱：逐漸堆高（循環開始歸零）
     {
       const [k] = [Math.floor(t / TL.C)]; const mStart = k * TL.Mc; const cnt = { ok: 0, ng: 0 };
-      for (let j = Math.ceil((mStart - D5 - DROP) / M.spawnEvery); j <= Math.floor((m - D5 - DROP) / M.spawnEvery); j += 1) {
-        if (j * M.spawnEvery + D5 + DROP < mStart || !exists(j)) continue;
+      for (let j = Math.ceil((mStart - D5 - DROP) / spawnEvery); j <= Math.floor((m - D5 - DROP) / spawnEvery); j += 1) {
+        if (j * spawnEvery + D5 + DROP < mStart || !exists(j)) continue;
         cnt[isNg(j) ? 'ng' : 'ok'] += 1;
       }
       info.bins = cnt;
@@ -287,7 +287,7 @@ export function createCompositor({ doc, world }) {
     // 5a B1 螢幕牆：每拍一張，最舊的一格換新圖；停機時整面不顯示（保持 OFF 的背景）
     const tE = doc.e21 ? 0 : TL.lastStopEnd(t); const mE = TL.motion(tE);
     if (st !== 'stop') {
-      const earliest = doc.e21 ? Math.max(mE, m - M.spawnEvery * B1_CELLS.length * 6) : mE;
+      const earliest = doc.e21 ? Math.max(mE, m - spawnEvery * B1_CELLS.length * 6) : mE;
       const done = arrivals(earliest, m).filter((a) => a.tA <= t && a.tA >= tE);
       done.forEach((a, s) => {
         const slot = doc.e21 ? photoIndex(a.j) : s;

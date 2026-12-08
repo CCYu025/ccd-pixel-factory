@@ -40,13 +40,13 @@
     },
     {
       "id": "fix4",
-      "dur": 2.5,
+      "dur": 5,
       "source": "E21.fix:frequency",
       "sr": "斜槽出口多了一塊小治具。日誌也記下調整頻率。"
     },
     {
       "id": "discover",
-      "dur": 1,
+      "dur": 2,
       "source": "E21.rootCause",
       "sr": "問題出在送料機構。"
     },
@@ -58,7 +58,7 @@
     },
     {
       "id": "recover2",
-      "dur": 4,
+      "dur": 0.5,
       "source": "E21.fix:frequency",
       "sr": "轉盤上的零件逐漸變密。"
     },
@@ -80,6 +80,7 @@
     "y": 199,
     "resetDelay": 60
   },
+  "imageTravelSpeed": 440,
   "imagePath": [
     [
       724,
