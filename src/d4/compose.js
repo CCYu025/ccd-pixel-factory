@@ -10,7 +10,7 @@ import { createDeliveryTiming, pathLen } from './delivery.js';
 import { patrolAt } from './patrol.js';
 import { actorsAt } from './actors.js';
 import { drawBubble, drawLamp, effectsAt, lamps, sweepPixels } from './effects.js';
-import { actorFrames, drawActor } from './actor-sprites.js';
+import { actorFrames, drawActor, drawRobotAntenna } from './actor-sprites.js';
 import { SEG } from '../pixel.js';
 import { rnd } from './state.js';
 import { drawPhoto, boxOf, PHOTO_KINDS } from './photos.js';
@@ -372,6 +372,7 @@ export function createCompositor({ doc, world }) {
     if (!omitActors) for (const actor of actorsAt(t, doc).sort((a, b) => Number(a.id === 'eng') - Number(b.id === 'eng'))) {
       const frame = actorFrames[doc.actors.definitions[actor.id].atlas][actor.floor][actor.frame];
       drawActor(set, actor, frame);
+      if (actor.antenna) drawRobotAntenna(set, actor, doc.e21.processing.antenna);
     }
 
 

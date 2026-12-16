@@ -20,3 +20,14 @@ export function drawActor(set, actor, frame) {
     if (color !== 255) set(actor.x + x, actor.y - h + y, color);
   }
 }
+
+export function drawRobotAntenna(set, actor, spec) {
+  const { x, y, w, h } = spec.source;
+  const sprite = actorFrames.robot.B3[spec.frame];
+  const [ax, ay] = spec.anchors[actor.pose] ?? spec.anchors[actor.frame];
+  const top = actor.y - actorFrames.robot.B3[actor.frame].h;
+  for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) {
+    const color = sprite.indices[(y + dy) * sprite.w + x + dx];
+    if (color !== 255) set(actor.x + ax + dx, top + ay + dy, color);
+  }
+}

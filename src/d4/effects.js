@@ -6,6 +6,8 @@ import { racks } from '../art/sprites.js';
 import { SYMBOLS } from '../art/symbols.js';
 import { unpackBytes } from '../art/codec.js';
 import { LAYOUT } from '../art/bg-layout.js';
+import { cameraAt } from './camera.js';
+import { e21At } from './e21.js';
 
 export const lamps = Object.fromEntries([106, 252, 357, 438].map((y, i) =>
   [['1F', 'B1', 'B2', 'B3'][i], { x: 886, y, w: 9, h: 7 }]));
@@ -55,8 +57,11 @@ const choices = [];
 const sideOffsets = [0, 1, -1, 2, -2, 3, -3];
 const sideGaps = [5, 6];
 
-function bubbleCandidates(doc, entry, cast) {
-  const eng = cast.find(({ id }) => id === 'eng');
+function bubbleCandidates(doc, entry, cast, t) {
+  const eng = cast.find(({ id }) => id === (entry.actor ?? 'eng'));
+  const bystander = entry.actor === 'robot';
+  const { beat } = e21At(t, doc.e21) ?? {};
+  if (bystander && (beat?.id !== 'suspect' || beat.camera !== 'stack')) return [];
   actorPixels.length = 0;
   choices.length = 0;
   face.clear();
@@ -85,19 +90,30 @@ function bubbleCandidates(doc, entry, cast) {
   }
   const w = widthOf(entry.symbols);
   const shaft = inShaft(eng);
-  for (const actor of cast) if (!shaft && actor.id !== 'eng') {
+  for (const actor of cast) if (!shaft && actor !== eng) {
     drawActor((x, y) => other.add(y * L.w + x), actor, frameFor(doc, actor));
   }
   const bounds = shaft ? LAYOUT.shaft : { ...L.interior, ...L.floors[eng.floor] };
-  const safe = (x, y) => inside(x, y, bounds) && !face.has(y * L.w + x) && (shaft ||
+  const camera = cameraAt(doc.e21, beat);
+  const view = camera?.views[bystander ? 1 : 0];
+  const inView = (x, y) => !view || (x >= view.x && x < view.x + view.w &&
+    y >= view.y + Number(bystander && view.top > 0) && y < view.y + view.h);
+  const safe = (x, y) => inside(x, y, bounds) && inView(x, y) && !face.has(y * L.w + x) && (shaft ||
     (!inside(x, y, L.neon[eng.floor]) && !obstacles.some((box) => inside(x, y, box)) &&
       !leds.has(y * L.w + x) && !other.has(y * L.w + x)));
   const candidate = (x, y, tail, placement) => {
-    const bubble = { symbols: entry.symbols, basis: entry.basis, x, y, tail, placement };
+    const bubble = { symbols: entry.symbols, basis: entry.basis, actor: eng.id, x, y, tail, placement };
     let fits = true;
     drawBubble((px, py) => { if (!safe(px, py)) fits = false; }, bubble);
     return fits ? bubble : null;
   };
+  if (bystander) {
+    const offset = 5;
+    const y = top - 19;
+    const first = candidate(right + offset, y, null, 'right');
+    const second = candidate(left - w - offset + 1, y, null, 'left');
+    return [first, second].filter(Boolean);
+  }
   const preferred = eng.mode === 'walk' && eng.facing === 'left' ? 1 : -1;
   for (let i = 0; i < 2; i++) {
     const side = i === 0 ? preferred : -preferred;
@@ -134,12 +150,28 @@ function bubbleCandidates(doc, entry, cast) {
   return choices;
 }
 
+function cachedCandidates(cache, doc, entry, cast, time, record = false) {
+  const beat = e21At(time, doc.e21)?.beat;
+  const key = [beat?.id, beat?.camera, entry.i, entry.actor, entry.basis, entry.symbols.join(','),
+    ...cast.map(({ floor, frame, x, y, facing, mode, position }) =>
+      [floor, frame, x, y, facing, mode, Math.round(position ?? 0)].join(','))].join('/');
+  const known = cache?.get(key);
+  if (known) return known;
+  const candidates = bubbleCandidates(doc, entry, cast, time);
+  if (record) {
+    const copy = [...candidates];
+    cache.set(key, copy);
+    return copy;
+  }
+  return candidates;
+}
+
 export function validateEffects(doc) {
   const effects = doc.effects;
   if (!effects) return;
   const { period, script } = effects;
   if (!Number.isFinite(period) || period <= 0 || !Array.isArray(script)) throw new Error('效果劇本週期或清單無效');
-  const tracks = { bubble: [], beacon: [], roof: [] };
+  const tracks = { bubble: [], robotBubble: [], beacon: [], roof: [] };
   const fail = (i, message) => { throw new Error('效果劇本第 ' + (i + 1) + ' 筆 ' + message); };
   for (const [i, e] of script.entries()) {
     if (!e || !Object.hasOwn(tracks, e.kind)) fail(i, '種類無效');
@@ -150,12 +182,18 @@ export function validateEffects(doc) {
       if (Object.keys(e).some((key) => !allowed.includes(key))) fail(i, '燈光欄位無效');
     }
     if (e.kind === 'bubble') {
-      if (Object.keys(e).some((key) => !['kind', 't0', 't1', 'symbols', 'basis'].includes(key))) fail(i, '泡泡欄位無效，泡泡只接受工程師');
+      const allowed = ['kind', 't0', 't1', 'symbols', 'basis'];
+      if (doc.e21) allowed.push('actor', 'purpose');
+      if (Object.keys(e).some((key) => !allowed.includes(key))) {
+        fail(i, doc.e21 ? '泡泡欄位無效' : '泡泡欄位無效，泡泡只接受工程師');
+      }
+      if (doc.e21 && !(e.actor === 'eng' && e.basis !== 'bystander') &&
+          !(e.actor === 'robot' && e.basis === 'bystander' && e.purpose === 'suspect')) fail(i, '泡泡角色無效');
       if (!['logged', 'routine', 'bystander'].includes(e.basis)) fail(i, '泡泡依據無效');
       if (!Array.isArray(e.symbols) || e.symbols.length < 1 || e.symbols.length > 3 ||
         e.symbols.some((name) => !Object.hasOwn(SYMBOLS, name))) fail(i, '泡泡符號無效');
     }
-    tracks[e.kind].push({ ...e, i });
+    tracks[e.actor === 'robot' ? 'robotBubble' : e.kind].push({ ...e, i });
   }
   for (const [kind, entries] of Object.entries(tracks)) {
     entries.sort((a, b) => a.t0 - b.t0);
@@ -165,7 +203,7 @@ export function validateEffects(doc) {
       if (gap < -1e-8) fail(next.i, '時段重疊');
       return gap;
     });
-    if (kind !== 'bubble' || !entries.length) continue;
+    if (!kind.toLowerCase().endsWith('bubble') || !entries.length) continue;
     const breakAfter = gaps.findIndex((gap) => gap > 1e-8);
     const begin = (breakAfter + 1) % entries.length;
     let visible = 0;
@@ -189,12 +227,13 @@ export function validateEffects(doc) {
     }
     if (breakAfter < 0 && period < 1) fail(entries[0].i, '泡泡顯示過短');
   }
-  const bubbles = tracks.bubble;
+  const bubbles = [...tracks.bubble, ...tracks.robotBubble].sort((a, b) => a.t0 - b.t0);
   if (!bubbles.length) return;
-  const patrolPeriod = doc.actors.patrol?.period ?? period;
+  const patrolPeriod = doc.e21?.cycle ?? doc.actors.patrol?.period ?? period;
   if (patrolPeriod % period && period % patrolPeriod) throw new Error('效果與巡視週期未對齊');
   const cycle = placementCycle(doc, period);
   const transitions = [];
+  const candidates = new Map();
   let previous, lastChange = -Infinity;
   for (let offset = 0; offset < cycle * 2; offset += period) for (const entry of bubbles) {
     const a = offset + entry.t0, b = offset + entry.t1;
@@ -203,7 +242,9 @@ export function validateEffects(doc) {
     times.push(b - Math.min(1e-7, (b - a) / 2));
     if (previous?.end !== a) { previous = undefined; lastChange = -Infinity; }
     for (const t of times) {
-      const choices = bubbleCandidates(doc, entry, actorsAt(phaseAt(t, cycle), doc));
+      const local = phaseAt(t, cycle);
+      // 每格仍驗證時間與遲滯。角色和取景完全相同時重用逐像素擺法。
+      const choices = cachedCandidates(candidates, doc, entry, actorsAt(local, doc), local, true);
       if (!choices.length) fail(entry.i, t.toFixed(3) + ' 秒無泡泡位置');
       const current = choices.find((choice) => choice.placement === previous?.placement);
       const elapsed = t - lastChange;
@@ -218,7 +259,7 @@ export function validateEffects(doc) {
       previous = { placement, end: b };
     }
   }
-  placementPlans.set(doc, transitions);
+  placementPlans.set(doc, { transitions, candidates });
 }
 
 export function effectsAt(t, world) {
@@ -226,13 +267,13 @@ export function effectsAt(t, world) {
   const { period, script } = doc.effects ?? { period: 90, script: [] };
   const phase = phaseAt(t, period);
   const state = { bubble: null, beacon: null, roof: false, dimFloors: [] };
-  for (const e of script) {
+  for (const [i, e] of script.entries()) {
     if (phase < e.t0 || phase >= e.t1) continue;
     if (e.kind === 'bubble') {
       const cycleTime = phaseAt(t, placementCycle(doc, period));
       const plan = placementPlans.get(doc);
-      const placement = plan?.findLast(({ time }) => time <= cycleTime + 2e-9)?.placement;
-      const choices = bubbleCandidates(doc, e, actorsAt(cycleTime, doc));
+      const placement = plan?.transitions.findLast(({ time }) => time <= cycleTime + 2e-9)?.placement;
+      const choices = cachedCandidates(plan?.candidates, doc, { ...e, i }, actorsAt(cycleTime, doc), cycleTime);
       state.bubble = choices.find((choice) => choice.placement === placement) ?? choices[0] ?? null;
     }
     if (e.kind === 'beacon') {
@@ -254,7 +295,7 @@ export function drawBubble(set, { symbols, x, y, tail, basis, placement }) {
     const solid = basis !== 'bystander' || (horizontal === 0 ? dx : dy) % 4 < 2;
     set(x + dx, y + dy, edge && solid ? ROLE.ink : ROLE.bubble);
   }
-  for (let depth = 0; depth < 4; depth++) for (let span = 0; span < 4 - depth; span++) {
+  for (let depth = 0; tail && depth < 4; depth++) for (let span = 0; span < 4 - depth; span++) {
     const color = span === 0 || span === 3 - depth ? ROLE.ink : ROLE.bubble;
     if (placement === 'left' || placement === 'right') {
       const sign = placement === 'left' ? 1 : -1;

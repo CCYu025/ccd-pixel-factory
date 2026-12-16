@@ -7,6 +7,7 @@ import { W, H } from '../art/bg-plate.js';
 import { createD4World } from './state.js';
 import { eventDoc } from './e21.js';
 import { createCompositor } from './compose.js';
+import { cameraAt, cameraFrame } from './camera.js';
 
 async function loadJson(url) {
   const res = await fetch(url);
@@ -57,19 +58,19 @@ export async function bootD4() {
   RGB.forEach((c, i) => { lut[i] = (255 << 24) | (c[2] << 16) | (c[1] << 8) | c[0]; });
   const img = ctx.createImageData(W, H);
   const img32 = new Uint32Array(img.data.buffer);
+  const output = new Uint8Array(W * H);
   const live = document.getElementById('live');
-  let lastBeat;
   let last = null;
   let plan = { k: 1, integer: true, dw: W, dh: H };
 
-  const draw = (t, withView, layers) => {
+  const draw = (t, withView, layers, worldView = false) => {
     const f = comp.render(t, layers);
-    last = f;
-    if (withView && f.info.beat !== lastBeat) {
-      lastBeat = f.info.beat;
-      live.textContent = lastBeat?.sr ?? '';
+    if (withView) {
+      const sentence = f.info.beat?.sr ?? '';
+      if (live.textContent !== sentence) live.textContent = sentence;
     }
-    const idx = f.indices;
+    const idx = worldView ? f.indices : cameraFrame(f.indices, cameraAt(doc.e21, f.info.beat), output);
+    last = { indices: idx, worldIndices: f.indices, info: f.info };
     // 畫布每列寬度可被 4 整除，依四個像素一組轉換索引。
     for (let p = 0; p < idx.length; p += 4) {
       img32[p] = lut[idx[p]];
@@ -108,6 +109,7 @@ export async function bootD4() {
     doc,
     comp,
     renderAt: (t, layers) => draw(t, false, layers), // 測試用：不量化到 12fps 步長，只畫 960×540 主畫布
+    renderWorldAt: (t) => draw(t, false, undefined, true),
     frame: () => last,
     seek: (t) => engine.seek(t),
     plan: () => ({ ...plan }),

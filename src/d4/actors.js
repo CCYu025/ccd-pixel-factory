@@ -1,5 +1,5 @@
 import { activeRoutine, isOptional, routineEvents } from './routines.js';
-import { e21At } from './e21.js';
+import { e21At, e21EngineerAt } from './e21.js';
 import { patrolAt, patrolPlan } from './patrol.js';
 import { actorFrames } from './actor-sprites.js';
 
@@ -27,6 +27,32 @@ const expectedRoutines = {
 };
 
 const frameTracks = new WeakMap();
+const processingTracks = new WeakMap();
+
+function robotAt(t, event, doc, definition) {
+  let rounds = processingTracks.get(doc);
+  if (!rounds) {
+    rounds = new Map();
+    processingTracks.set(doc, rounds);
+  }
+  const { round, local, beat } = event;
+  if (!rounds.has(round)) {
+    const start = round * doc.cycle;
+    const spans = [];
+    for (const { start: from, end: to } of routineEvents(doc, start + doc.cycle, start)
+      .filter(({ action }) => action === 'processing')) {
+      if (spans.length && from <= spans.at(-1).to) spans.at(-1).to = Math.max(to, spans.at(-1).to);
+      else spans.push({ from, to });
+    }
+    if (rounds.size === 4) rounds.delete(rounds.keys().next().value);
+    rounds.set(round, spans);
+  }
+  const span = rounds.get(round).findLast(({ from }) => from <= t);
+  const head = beat?.id === 'verdict' ? doc.e21.processing.head
+    .findLast(({ at }) => beat.from + at <= local)?.pose : null;
+  const frame = head ? doc.e21.processing.robotPoses[head] : definition.idle.frames[0];
+  return { frame, pose: head ?? definition.idle.pose, antenna: !!span && t < span.to };
+}
 
 function makeTrack(defaults, { id, t, world, definition, t0 }) {
   const from = Math.floor(t / world.cycle) * world.cycle;
@@ -41,8 +67,7 @@ function makeTrack(defaults, { id, t, world, definition, t0 }) {
   const walkEdges = patrol ? patrolPlan(world).flatMap(({ walkStart, arrive, leave, back }) =>
     [[walkStart, -1], [arrive, 1], [leave, -1], [back, 1]]) : [];
   const patrolPeriod = world.e21 ? world.cycle : patrol?.period;
-  const robotFeed = id === 'robot' && world.e21;
-  const minimumGap = robotFeed ? 0.15 : Math.ceil(0.125 * 60) / 60;
+  const minimumGap = Math.ceil(0.125 * 60) / 60;
   const idleSamples = new Map();
   const step = defaults.period / 2;
   const phase = defaults.phase * defaults.period;
@@ -190,25 +215,29 @@ export function actorsAt(t, world) {
   if (!Number.isFinite(t)) throw new Error('Invalid actor time');
   const { definitions, script } = world.actors;
   const active = new Map();
+  const event = e21At(t, world.e21);
   for (const entry of script) {
     if (entry.t0 <= t && (!active.has(entry.actor) || entry.t0 >= active.get(entry.actor).t0)) active.set(entry.actor, entry);
   }
   return Object.entries(definitions).map(([id, definition]) => {
     const { floor, x, y, facing, idle: defaults } = definition;
     const entry = active.get(id) ?? { action: 'idle', t0: 0, params: {} };
-    if (id === 'eng' && entry.action === 'routine' && world.actors.patrol) {
-      const patrol = patrolAt(t, world);
-      const { mode, riding, floor, facing } = patrol;
-      const position = Math.round(patrol.x);
-      const frame = mode === 'walk' ? patrol.walkFrame
-        : actions.get('routine')({ ...defaults, ...entry.params, phase: phaseOf(id) },
-          Math.max(0, t - entry.t0), { id, t, t0: entry.t0, world, definition, entry }).frame;
-      const width = actorFrames[definition.atlas][floor][frame].w;
-      return { id, floor, facing, frame, mode, riding, position: patrol.x, pose: defaults.pose,
-        x: position - Math.floor(width / 2), y: Math.round(patrol.y) };
+    const defaultPose = (time = t) => actions.get(entry.action)(
+      { ...defaults, ...entry.params, phase: phaseOf(id) }, Math.max(0, time - entry.t0),
+      { id, t: time, t0: entry.t0, world, definition, entry });
+    if (id === 'robot' && event && entry.action === 'routine') {
+      return { id, floor, x, y, facing, ...robotAt(t, event, world, definition) };
     }
-    return { id, floor, x, y, facing, ...actions.get(entry.action)(
-      { ...defaults, ...entry.params, phase: phaseOf(id) }, Math.max(0, t - entry.t0),
-      { id, t, t0: entry.t0, world, definition, entry }) };
+    if (id === 'eng' && entry.action === 'routine' && world.actors.patrol) {
+      const { beat, local, round } = event ?? {};
+      const movement = beat ? e21EngineerAt(local, beat, beat.resumeFacing ?
+        defaultPose(round * world.cycle + world.e21.end).frame : undefined) : patrolAt(t, world);
+      const { mode, riding, floor, facing } = movement;
+      const frame = movement.frame ?? (mode === 'walk' ? movement.walkFrame : defaultPose().frame);
+      const width = actorFrames[definition.atlas][floor][frame].w;
+      return { id, floor, facing, frame, mode, riding, position: movement.x, pose: beat?.pose ?? defaults.pose,
+        x: Math.round(movement.x) - Math.floor(width / 2), y: Math.round(movement.y) };
+    }
+    return { id, floor, x, y, facing, ...defaultPose() };
   });
 }

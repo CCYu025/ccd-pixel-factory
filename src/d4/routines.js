@@ -69,7 +69,7 @@ function tabletWindows(doc, full) {
       const offset = (Math.floor(from / cadence) + index) * cadence - from;
       return full.map(([start, end]) => [start + offset, end + offset]);
     }).flat();
-    if (doc.e21) blocked.push([doc.e21.start, doc.e21.end]);
+    if (doc.e21) blocked.push([doc.e21.start, doc.e21.end + 1 / doc.actors.patrol.fps]);
     blocked.sort(([a], [b]) => a - b);
     return patrolPlan(doc).map(({ floor, arrive, leave }) => {
       const duration = min + (max - min) * routineSample('tablet/' + floor, 0);
@@ -168,23 +168,19 @@ function eventsInRound(doc, round) {
     add('lab', 'click', box(n));
   }
   const antennaFirst = dotOffset + timing.T_ANNOTATE_DATA;
-  for (let n = Math.max(0, Math.floor((from - antennaFirst) / dotEvery)); antennaFirst + n * dotEvery < to; n++) {
-    add('robot', 'antenna', Math.ceil((antennaFirst + n * dotEvery) * 300) / 300);
-  }
   const blinkStep = dotEvery / 2;
   const blinkFirst = (antennaFirst + blinkStep / 2) % blinkStep;
-  for (let n = Math.ceil((from - blinkFirst) / blinkStep); blinkFirst + n * blinkStep < to; n++) {
-    add('robot', 'blink', blinkFirst + n * blinkStep);
-  }
   if (doc.e21) {
-    // 保留天線與眨眼的起訖，避免影像處理換出不足 0.15 秒的姿勢。
-    const overrides = items.filter(({ id }) => id === 'robot');
-    for (const { j, from: sent, to: arrival } of timing.imageArrivals(from, to)) {
+    for (const { from: sent, to: arrival } of timing.imageArrivals(from, to)) {
       if (sent < 0 || arrival < from || arrival >= to) continue;
-      const previous = overrides.findLast(({ end }) => end <= arrival && arrival - end < 0.15);
-      const start = previous ? Math.max(arrival, previous.end + 0.15) : arrival;
-      const frames = defs.robot.routines.scan.frames;
-      add('robot', 'scan', start, doc.e21.processing.duration, frames[Math.abs(j) % frames.length]);
+      add('robot', 'processing', arrival, doc.e21.processing.duration);
+    }
+  } else {
+    for (let n = Math.max(0, Math.floor((from - antennaFirst) / dotEvery)); antennaFirst + n * dotEvery < to; n++) {
+      add('robot', 'antenna', Math.ceil((antennaFirst + n * dotEvery) * 300) / 300);
+    }
+    for (let n = Math.ceil((from - blinkFirst) / blinkStep); blinkFirst + n * blinkStep < to; n++) {
+      add('robot', 'blink', blinkFirst + n * blinkStep);
     }
   }
   if (lookUps) items.push(...lookUps(round));

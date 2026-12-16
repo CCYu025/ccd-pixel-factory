@@ -6,73 +6,161 @@
       "id": "incident",
       "dur": 2.5,
       "source": "E21.symptom",
-      "sr": "送料變慢，速度表降到約四百，一樓紅燈亮起。"
+      "sr": "工廠全景。一樓速度表降到約四百，紅燈亮起，工程師停下腳步。",
+      "camera": "full",
+      "station": "patrol",
+      "pose": "surprised"
     },
     {
       "id": "suspect",
       "dur": 4,
       "source": "E21.suspected:none",
-      "sr": "送料稀疏，轉盤上的零件之間有空位。"
+      "sr": "上半畫面的工程師走向送料盤，下半的機器人等候影像。虛線泡泡提出旁觀者的疑問。",
+      "camera": "stack",
+      "station": "feeder",
+      "bubble": {
+        "kind": "suspect",
+        "basis": "bystander",
+        "actor": "robot",
+        "symbols": [
+          "ai",
+          "q"
+        ],
+        "from": 0,
+        "to": 4
+      }
     },
     {
       "id": "look",
       "dur": 2.5,
       "source": "E21.rootCause",
-      "sr": "日誌記下直振與震動盤送料太慢。"
+      "sr": "一樓近景，工程師在送料盤旁查看稀疏的零件。",
+      "camera": "floor",
+      "station": "feeder",
+      "bubble": {
+        "kind": "action",
+        "basis": "routine",
+        "actor": "eng",
+        "symbols": [
+          "look",
+          "gear"
+        ],
+        "from": 0,
+        "to": 2
+      }
     },
     {
       "id": "fix1",
       "dur": 2.5,
       "source": "E21.fix:jig",
-      "sr": "日誌記下調整直振治具。"
+      "sr": "工程師走到斜槽旁，扳手泡泡表示調整直振治具。",
+      "camera": "floor",
+      "station": "chute",
+      "pose": "crouch",
+      "bubble": {
+        "kind": "action",
+        "basis": "logged",
+        "actor": "eng",
+        "symbols": [
+          "fix"
+        ],
+        "from": 0.75,
+        "to": 2.25
+      }
     },
     {
       "id": "fix2",
       "dur": 2.5,
       "source": "E21.fix:valve",
-      "sr": "日誌記下調整氣閥。"
+      "sr": "工程師沿著斜槽走到氣閥旁。",
+      "camera": "floor",
+      "station": "valve",
+      "pose": "operate"
     },
     {
       "id": "fix3",
       "dur": 2.5,
       "source": "E21.fix:selfmade-jig",
-      "sr": "日誌記下使用簡易自製治具。"
+      "sr": "工程師走到斜槽出口旁，準備放上自製治具。",
+      "camera": "floor",
+      "station": "outlet",
+      "pose": "operate"
     },
     {
       "id": "fix4",
       "dur": 5,
       "source": "E21.fix:frequency",
-      "sr": "斜槽出口多了一塊小治具。日誌也記下調整頻率。"
+      "sr": "斜槽出口多了一塊治具，工程師回到送料盤旁調整頻率。",
+      "camera": "floor",
+      "station": "frequency",
+      "pose": "operate",
+      "bubble": {
+        "kind": "action",
+        "basis": "logged",
+        "actor": "eng",
+        "symbols": [
+          "fix",
+          "gear"
+        ],
+        "from": 1,
+        "to": 4.5
+      }
     },
     {
       "id": "discover",
       "dur": 2,
       "source": "E21.rootCause",
-      "sr": "問題出在送料機構。"
+      "sr": "送料開始變密，工程師冒出驚嘆號、齒輪和勾號泡泡。",
+      "camera": "floor",
+      "station": "discover",
+      "pose": "discover",
+      "bubble": {
+        "kind": "discover",
+        "basis": "logged",
+        "actor": "eng",
+        "symbols": [
+          "ex",
+          "gear",
+          "ok"
+        ],
+        "from": 0,
+        "until": "verdict"
+      }
     },
     {
       "id": "recover1",
       "dur": 1,
       "source": "E21.fix:frequency",
-      "sr": "速度回到正常範圍，一樓紅燈熄滅。"
+      "sr": "一樓速度表回升，紅燈熄滅，工程師的發現泡泡仍在。",
+      "camera": "floor",
+      "station": "discover",
+      "pose": "discover"
     },
     {
       "id": "recover2",
-      "dur": 2.7,
+      "dur": 2.8,
       "source": "E21.fix:frequency",
-      "sr": "轉盤上的零件逐漸變密。"
+      "sr": "一樓轉盤上的零件逐漸變密，工程師仍在送料盤旁。",
+      "camera": "floor",
+      "station": "discover",
+      "pose": "discover"
     },
     {
       "id": "verdict",
-      "dur": 2,
+      "dur": 1.9,
       "source": "E21.rootCause",
-      "sr": "這次速度下滑的原因是送料太慢。"
+      "sr": "機器人先左右看，再抬頭。天線亮起表示正在處理收到的影像。",
+      "camera": "verdict",
+      "station": "discover",
+      "pose": "discover"
     },
     {
       "id": "return",
       "dur": 0.8,
       "source": "E21.fix",
-      "sr": "事件即將結束，工程師接著繼續巡視。"
+      "sr": "畫面回到工廠全景，工程師走回巡視點。",
+      "camera": "full",
+      "station": "patrol"
     }
   ],
   "jig": {
@@ -132,6 +220,135 @@
     ]
   ],
   "processing": {
-    "duration": 0.6
+    "duration": 0.6,
+    "robotPoses": {
+      "headLeft": 2,
+      "headRight": 3,
+      "lookUp": 7
+    },
+    "head": [
+      {
+        "pose": "headLeft",
+        "at": 0
+      },
+      {
+        "pose": "headRight",
+        "at": 0.175
+      },
+      {
+        "pose": "lookUp",
+        "at": 0.85
+      }
+    ],
+    "antenna": {
+      "note": "燈芯與兩側青光取自索引 6 的天線亮格，貼齊各頭姿的天線帽。錨點以圖格左上角為原點。",
+      "frame": 6,
+      "source": {
+        "x": 19,
+        "y": 2,
+        "w": 4,
+        "h": 2
+      },
+      "anchors": {
+        "0": [
+          19,
+          2
+        ],
+        "1": [
+          19,
+          2
+        ],
+        "8": [
+          19,
+          2
+        ],
+        "headLeft": [
+          19,
+          2
+        ],
+        "headRight": [
+          19,
+          2
+        ],
+        "lookUp": [
+          22,
+          2
+        ]
+      }
+    }
+  },
+  "engineer": {
+    "speed": 60,
+    "stations": {
+      "feeder": 245,
+      "chute": 280,
+      "valve": 272,
+      "outlet": 310,
+      "frequency": 253,
+      "discover": 253
+    },
+    "poses": {
+      "surprised": 4,
+      "crouch": 4,
+      "operate": 4,
+      "discover": 4
+    }
+  },
+  "cameras": {
+    "full": {
+      "scale": 1,
+      "views": [
+        {
+          "x": 0,
+          "y": 0,
+          "w": 960,
+          "h": 540,
+          "top": 0
+        }
+      ]
+    },
+    "stack": {
+      "scale": 2,
+      "views": [
+        {
+          "x": 112,
+          "y": 103,
+          "w": 480,
+          "h": 135,
+          "top": 0
+        },
+        {
+          "x": 220,
+          "y": 391,
+          "w": 480,
+          "h": 135,
+          "top": 270
+        }
+      ]
+    },
+    "floor": {
+      "scale": 2,
+      "views": [
+        {
+          "x": 112,
+          "y": 72,
+          "w": 480,
+          "h": 270,
+          "top": 0
+        }
+      ]
+    },
+    "verdict": {
+      "scale": 3,
+      "views": [
+        {
+          "x": 310,
+          "y": 360,
+          "w": 320,
+          "h": 180,
+          "top": 0
+        }
+      ]
+    }
   }
 }

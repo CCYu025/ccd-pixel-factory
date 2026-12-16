@@ -7,7 +7,7 @@ import { lamps } from '../../src/d4/effects.js';
 import { patrolAt } from '../../src/d4/patrol.js';
 import { routineEvents } from '../../src/d4/routines.js';
 import { createD4World } from '../../src/d4/state.js';
-import { actorFrames, drawActor } from '../../src/d4/actor-sprites.js';
+import { actorFrames, drawActor, drawRobotAntenna } from '../../src/d4/actor-sprites.js';
 import { CHUTE, L } from '../../src/d4/layout.js';
 import { getIndices, W } from '../../src/art/bg-plate.js';
 import { getMask, ZONES } from '../../src/art/bg-light.js';
@@ -15,11 +15,12 @@ import { PALETTE, ROLE, RGB, STEEL } from '../../src/palette-d4.js';
 import { scanRoutines } from './d4-routine-checks.mjs';
 
 import { installD4 } from './d4-page.mjs';
+import { inspectEventPicture } from './d4-e21-picture.mjs';
 
 const linear = (v) => v <= 10 ? v / 3294.6 : ((v / 255 + 0.055) / 1.055) ** 2.4;
 const luminance = RGB.map(([r, g, b]) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b));
 
-export async function checkE21({ guard, add, json, numbers, withPage, SEG_INV }) {
+export async function checkE21({ guard, add, selected, json, numbers, withPage, SEG_INV, flash }) {
   const base = json('data/d4-world.json');
   const script = json('data/d4-e21.json');
   const setup = () => {
@@ -27,6 +28,11 @@ export async function checkE21({ guard, add, json, numbers, withPage, SEG_INV })
     const world = createD4World({ doc, numbers });
     return { doc, world, event: doc.e21 };
   };
+  const pictures = ['walk', 'bubbles', 'camera'];
+  const pictureResult = pictures.some((id) => selected('D4-e21-' + id)) ?
+    withPage('?d4&static&t=0', { width: 960, height: 600 }, (pg) =>
+      flash.scanWithDeadline(pg, 'E21 逐格取景與人物量測', 120000, '(' + inspectEventPicture.toString() + ')()'))
+      .then((value) => ({ value }), (error) => ({ error })) : null;
   await guard('D4-e21-formal-states', () => {
     const segments = eventSegments(base, script);
     assert.ok(segments.every(({ state }) => ['run', 'slow'].includes(state)), '正式時間軸出現 run／slow 以外的狀態');
@@ -77,7 +83,6 @@ export async function checkE21({ guard, add, json, numbers, withPage, SEG_INV })
           const actor = patrolAt(t, doc);
           assert.equal(actor.floor, '1F');
           assert.equal(actor.mode, 'dwell');
-          assert.ok(base.actors.definitions.eng.idle.frames.includes(actorsAt(t, doc)[0].frame));
         }
       }
       assert.deepEqual(transitions, [event.start, event.recover]);
@@ -90,6 +95,42 @@ export async function checkE21({ guard, add, json, numbers, withPage, SEG_INV })
       }
     }
     add('D4-e21-timeline', true, '週期 ' + event.cycle + ' 秒，12 拍出處符合 V1，兩圈各切入與切出一次，生成在 ' + event.spawnSlow + '／' + event.spawnRun + ' 秒切換，拍照在 ' + event.start + '／' + event.recover + ' 秒切換，巡視原地接續');
+  });
+
+  await guard('D4-e21-sr', async () => {
+    const result = await withPage('?d4&static&t=0', { width: 960, height: 600 }, (pg) => pg.eval(`(() => {
+      const live = document.getElementById('live');
+      if (live.getAttribute('aria-live') !== 'polite') throw new Error('播報區必須是 polite');
+      let delivered = 0;
+      const observer = new MutationObserver((records) => { delivered += records.length; });
+      observer.observe(live, { childList: true, subtree: true, characterData: true });
+      const consume = () => {
+        const count = delivered + observer.takeRecords().length;
+        delivered = 0;
+        return count;
+      };
+      const { cycle, phases, end } = __pf.doc.e21;
+      const seen = [];
+      for (const offset of [0, cycle]) {
+        for (const { from, to, sr } of phases) {
+          const time = offset + from + 0.1;
+          __pf.seek(time);
+          if (live.textContent !== sr || consume() !== 1) {
+            throw new Error('當拍播報不符或重複 t=' + time);
+          }
+          seen.push(live.textContent);
+          __pf.seek(time);
+          __pf.seek(offset + to - 0.01);
+          if (consume()) throw new Error('同一句重送 t=' + time);
+        }
+        __pf.seek(offset + end + 0.1);
+        if (live.textContent !== '' || consume() !== 1) throw new Error('播報區未在離開事件時清空');
+      }
+      observer.disconnect();
+      if (new Set(phases.map(({ sr }) => sr)).size !== phases.length) throw new Error('相鄰拍共用播報文字');
+      return seen.length;
+    })()`));
+    add('D4-e21-sr', true, '兩圈共 ' + result + ' 句，逐拍一次、順序正確，重送 0 次');
   });
 
   await guard('D4-e21-demo-effects', async () => {
@@ -117,7 +158,7 @@ export async function checkE21({ guard, add, json, numbers, withPage, SEG_INV })
   await guard('D4-e21-beacon', async () => {
     const { event } = setup();
     const result = await withPage('?d4&static&t=0', { width: 960, height: 600 }, (pg) => pg.eval(`(() => {
-      const { renderAt } = __pf;
+      const renderAt = __pf.renderWorldAt;
       const context = document.getElementById('c').getContext('2d');
       const rects = ${JSON.stringify([...Object.values(lamps), L.roofLamp])};
       const rgb = ${JSON.stringify(RGB)};
@@ -154,7 +195,7 @@ export async function checkE21({ guard, add, json, numbers, withPage, SEG_INV })
       }
       return on;
     })()`));
-    add('D4-e21-beacon', true, '最終畫布 ' + (event.cycle * 8 + 3) + ' 個時間點，僅一樓紅燈亮 ' + result + ' 個取樣點，逐像素核對 8 格旋轉、其他燈熄滅及一樓霓虹 dim');
+    add('D4-e21-beacon', true, '取景前合成圖 ' + (event.cycle * 8 + 3) + ' 個時間點，僅一樓紅燈亮 ' + result + ' 個取樣點，逐像素核對 8 格旋轉、其他燈熄滅及一樓霓虹 dim');
   });
 
   await guard('D4-e21-robot-feed', () => {
@@ -183,7 +224,8 @@ export async function checkE21({ guard, add, json, numbers, withPage, SEG_INV })
     const start = event.start + delay;
     const end = event.recover + delay;
     const arrivals = timing.imageArrivals(0, event.cycle).filter(({ from, to }) => from >= 0 && to < event.cycle);
-    const scans = routineEvents(doc, event.cycle).filter(({ action }) => action === 'scan');
+    const scans = routineEvents(doc, event.cycle).filter(({ action }) => action === 'processing');
+    const compositor = createCompositor({ doc, world });
     assert.equal(scans.length, arrivals.length);
     const lag = Math.max(...scans.map(({ start, end }, i) => {
       assert.ok(end - start >= 0.59 && end - start <= 0.61);
@@ -191,14 +233,18 @@ export async function checkE21({ guard, add, json, numbers, withPage, SEG_INV })
       assert.ok(lag >= 0 && lag <= 0.1);
       let visible = false;
       for (let frame = Math.ceil(arrivals[i].to * 60); frame / 60 <= arrivals[i].to + 0.1; frame++) {
-        const { frame: pose } = actorsAt(frame / 60, doc).find(({ id }) => id === 'robot');
-        if (doc.actors.definitions.robot.routines.scan.frames.includes(pose)) visible = true;
+        const t = frame / 60;
+        const actor = actorsAt(t, doc).find(({ id }) => id === 'robot');
+        const { indices } = compositor.render(t);
+        let matches = true;
+        drawRobotAntenna((x, y, c) => { matches &&= indices[y * W + x] === c; }, actor, event.processing.antenna);
+        if (matches) { visible = true; break; }
       }
       assert.ok(visible, '到達後 0.1 秒內未顯示處理姿勢 t=' + arrivals[i].to);
       return lag;
     }));
     const measured = routineEvents(doc, 2 * event.cycle, event.cycle)
-      .filter(({ action, start }) => action === 'scan' && start >= event.cycle);
+      .filter(({ action, start }) => action === 'processing' && start >= event.cycle);
     const slow = measured.filter((scan) => scan.start >= event.cycle + start && scan.start < event.cycle + end).length;
     const run = measured.length - slow;
     const slowSpan = end - start;
@@ -207,29 +253,44 @@ export async function checkE21({ guard, add, json, numbers, withPage, SEG_INV })
     assert.ok(ratio <= 0.5, 'slow/run 處理率比值 ' + ratio);
     const frequencies = scanRoutines(doc).frequency();
     let previous, min = Infinity, swaps = 0;
+    const changes = [];
     for (let i = 0; i <= event.cycle * 60; i++) {
-      const { frame } = actorsAt(i / 60, doc).find(({ id }) => id === 'robot');
-      if (frame !== previous?.frame) {
+      const { frame, antenna, pose } = actorsAt(i / 60, doc).find(({ id }) => id === 'robot');
+      const head = event.processing.robotPoses[pose] ?? doc.actors.definitions.robot.idle.frames[0];
+      assert.equal(frame, head, '天線處理改動頭部姿勢 t=' + i / 60);
+      if (frame !== previous?.frame || antenna !== previous.antenna) {
         if (previous) { min = Math.min(min, i - previous.i); swaps++; }
-        previous = { frame, i };
+        changes.push(i);
+        previous = { frame, antenna, i };
       }
     }
+    assert.ok(changes.every((i, j) => j < 4 || i - changes[j - 4] >= 60), '機器人頭部及天線一秒內換格超過四次');
     assert.ok(min >= 9, '機器人姿勢少於 0.15 秒');
-    const [a, b] = doc.actors.definitions.robot.routines.scan.frames.map((index) => actorFrames.robot.B3[index]);
     let peak = 0;
-    for (let y = -a.h + 1; y < 10; y++) for (let x = -a.w + 1; x < a.w; x++) {
-      if (y > 0) continue;
-      let sum = 0;
-      for (let dy = 0; dy < 10; dy++) for (let dx = 0; dx < 10; dx++) {
-        const at = (sprite) => {
-          const px = x + dx + Math.floor(sprite.w / 2), py = y + dy + sprite.h;
-          return px >= 0 && px < sprite.w && py >= 0 && py < sprite.h ? luminance[sprite.indices[py * sprite.w + px]] ?? 0 : 0;
-        };
-        sum += at(a) - at(b);
-      }
-      peak = Math.max(peak, Math.abs(sum / 100));
+    const robot = doc.actors.definitions.robot;
+    const poses = { stand: robot.idle.frames[0], ...event.processing.robotPoses };
+    for (const [pose, frame] of Object.entries(poses)) {
+      const actor = { ...robot, pose, frame };
+      const base = new Map(), delta = new Map();
+      drawActor((x, y, c) => base.set(y * W + x, c), actor, actorFrames.robot.B3[frame]);
+      drawRobotAntenna((x, y, c) => {
+        const p = y * W + x;
+        assert.ok(base.has(p), '天線疊加超出圖格');
+        delta.set(p, luminance[c] - luminance[base.get(p)]);
+      }, actor, event.processing.antenna);
+      const scale = event.cameras.verdict.scale;
+      const top = Math.min(...delta.keys());
+      const left = Math.min(...Array.from(delta.keys(), (p) => p % W));
+      for (let y = Math.floor(top / W) * scale - 9; y < (Math.floor(top / W) + 4) * scale; y++)
+        for (let x = left * scale - 9; x < (left + 6) * scale; x++) {
+          let sum = 0;
+          for (let dy = 0; dy < 10; dy++) for (let dx = 0; dx < 10; dx++) {
+            sum += delta.get(Math.floor((y + dy) / scale) * W + Math.floor((x + dx) / scale)) ?? 0;
+          }
+          peak = Math.max(peak, Math.abs(sum / 100));
+        }
     }
-    assert.ok(peak < 0.1, 'scan 交替格亮度差 ' + peak);
+    assert.ok(peak < 0.1, '天線在判決鏡的亮滅差 ' + peak);
     add('D4-e21-robot-feed', true, 'slow ' + slow + ' 次／' + slowSpan + ' 秒、run ' + run + ' 次／' + runSpan + ' 秒，比值 ' + ratio.toFixed(3) + '，B3 slow 窗口 ' + start.toFixed(3) + '–' + end.toFixed(3) + ' 秒，傳輸 ' + delay.toFixed(3) + ' 秒，處理最大延遲 ' + lag.toFixed(3) + ' 秒，' + swaps + ' 次換格、最短 ' + min + ' 格，亮度差 ' + peak.toFixed(5) + '，管線取樣 ' + alongPipe + '/' + pathSamples + '，' + frequencies);
   });
 
@@ -266,7 +327,7 @@ export async function checkE21({ guard, add, json, numbers, withPage, SEG_INV })
     const verdictBeat = beat('verdict');
     const arrivals = timing.imageArrivals(0, verdictBeat.to).filter(({ photo }) => photo >= event.recover);
     assert.ok(arrivals[0]?.to <= verdictBeat.from, '判決拍在回升後的影像抵達 B3 前開始');
-    const scans = routineEvents(doc, verdictBeat.to).filter(({ action }) => action === 'scan');
+    const scans = routineEvents(doc, verdictBeat.to).filter(({ action }) => action === 'processing');
     const windows = [beat('suspect'), verdictBeat];
     const predicted = windows.map(({ from, to }) => {
       const active = scans.filter((scan) => scan.start < to && scan.end > from);
@@ -297,29 +358,56 @@ export async function checkE21({ guard, add, json, numbers, withPage, SEG_INV })
       return pixels;
     });
     const idle = templates(robot.idle.frames);
-    const scan = templates(robot.routines.scan.frames);
+    const atlas = actorFrames.robot.B3.map(({ indices, w, h }) => ({ w, h, pixels: [...indices] }));
     const runBand = doc.speedPanel.run.map((key) => numbers[key].value);
     const result = await withPage('?d4&static&t=0', { width: 960, height: 600 }, async (pg) => {
       await pg.eval(`(${installD4.toString()})(${JSON.stringify(SEG_INV)})`);
       return pg.eval(`(() => {
         const g = document.getElementById('c').getContext('2d');
-        const x = ${robot.x}, y = ${robot.y - 52}, width = 48;
-        const idle = ${JSON.stringify(idle)}, scan = ${JSON.stringify(scan)};
-        const matches = (templates, rgba) => templates.some((pose) => pose.every(([p, r, g, b]) => {
-          const i = ((Math.floor(p / 960) - y) * width + (p % 960) - x) * 4;
-          return rgba[i] === r && rgba[i + 1] === g && rgba[i + 2] === b;
-        }));
+        const robot = ${JSON.stringify(robot)}, atlas = ${JSON.stringify(atlas)};
+        const event = __pf.doc.e21;
+        const { antenna, head, robotPoses } = event.processing;
+        const idle = ${JSON.stringify(idle)};
+        const viewAt = (x, y, w, h) => {
+          const camera = event.cameras[__pf.frame().info.beat?.camera ?? 'full'];
+          const view = camera.views.find((v) => x >= v.x && y >= v.y &&
+            x + w <= v.x + v.w && y + h <= v.y + v.h);
+          if (!view) return null;
+          const scale = camera.scale;
+          const rgba = g.getImageData((x - view.x) * scale, (y - view.y) * scale + view.top,
+            w * scale, h * scale).data;
+          return (px, py) => __dv.col(rgba, ((py - y) * w * scale + px - x) * scale * 4);
+        };
         const sample = ({ from, to }) => {
           let current = 0, longest = 0, edges = 0, busy = 0, frames = 0, idleFrames = 0;
           for (let i = Math.ceil(from * 60); i < to * 60; i++) {
-            __pf.renderAt(i / 60);
-            const rgba = g.getImageData(x, y, width, 52).data;
-            const active = matches(scan, rgba);
+            const time = i / 60;
+            __pf.renderAt(time);
+            const pose = __pf.frame().info.beat?.id === 'verdict' ?
+              head.findLast(({ at }) => from + at <= time)?.pose : null;
+            const index = robotPoses[pose] ?? robot.idle.frames[0];
+            const frame = atlas[index];
+            const [ax, ay] = antenna.anchors[pose] ?? antenna.anchors[index];
+            const top = robot.y - frame.h;
+            const read = viewAt(robot.x, top, frame.w, frame.h);
+            if (!read) throw new Error('量測區間機器人超出鏡頭 t=' + time);
+            const source = atlas[antenna.frame];
+            const { x, y, w, h } = antenna.source;
+            let on = true, off = true;
+            for (let dy = 0; dy < h; dy++) for (let dx = 0; dx < w; dx++) {
+              const color = read(robot.x + ax + dx, top + ay + dy);
+              on &&= color === __dv.PAL[source.pixels[(y + dy) * source.w + x + dx]];
+              off &&= color === __dv.PAL[frame.pixels[(ay + dy) * frame.w + ax + dx]];
+            }
+            if (on === off) throw new Error('天線亮滅或錨點無法從畫布辨識 t=' + time);
+            const active = on;
             if (active && !current) edges++;
             current = active ? current + 1 : 0;
             busy += Number(active);
             frames++;
-            idleFrames = matches(idle, rgba) ? idleFrames + 1 : 0;
+            const resting = !active && idle.some((pixels) => pixels.every(([p, r, g, b]) =>
+              read(p % 960, Math.floor(p / 960)) === ((r << 16) | (g << 8) | b)));
+            idleFrames = resting ? idleFrames + 1 : 0;
             longest = Math.max(longest, idleFrames);
           }
           return { count: edges, ratio: busy / frames, frames, idle: longest / 60 };
@@ -327,20 +415,31 @@ export async function checkE21({ guard, add, json, numbers, withPage, SEG_INV })
         const [inspect, verdict] = ${JSON.stringify(windows)}.map(sample);
         const [lo, hi] = ${JSON.stringify(runBand)};
         const inRun = ({ s, bad }) => !bad && s.length === 3 && Number(s) >= lo && Number(s) <= hi;
+        const decodeSpeed = () => {
+          const { x, y } = __dv.SP;
+          const read = viewAt(x, y, 26, 17);
+          if (!read) {
+            __pf.renderWorldAt(__pf.frame().info.t);
+            return __dv.decode();
+          }
+          const indices = Uint8Array.from({ length: 26 * 17 }, (_, i) =>
+            __dv.PAL.indexOf(read(x + i % 26, y + Math.floor(i / 26))));
+          return __dv.decode(indices, true);
+        };
         const nextIncident = ${event.cycle + event.start} * 60;
         let runSamples = 0, runMin = Infinity, runMax = -Infinity;
         for (let i = 0; i < nextIncident; i++) {
           if (i >= ${event.start} * 60 && i < ${event.recover} * 60) continue;
           if (i >= (${event.recover} + 1) * 60 && i < nextIncident - 60 && i % 60 !== 0) continue;
           __pf.renderAt(i / 60);
-          const reading = __dv.decode();
+          const reading = decodeSpeed();
           if (!inRun(reading)) throw new Error('運轉段速度表越界，t=' + i / 60 + '，讀值 ' + reading.s);
           runSamples++;
           runMin = Math.min(runMin, Number(reading.s));
           runMax = Math.max(runMax, Number(reading.s));
         }
         const dotDistance = (frame, [x, y], radius) => {
-          __pf.renderAt(frame / 60);
+          __pf.renderWorldAt(frame / 60);
           const left = Math.floor(x) - radius - 1, top = Math.floor(y) - radius - 1;
           const size = radius * 2 + 3;
           const pixels = g.getImageData(left, top, size, size).data;
@@ -361,7 +460,7 @@ export async function checkE21({ guard, add, json, numbers, withPage, SEG_INV })
         let recover;
         for (let i = ${Math.ceil(event.start * 60)}; i <= ${Math.ceil(event.end * 60)}; i++) {
           __pf.renderAt(i / 60);
-          if (inRun(__dv.decode())) { recover = i / 60; break; }
+          if (inRun(decodeSpeed())) { recover = i / 60; break; }
         }
         return { inspect, verdict, recover, runSamples, runMin, runMax, nearEnd, afterArrival, middle };
       })()`);
@@ -431,5 +530,20 @@ export async function checkE21({ guard, add, json, numbers, withPage, SEG_INV })
       assert.equal(colored, visible, '治具合成時刻 ' + time);
     }
     add('D4-e21-jig', true, '治具共 ' + pixels.length + ' 像素，t=' + fix.to + ' 出現，t=' + event.jigReset.toFixed(3) + ' 在 B2 消失，距最近速度切換 ' + nearest.toFixed(3) + ' 秒');
+  });
+  for (const id of pictures) await guard('D4-e21-' + id, async () => {
+    const { value, error } = await pictureResult;
+    if (error) throw error;
+    const { failures, frames, maxSpeed, maxChanges, minGap, anchored, visible, expectedVisible,
+      floorViews, cuts, spans, headRuns, redPixels } = value;
+    const details = {
+      walk: '步速最大 ' + maxSpeed.toFixed(2) + ' px/s，每秒最多換 ' + maxChanges +
+        ' 格，最短間隔 ' + minGap + ' 格，停留姿勢 ' + anchored + ' 格無遮擋',
+      bubbles: spans.map(({ key, from, to }) => key + ' ' + ((to - from) / 60).toFixed(2) + ' 秒').join('、'),
+      camera: '硬切 ' + cuts + ' 次，一樓 ' + floorViews + ' 格，工程師完整入鏡 ' +
+        visible + '／' + expectedVisible + ' 格，判決鏡紅色 ' + redPixels + ' px，頭姿各 ' +
+        headRuns.map(({ length }) => length + ' 格').join('、'),
+    };
+    add('D4-e21-' + id, !failures[id], failures[id] ?? frames + ' 格，60 fps。' + details[id]);
   });
 }

@@ -101,13 +101,14 @@ export async function runD4(ctx) {
   let pendingFlash;
   const flashId = 'D4-flash wcag';
   const lightingId = 'D4-lighting-transitions';
-  if (selected(flashId) || selected(lightingId)) {
+  const cameraFlashId = 'D4-e21-flash-camera';
+  if (selected(flashId) || selected(lightingId) || selected(cameraFlashId)) {
     const start = performance.now();
     const complete = (outcome) => ({ ...outcome, ms: Math.round(performance.now() - start) });
     const formal = eventDoc(doc, json('data/d4-e21.json'));
     pendingFlash = Promise.all([
       Promise.resolve().then(() => checkFlash('?d4&static&t=0', formal, '正式')),
-      checkFlash(Q, doc, '狀態示範'),
+      selected(flashId) || selected(lightingId) ? checkFlash(Q, doc, '狀態示範') : null,
     ]).then(
       (result) => complete({ result }),
       (error) => complete({ error }),
@@ -793,17 +794,29 @@ export async function runD4(ctx) {
         }
         return { key, points, edges: 0, prior: null, mismatch: null };
       });
+      const cameraStats = { cuts: 0, redArea: 0, window: 0 };
+      const redColors = new Set([${RES.alarmRed}, ${RES.sweepRed}]);
+      const redAreaByBlock = new Uint16Array(n);
+      const event = __pf.doc.e21;
+      let priorCamera = 'full';
       let previous;
       for (let i = 0; i <= ${N}; i++) {
         const t = i / ${FPS_W};
         __pf.renderAt(t);
         const rgba = cg.getImageData(0, 0, 960, 540).data;
+        const { info, worldIndices } = __pf.frame();
+        const camera = info.beat?.camera ?? 'full';
+        const cut = camera !== priorCamera;
+        priorCamera = camera;
+        cameraStats.cuts += Number(cut);
+        const inWindow = !!event && t >= event.start - 1 && t <= event.end + 1;
+        if (inWindow) cameraStats.window++;
         for (let j = 0; j < lighting.length; j++) {
           const probe = lighting[j];
           const shaded = expected[j].some(({ from, to }) => t >= from && t < to);
           let darkCount = 0, litCount = 0;
           for (const p of probe.points) {
-            const color = __dv.col(rgba, p * 4);
+            const color = PALc[worldIndices[p]];
             darkCount += Number(color === PALc[dark[p]]);
             litCount += Number(probe.key === 'B1-screen' ? color !== PALc[dark[p]] : color === PALc[lit[p]]);
           }
@@ -814,6 +827,7 @@ export async function runD4(ctx) {
         }
         if (i === ${N}) break;
         const pixels = new Uint32Array(rgba.buffer, rgba.byteOffset, rgba.length / 4);
+        let redArea = 0;
         for (let by = 0; by < ${GH}; by++) for (let bx = 0; bx < ${GW}; bx++) {
           const x0 = bx * BS; const y0 = by * BS; const block = by * ${GW} + bx;
           const channel = block * 4;
@@ -826,23 +840,29 @@ export async function runD4(ctx) {
             }
           }
           if (!same) {
-            let sumY = 0, sumR = 0, sumG = 0, sumB = 0, bad = 0;
+            let sumY = 0, sumR = 0, sumG = 0, sumB = 0, bad = 0, red = 0;
             for (let dy = 0; dy < BS; dy++) {
               const start = (y0 + dy) * 960 + x0;
               for (let dx = 0; dx < BS; dx++) {
                 const pixel = pixels[start + dx];
                 let k = LUT[littleEndian ? pixel & 0xffffff : pixel >>> 8];
                 if (k < 0) { bad++; np.first ??= [i, x0 + dx, y0 + dy]; k = 0; }
+                if (inWindow && redColors.has(k)) red++;
                 sumY += Yl[k]; sumR += Rl[k]; sumG += Gl[k]; sumB += Bl[k];
               }
             }
             averages[channel] = sumY / AREA; averages[channel + 1] = sumR / AREA;
             averages[channel + 2] = sumG / AREA; averages[channel + 3] = sumB / AREA;
             outsidePalette[block] = bad;
+            redAreaByBlock[block] = red;
           }
+          if (inWindow) redArea += redAreaByBlock[block];
           np.count += outsidePalette[block];
           det.step(i, block, averages[channel], averages[channel + 1], averages[channel + 2], averages[channel + 3]);
+          // 每次硬切在每一個區塊至少記一次變化。已記入的實測變化不重複計。
+          if (cut && det.g.ch[block]?.at(-1) !== i) (det.g.ch[block] ??= []).push(i);
         }
+        if (inWindow) cameraStats.redArea = Math.max(cameraStats.redArea, redArea);
         previous = pixels;
         if ((i + 1) % 600 === 0) console.info('verify-frame-progress', i + 1);
       }
@@ -855,7 +875,7 @@ export async function runD4(ctx) {
         }
         stopBlocks[key] = [...blocks];
       }
-      return { ev: { g: cp.g, r: cp.r }, overflow: cp.overflow, nonPal: np, lighting, stopBlocks };
+      return { ev: { g: cp.g, r: cp.r }, overflow: cp.overflow, nonPal: np, lighting, stopBlocks, cameraStats };
     })()`);
     });
     const dec = (list) => { const o = {}; for (const { a, bs } of list) for (const b of bs) o[b] = a; return o; };
@@ -863,6 +883,13 @@ export async function runD4(ctx) {
     if (res.nonPal.count > 0) probs.push(`非調色盤像素 ${res.nonPal.count} 個（量測失效）`);
     if (res.overflow) probs.push('極端閃爍：曾閃爍的區塊與變化次數超過上限');
     const a = analyzeAll(ev);
+    const cameraFlash = e21 && {
+      pass: !a.bad && !res.overflow && !res.nonPal.count && res.cameraStats.cuts === 4 &&
+        res.cameraStats.window === Math.round((e21.end - e21.start + 2) * FPS_W) + 1,
+      detail: res.cameraStats.window + ' 格，' + res.cameraStats.cuts + ' 次全畫面切換，輸出紅燈與掃光峰值 ' +
+        res.cameraStats.redArea + ' px。半尺寸一般／紅色閃爍面積 ' + a.g.worst + '／' + a.r.worst +
+        ' px，門檻 ' + AREA_PX + ' px',
+    };
     if (a.g.bad) probs.push(`一般閃爍：任意 1 秒內超過 3 次，合併面積 ${a.g.worst} 像素 > ${AREA_PX}（x=${a.g.where[0]} y=${a.g.where[1]}，約第 ${a.g.where[2]} 秒）`);
     if (a.r.bad) probs.push(`紅色閃爍：合併面積 ${a.r.worst} 像素 > ${AREA_PX}`);
     const mismatches = res.lighting.flatMap(({ key, edges, mismatch }, i) => {
@@ -888,11 +915,16 @@ export async function runD4(ctx) {
           .map(([key, indices]) => key + ' ' + stats(indices)).join('、');
     }
     const sec = Math.round((Date.now() - t0) / 1000);
-    return { lighting, pass: probs.length === 0, detail: (probs.length ? probs.join('；') : `完整${label}循環 ${cycle} 秒（${N} 格，60fps）：960×540 輸出以 10×10 區塊平均（等同先 2×2 平均縮成 480×270、再取 5×5 區塊）共 ${GW}×${GH} 格，沿用 V-D 演算法與門檻（1 秒內超過 3 次閃爍且合併面積 >${AREA_PX} 像素，以 480×270 計）：一般閃爍最大面積 ${a.g.worst} 像素（${a.g.hot} 個區塊曾超過 3 次／秒）、紅色 ${a.r.worst} 像素；非調色盤像素 0；耗時 ${sec} 秒；自測 ${WCAG_CASES.length} 例結果正確`) + stopDetail };
+    return { lighting, cameraFlash, pass: probs.length === 0, detail: (probs.length ? probs.join('；') : `完整${label}循環 ${cycle} 秒（${N} 格，60fps）：960×540 輸出以 10×10 區塊平均（等同先 2×2 平均縮成 480×270、再取 5×5 區塊）共 ${GW}×${GH} 格，沿用 V-D 演算法與門檻（1 秒內超過 3 次閃爍且合併面積 >${AREA_PX} 像素，以 480×270 計）：一般閃爍最大面積 ${a.g.worst} 像素（${a.g.hot} 個區塊曾超過 3 次／秒）、紅色 ${a.r.worst} 像素；非調色盤像素 0；耗時 ${sec} 秒；自測 ${WCAG_CASES.length} 例結果正確`) + stopDetail };
   }
 
   if (pendingFlash) {
     const { result, error, ms } = await pendingFlash;
+    await guard(cameraFlashId, () => {
+      if (error) { add(cameraFlashId, false, error.message, ms); return; }
+      const { pass, detail } = result[0].cameraFlash;
+      add(cameraFlashId, pass, detail, ms);
+    });
     for (const id of [flashId, lightingId]) await guard(id, () => {
       if (error) { add(id, false, error.message, ms); return; }
       const [formal, demo] = result.map((check) => id === lightingId ? check.lighting : check);
